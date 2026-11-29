@@ -60,3 +60,8 @@ export function phone(p) {
     if (d.startsWith('84') && d.length === 11) return `+84 ${d.slice(2, 4)} ${d.slice(4, 7)} ${d.slice(7, 9)} ${d.slice(9)}`;
     return String(p || '');
 }
+
+/** A Google Maps link standing in for an address (old checkout saved them raw). */
+export function isMapsLink(s) {
+    return /https?:\/\/\S*(goo\.gl|google\.)/i.test(String(s || ''));
+}

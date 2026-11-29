@@ -65,9 +65,37 @@ final class PosterGuestDirectory implements GuestDirectoryInterface
         return $id;
     }
 
+    /**
+     * clients.updateClient resets contact fields that are not sent: saving
+     * only email + birthday wiped a Founders card's phone to «0». So every
+     * update re-sends the card's current phone, email and birthday, and
+     * only then applies what the guest changed.
+     */
     public function update(int $clientId, array $fields): void
     {
+        $fields = array_intersect_key($fields, array_flip(['name', 'email', 'birthday']));
+        if ($fields === []) return;
+
+        $rows = $this->poster->client()->request('clients.getClient', ['client_id' => $clientId], 'GET');
+        $cur = is_array($rows) ? ($rows[0] ?? $rows) : null;
+        if (!is_array($cur) || (int)($cur['client_id'] ?? 0) !== $clientId) {
+            throw new \RuntimeException('Poster: client ' . $clientId . ' not readable, update skipped');
+        }
+        $params = self::updateParams($clientId, $cur, $fields);
+        $this->poster->client()->request('clients.updateClient', $params, 'POST');
+    }
+
+    /** @internal public for tests */
+    public static function updateParams(int $clientId, array $current, array $fields): array
+    {
         $params = ['client_id' => $clientId];
+        $phone = self::digits((string)($current['phone_number'] ?? $current['phone'] ?? ''));
+        if (strlen($phone) >= 6) $params['phone'] = '+' . $phone;
+
+        $birthday = substr(trim((string)($current['birthday'] ?? '')), 0, 10);
+        $params['email'] = trim((string)($current['email'] ?? ''));
+        if ($birthday !== '' && !str_starts_with($birthday, '0000')) $params['birthday'] = $birthday;
+
         if (array_key_exists('name', $fields)) {
             $params['client_name'] = PosterIncomingOrderWriter::posterSafe((string)$fields['name']);
         }
@@ -77,8 +105,7 @@ final class PosterGuestDirectory implements GuestDirectoryInterface
         if (array_key_exists('birthday', $fields)) {
             $params['birthday'] = (string)($fields['birthday'] ?? '');
         }
-        if (count($params) === 1) return;
-        $this->poster->client()->request('clients.updateClient', $params, 'POST');
+        return $params;
     }
 
     public function checks(int $clientId, \DateTimeImmutable $from, \DateTimeImmutable $to): array

@@ -6,7 +6,7 @@
 
 import { store } from '../core/store.js';
 import { api } from '../core/api.js';
-import { esc, vnd, pct, phone } from '../core/format.js';
+import { esc, vnd, pct, phone, isMapsLink } from '../core/format.js';
 import { icon, openSheet, closeSheet } from '../core/ui.js';
 import { t, errorText, lang, setLang, LANGS } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
@@ -41,7 +41,7 @@ export function renderProfile(root, ctx) {
             <div class="rowbtn static"><span class="k">${esc(t('phone'))}</span><span class="v"><b class="normal num">${esc(phone(p.phone))}</b><span>${esc(t('fromTelegram'))}</span></span></div>
         </div>
         <div><div class="eyebrow pad-x">${esc(t('deliveryAddresses'))}</div>
-            <div class="group">${(p.addresses || []).length ? p.addresses.map((a) => `<div class="rowbtn static"><span class="v"><b>${esc(a.line)}</b><span>${esc([a.details, a.comment].filter(Boolean).join(' · ') || ' ')}</span></span></div>`).join('')
+            <div class="group">${(p.addresses || []).length ? p.addresses.map((a) => `<div class="rowbtn static addr-row"><span class="v"><b>${esc(isMapsLink(a.line) ? t('mapPinAddress') : a.line)}</b><span>${esc([a.details, a.comment].filter(Boolean).join(' · ') || ' ')}</span></span><button class="icon-btn" type="button" data-del-addr="${a.id}" aria-label="${esc(t('removeAddress'))}">${icon.close}</button></div>`).join('')
                 : `<div class="rowbtn static"><span class="v"><span>${esc(t('noAddresses'))}</span></span></div>`}</div>
             <p class="note">${esc(t('addressesNote'))}</p></div>
         ${langRow}${contact}`;
@@ -82,6 +82,8 @@ export function onProfileClick(e, root, ctx) {
     if (ed) { openEdit(ctx, ed.dataset.edit); return true; }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'login') { openLogin(ctx); return true; }
+    const del = e.target.closest('[data-del-addr]');
+    if (del) { removeAddress(ctx, Number(del.dataset.delAddr), del); return true; }
     if (act === 'lang') {
         const order = Object.keys(LANGS);
         setLang(order[(order.indexOf(lang()) + 1) % order.length]);
@@ -90,4 +92,20 @@ export function onProfileClick(e, root, ctx) {
         return true;
     }
     return false;
+}
+
+async function removeAddress(ctx, id, btn) {
+    if (!(await tg.confirm(t('removeAddressAsk')))) return;
+    btn.disabled = true;
+    try {
+        const r = await api.removeAddress(id);
+        store.session = { ...store.session, profile: r.profile };
+        store.setSession(store.session);
+        if (store.checkout.addressId === id) { store.checkout.addressId = null; store.save(); }
+        tg.haptic('success');
+        ctx.rerender();
+    } catch (e) {
+        btn.disabled = false;
+        ctx.toast(errorText(e.code || 'internal'), 'error');
+    }
 }

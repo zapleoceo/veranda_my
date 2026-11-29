@@ -9,6 +9,7 @@ use App\Delivery\Domain\Located;
 use App\Delivery\Domain\MapsLink;
 use App\Delivery\Domain\OrderAppError;
 use App\OnlineOrder\Contracts\GeocoderInterface;
+use App\OnlineOrder\Domain\DeliveryAddress;
 use App\OnlineOrder\Domain\GeoPoint;
 
 /**
@@ -49,6 +50,28 @@ final class LocationService
             if ($p !== null) return new Located(new GeoPoint($p->lat, $p->lng, $name), false);
         }
         throw new OrderAppError('link_unrecognized');
+    }
+
+    /**
+     * An address typed as a Google Maps link («https://maps.app.goo.gl/…»,
+     * saved like that by the old checkout or pasted where the keyboard
+     * didn't fire «paste») becomes a pin plus a readable street; the link
+     * stays in the courier note. Anything else passes through untouched.
+     */
+    public function enrich(DeliveryAddress $a): DeliveryAddress
+    {
+        if ($a->point !== null) return $a;
+        $link = MapsLink::extract($a->text);
+        if ($link === null || !MapsLink::isMapsLink($link)) return $a;
+        try {
+            $found = $this->fromLink($link);
+        } catch (\Throwable) {
+            return $a;
+        }
+        $rest = trim(str_replace($link, '', $a->text), " ,;\n\t");
+        $text = trim(($rest !== '' ? $rest . ', ' : '') . (string)$found->point->address, ', ');
+        $note = trim($a->note . ($a->note !== '' ? ' · ' : '') . $link);
+        return new DeliveryAddress($text, $found->point, $a->apartment, $note);
     }
 
     /**

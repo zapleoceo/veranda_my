@@ -739,6 +739,14 @@ return [
             $c->get(\App\Delivery\Contracts\GuestDirectoryInterface::class),
             $c->get(\App\Delivery\Contracts\GuestLinkRepositoryInterface::class),
             $c->get(\App\Delivery\Infrastructure\InitDataValidator::class),
+            $c->get(\App\Delivery\Contracts\HiddenAddressRepositoryInterface::class),
+        ),
+    \App\Delivery\Contracts\HiddenAddressRepositoryInterface::class => fn($c) =>
+        new \App\Delivery\Repositories\MysqlHiddenAddressRepository($c->get(Database::class)),
+    \App\Delivery\Services\LocationService::class => fn($c) =>
+        new \App\Delivery\Services\LocationService(
+            $c->get(\App\OnlineOrder\Contracts\GeocoderInterface::class),
+            new \App\Delivery\Infrastructure\GoogleLinkExpander(),
         ),
     \App\Delivery\Services\StageNotifier::class => fn($c) =>
         new \App\Delivery\Services\StageNotifier(
@@ -771,6 +779,7 @@ return [
             $c->get(\App\Delivery\Services\StageNotifier::class),
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
             $c->get(\App\Delivery\Contracts\PosterOrderFeedInterface::class),
+            $c->get(\App\Delivery\Services\LocationService::class),
         ),
     \App\Delivery\Services\OrderHistoryService::class => fn($c) =>
         new \App\Delivery\Services\OrderHistoryService(
@@ -790,10 +799,7 @@ return [
             $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
             new \App\Delivery\Infrastructure\FileRateLimiter(Config::privateDir('cache')),
-            new \App\Delivery\Services\LocationService(
-                $c->get(\App\OnlineOrder\Contracts\GeocoderInterface::class),
-                new \App\Delivery\Infrastructure\GoogleLinkExpander(),
-            ),
+            $c->get(\App\Delivery\Services\LocationService::class),
         ),
     \App\Delivery\Http\OrderPageController::class => fn($c) =>
         new \App\Delivery\Http\OrderPageController(

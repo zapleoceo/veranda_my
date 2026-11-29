@@ -10,7 +10,7 @@
 
 import { store } from '../core/store.js';
 import { api } from '../core/api.js';
-import { esc, vnd, pct, qty as fmtQty } from '../core/format.js';
+import { esc, vnd, pct, qty as fmtQty, isMapsLink } from '../core/format.js';
 import { icon, openSheet, closeSheet, thumb } from '../core/ui.js';
 import { t, errorText } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
@@ -49,7 +49,7 @@ export function renderCheckout(root, ctx) {
     const whereHtml = c.mode === 'pickup'
         ? `<b>${esc(s.restaurant || 'Veranda')}</b><span>${esc(t('pickupHint'))}</span>`
         : addr
-            ? `<b>${esc(addr.line)}</b><span>${esc([addr.details, addr.comment].filter(Boolean).join(' · ') || t('savedAddress'))}</span>`
+            ? `<b>${esc(isMapsLink(addr.line) ? t('mapPinAddress') : addr.line)}</b><span>${esc([addr.details, addr.comment].filter(Boolean).join(' · ') || t('savedAddress'))}</span>`
             : newAddr
                 ? `<b>${esc(newAddr.address)}</b><span>${esc([newAddr.apartment, newAddr.note].filter(Boolean).join(' · ') || t('newAddress'))}</span>`
                 : `<b class="accent">${esc(t('addAddress'))}</b>`;
@@ -145,7 +145,7 @@ export function openMode(ctx, after) {
         <div id="shDel" ${c.mode === 'delivery' ? '' : 'hidden'}>
             ${saved.length ? `<div class="eyebrow">${esc(t('savedAddresses'))}</div>${saved.map((a) => `
                 <label class="opt"><input type="radio" name="addr" value="${a.id}" ${a.id === c.addressId ? 'checked' : ''}>
-                <span class="grow">${esc(a.line)}<small>${esc([a.details, a.comment].filter(Boolean).join(' · '))}</small></span></label>`).join('')}` : ''}
+                <span class="grow">${esc(isMapsLink(a.line) ? t('mapPinAddress') : a.line)}<small>${esc([a.details, a.comment].filter(Boolean).join(' · '))}</small></span></label>`).join('')}` : ''}
             ${c.newAddress && !c.addressId ? `<label class="opt"><input type="radio" name="addr" value="new" checked>
                 <span class="grow">${esc(c.newAddress.address)}<small>${esc(t('newAddress'))}</small></span></label>` : ''}
             <button class="btn ghost block" type="button" id="shNew">${icon.pin} ${esc(t('newAddressBtn'))}</button>
@@ -239,11 +239,24 @@ function openNewAddress(ctx, after) {
     linkIn.addEventListener('change', () => tryLink(linkIn.value.trim()));
     linkIn.addEventListener('paste', () => setTimeout(() => tryLink(linkIn.value.trim()), 0));
     // A link pasted straight into the street field works too.
-    line.addEventListener('paste', () => setTimeout(() => {
-        if (/https?:\/\/\S*(goo\.gl|google\.)/i.test(line.value)) { const v = line.value.trim(); line.value = ''; locate(line, { link: v }); }
-    }, 0));
+    // A link pasted straight into the street field works too. Android
+    // keyboards often insert from the clipboard strip without a «paste»
+    // event, so watch input as well.
+    const linkInLine = () => {
+        const m = line.value.match(/https?:\/\/\S+/i);
+        if (!m || !isMapsLink(m[0])) return false;
+        line.value = line.value.replace(m[0], '').trim();
+        return locate(line, { link: m[0] });
+    };
+    line.addEventListener('paste', () => setTimeout(linkInLine, 0));
+    line.addEventListener('input', (e) => {
+        // Only whole insertions (clipboard strip, autofill), not a URL being typed letter by letter.
+        const bulk = e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText' || (e.data && e.data.length > 8);
+        if (bulk && isMapsLink(line.value)) linkInLine();
+    });
 
-    sheet.querySelector('#naSave').addEventListener('click', () => {
+    sheet.querySelector('#naSave').addEventListener('click', async () => {
+        if (isMapsLink(line.value) && !(await linkInLine())) return;
         const address = sheet.querySelector('#naLine').value.trim();
         if (address.length < 4) {
             sheet.querySelector('#naLine').focus();
