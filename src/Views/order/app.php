@@ -3,7 +3,8 @@
  * Telegram Mini App shell for /order.
  *
  * @var array    $settings  OrderAppConfig::frontend()
- * @var callable $version   asset path → mtime string (cache busting)
+ * @var callable $version   asset path → content fingerprint (cache busting)
+ * @var array    $importMap module URL → versioned URL (see OrderPageController::importMap)
  */
 $esc = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 $boot = json_encode(['settings' => $settings], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);
@@ -23,6 +24,7 @@ $boot = json_encode(['settings' => $settings], JSON_UNESCAPED_UNICODE | JSON_HEX
     <link rel="stylesheet" href="/order/assets/css/order.css?v=<?= $esc($version('css/order.css')) ?>">
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <script>window.__ORDER__ = <?= $boot ?>;</script>
+    <script type="importmap"><?= json_encode(['imports' => $importMap], JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) ?></script>
 </head>
 <body>
     <div class="shell">
@@ -35,6 +37,6 @@ $boot = json_encode(['settings' => $settings], JSON_UNESCAPED_UNICODE | JSON_HEX
         <button class="main-btn" id="mainBtn" type="button" hidden></button>
         <nav class="tabs" id="tabs" role="tablist" hidden></nav>
     </div>
-    <script type="module" src="/order/assets/js/app.js?v=<?= $esc($version('js/app.js')) ?>"></script>
+    <script type="module" src="<?= $esc($importMap['/order/assets/js/app.js'] ?? '/order/assets/js/app.js') ?>"></script>
 </body>
 </html>
