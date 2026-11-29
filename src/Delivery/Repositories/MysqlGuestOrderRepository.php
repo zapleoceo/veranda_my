@@ -126,7 +126,7 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
         $rows = $this->db->query(
             'SELECT ' . self::COLUMNS . " FROM {$this->t()}
              WHERE pay_method = 'qr' AND paid_at IS NULL AND created_at >= ?
-               AND (state IN ('awaiting', 'expired') OR (state = 'placed' AND COALESCE(incoming_status, 0) <> 7))
+               AND (state IN ('awaiting', 'expired') OR (state = 'placed' AND COALESCE(incoming_status, 0) <> 7 AND COALESCE(transaction_status, 1) NOT IN (2, 3)))
              ORDER BY id",
             [$since->format('Y-m-d H:i:s')]
         )->fetchAll();
