@@ -140,7 +140,7 @@ class WebhookController
             }
             $this->bot->withChatId($chatId)->sendMessageWithKeyboard(
                 'Выбери действие:',
-                [[['text' => 'Заказать доставку или самовывоз', 'web_app' => ['url' => Config::baseUrl() . '/order']]],
+                [[['text' => 'Заказать доставку или самовывоз', 'web_app' => ['url' => Config::baseUrl() . '/order/']]],
                  [['text' => 'Посмотреть меню', 'web_app' => ['url' => Config::baseUrl() . '/links/menu.php']]],
                  [['text' => 'Как добраться', 'url' => 'https://maps.app.goo.gl/wM9MMAGJjxUppDgR9']]]
             );
@@ -173,7 +173,7 @@ class WebhookController
             'Номер подтверждён.' . ($discount > 0
                 ? ' Ваша скидка гостя: ' . rtrim(rtrim(number_format($discount, 2, '.', ''), '0'), '.') . '%.'
                 : ''),
-            [[['text' => 'Открыть заказ', 'web_app' => ['url' => Config::baseUrl() . '/order']]]]
+            [[['text' => 'Открыть заказ', 'web_app' => ['url' => Config::baseUrl() . '/order/']]]]
         );
     }
 

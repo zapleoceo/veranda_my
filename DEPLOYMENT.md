@@ -118,7 +118,7 @@ crontab -l   # проверка
    - необязательно: `TMA_PICKUP`, `TMA_CASH` (по умолчанию `true`), `TMA_NEW_CLIENT_GROUP_ID` (группа Poster для новых гостей, по умолчанию 1 «Анонимы»), `TMA_DEFAULT_PREP_MIN` (15), `TMA_INITDATA_MAX_AGE` (86400).
    - Минимальный заказ, зона и тариф доставки — общие с `/onlineorder` (`ONLINEORDER_MIN_ORDER_VND`, `ONLINEORDER_MAX_RADIUS_KM`, `ONLINEORDER_DELIVERY_*`), алерты менеджерам — в `ONLINEORDER_TG_CHAT_ID`.
 2. Cron: строка `* * * * * … cron/tma_orders.php` из [`cron/crontab.txt`](cron/crontab.txt). Без активных заказов скрипт ничего не делает.
-3. Кнопка в боте: @BotFather → `/mybots` → @VerandamyBot → Bot Settings → Menu Button → URL `https://veranda.my/order`, текст «Заказать». Кнопка «Заказать доставку или самовывоз» в ответе на `/start` уже ведёт туда.
+3. Кнопка в боте: @BotFather → `/mybots` → @VerandamyBot → Bot Settings → Menu Button → URL `https://veranda.my/order/` (со слэшем: без него Apache отвечает 301 на http), текст «Заказать». Кнопка «Заказать доставку или самовывоз» в ответе на `/start` уже ведёт туда.
 4. Проверка: открыть бота с телефона → «Заказать»; в обычном браузере `/order` показывает экран «Откройте в Telegram» — так и должно быть.
 
 Таблицы `tma_links` и `tma_orders` создаются сами при первом запросе. Персональных данных гостей в них нет: имя, телефон, адреса и история — только в Poster.
