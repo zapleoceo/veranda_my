@@ -324,3 +324,7 @@ p { margin: 0; }
 .chip { border: 1px solid var(--border); background: var(--surface); color: inherit; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
 .chip.on { border-color: var(--accent, #d39a4f); color: var(--accent, #d39a4f); }
 #naPin { color: var(--ok, #34c759); }
+
+/* Manual copy when the clipboard is refused */
+.manual-copy { margin-top: 10px; }
+.copy-text { user-select: all; -webkit-user-select: all; padding: 12px; border: 1px dashed var(--border); border-radius: 12px; font-size: 16px; text-align: center; }
