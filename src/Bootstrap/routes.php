@@ -163,6 +163,8 @@ $app->group('/admin', function (RouteCollectorProxy $group) {
         ->add(RequirePermission::for('admin'));
     $group->map(['GET', 'POST'], '/telegram', [TelegramAdminController::class, 'index'])
         ->add(RequirePermission::for('admin'));
+    $group->map(['GET', 'POST'], '/payments', [\App\Controllers\Admin\PaymentsAdminController::class, 'index'])
+        ->add(RequirePermission::for('admin'));
     $group->map(['GET', 'POST'], '/menu', [MenuController::class, 'index'])
         ->add(RequirePermission::for('admin'));
     $group->map(['GET', 'POST'], '/access', [AccessController::class, 'index']);

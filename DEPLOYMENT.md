@@ -113,7 +113,7 @@ crontab -l   # проверка
 Включение (один раз, всё в руках владельца):
 1. `.env` на сервере:
    - `TELEGRAM_BOT_TOKEN` — уже есть (бот `@VerandamyBot`, им подписывается initData).
-   - `VIETQR_BANK_BIN=970418`, `VIETQR_ACCOUNT_NO=96247VQ9UU`, `VIETQR_ACCOUNT_NAME=BOKAREV STANISLAV` — QR и deeplink банков **на виртуальный счёт BIDV**, который видит SePay. Эти же ключи использует `/onlineorder`.
+   - Счёт для QR задаётся **в админке: Управление → «Оплата QR» (`/admin/payments`)**: банк, номер счёта, имя владельца; хранится в `system_meta` (`pay_qr_*`), действует и для `/order`, и для `/onlineorder`. Сейчас это виртуальный счёт BIDV `96247VQ9UU` (BOKAREV STANISLAV), который видит SePay. Пока в админке ничего не сохранено, берутся старые ключи `.env` `VIETQR_BANK_BIN` / `VIETQR_ACCOUNT_NO` / `VIETQR_ACCOUNT_NAME`.
    - `SEPAY_API_TOKEN` — уже есть; cron по нему подтягивает переводы, пока заказы ждут оплату.
    - необязательно: `TMA_PICKUP`, `TMA_CASH` (по умолчанию `true`), `TMA_NEW_CLIENT_GROUP_ID` (группа Poster для новых гостей, по умолчанию 1 «Анонимы»), `TMA_DEFAULT_PREP_MIN` (15), `TMA_INITDATA_MAX_AGE` (86400).
    - Минимальный заказ, зона и тариф доставки — общие с `/onlineorder` (`ONLINEORDER_MIN_ORDER_VND`, `ONLINEORDER_MAX_RADIUS_KM`, `ONLINEORDER_DELIVERY_*`), алерты менеджерам — в `ONLINEORDER_TG_CHAT_ID`.

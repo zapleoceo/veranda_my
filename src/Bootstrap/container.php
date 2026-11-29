@@ -496,8 +496,13 @@ return [
     // courier dispatch, payment QR, Telegram alerts. These closures
     // ARE the provider factories — OnlineOrderConfig decides which
     // implementation backs each interface, swap via .env, zero code.
-    \App\OnlineOrder\Infrastructure\OnlineOrderConfig::class => fn() =>
-        new \App\OnlineOrder\Infrastructure\OnlineOrderConfig(),
+    \App\OnlineOrder\Contracts\PaymentAccountSourceInterface::class => fn($c) =>
+        new \App\OnlineOrder\Infrastructure\SystemMetaPaymentAccountSource($c->get(Database::class)),
+
+    \App\OnlineOrder\Infrastructure\OnlineOrderConfig::class => fn($c) =>
+        new \App\OnlineOrder\Infrastructure\OnlineOrderConfig(
+            $c->get(\App\OnlineOrder\Contracts\PaymentAccountSourceInterface::class)
+        ),
 
     \App\OnlineOrder\Contracts\GeocoderInterface::class => function ($c) {
         $cfg = $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class);

@@ -6,7 +6,9 @@ namespace App\OnlineOrder\Infrastructure;
 
 use App\Infrastructure\Config;
 use App\Infrastructure\Contact;
+use App\OnlineOrder\Contracts\PaymentAccountSourceInterface;
 use App\OnlineOrder\Domain\GeoPoint;
+use App\OnlineOrder\Domain\PaymentAccount;
 
 /**
  * Single source of truth for every /onlineorder tunable. Reads from
@@ -24,6 +26,8 @@ use App\OnlineOrder\Domain\GeoPoint;
  */
 final class OnlineOrderConfig
 {
+    public function __construct(private readonly ?PaymentAccountSourceInterface $accounts = null) {}
+
     // ─── Core location ────────────────────────────────────────────
     public function spotId(): int
     {
@@ -197,9 +201,23 @@ final class OnlineOrderConfig
         return in_array($v, ['vietqr', 'sepay', 'none'], true) ? $v : 'vietqr';
     }
 
-    public function vietQrBankBin(): string     { return Config::get('VIETQR_BANK_BIN', ''); }
-    public function vietQrAccountNo(): string   { return Config::get('VIETQR_ACCOUNT_NO', ''); }
-    public function vietQrAccountName(): string { return Config::get('VIETQR_ACCOUNT_NAME', ''); }
+    /**
+     * The receiving account is edited in /admin/payments (system_meta);
+     * without a source (tests, legacy wiring) the .env VIETQR_* keys apply.
+     */
+    public function paymentAccount(): PaymentAccount
+    {
+        if ($this->accounts !== null) return $this->accounts->current();
+        return new PaymentAccount(
+            trim(Config::get('VIETQR_BANK_BIN', '')),
+            trim(Config::get('VIETQR_ACCOUNT_NO', '')),
+            trim(Config::get('VIETQR_ACCOUNT_NAME', '')),
+        );
+    }
+
+    public function vietQrBankBin(): string     { return $this->paymentAccount()->bankBin; }
+    public function vietQrAccountNo(): string   { return $this->paymentAccount()->accountNo; }
+    public function vietQrAccountName(): string { return $this->paymentAccount()->accountName; }
     public function vietQrTemplate(): string    { return Config::get('VIETQR_TEMPLATE', 'compact2'); }
 
     public function sepayAccount(): string { return Config::get('SEPAY_QR_ACCOUNT', ''); }

@@ -16,16 +16,11 @@ use App\OnlineOrder\Infrastructure\OnlineOrderConfig;
  *   TMA_NEW_CLIENT_GROUP_ID  Poster client group for new guests (1 = «Анонимы»)
  *   TMA_PICKUP               allow pickup (true)
  *   TMA_CASH                 allow paying cash to the courier / at the till (true)
- *   TMA_BANK_CODE            VietQR deeplink bank code; derived from VIETQR_BANK_BIN when empty
+ *   TMA_BANK_CODE            VietQR deeplink bank code; derived from the bank set in /admin/payments when empty
  *   TMA_DEFAULT_PREP_MIN     prep minutes for dishes without kitchen history (15)
  */
 final class OrderAppConfig
 {
-    private const BIN_TO_CODE = [
-        '970436' => 'vcb', '970407' => 'tcb', '970422' => 'mb', '970418' => 'bidv',
-        '970415' => 'icb', '970416' => 'acb', '970432' => 'vpb', '970423' => 'tpb',
-    ];
-
     public function __construct(public readonly OnlineOrderConfig $shop) {}
 
     public function botToken(): string       { return trim(Config::get('TELEGRAM_BOT_TOKEN', '') ?: Config::get('TG_BOT_TOKEN', '')); }
@@ -46,7 +41,7 @@ final class OrderAppConfig
     {
         $code = strtolower(trim(Config::get('TMA_BANK_CODE', '')));
         if ($code !== '') return $code;
-        return self::BIN_TO_CODE[trim($this->shop->vietQrBankBin())] ?? '';
+        return $this->shop->paymentAccount()->bankCode();
     }
 
     public function staffChatId(): string
