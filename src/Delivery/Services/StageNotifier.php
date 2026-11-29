@@ -30,8 +30,9 @@ final class StageNotifier
             ? '🛵 Доставка: ' . self::esc($o->addressText)
             : '🏃 Самовывоз';
         $when = $o->scheduledAt !== null ? "\n⏰ Ко времени: " . $o->scheduledAt->format('d.m H:i') : '';
-        $pay = $o->payMethod === GuestOrder::PAY_QR
-            ? '💳 QR-перевод <code>' . $o->reference() . '</code> — сверится автоматически'
+        $prepaid = $o->payMethod === GuestOrder::PAY_QR;
+        $pay = $prepaid
+            ? '✅ <b>ОПЛАЧЕН</b> QR-переводом <code>' . $o->reference() . '</code> (SePay)'
             : '💵 ' . ($o->mode === GuestOrder::MODE_DELIVERY ? 'Наличными курьеру' : 'Оплата на кассе');
 
         $this->bot->toStaff(
@@ -44,19 +45,32 @@ final class StageNotifier
 
         $this->bot->toGuest(
             $o->tgUserId,
-            "Заказ <b>№{$o->id}</b> принят — {$money}.\n"
-            . ($o->payMethod === GuestOrder::PAY_QR
-                ? 'Оплатите переводом с назначением <code>' . $o->reference() . '</code>, и мы сразу начнём готовить.'
-                : 'Менеджер подтвердит его в течение пары минут.')
+            $prepaid
+                ? "✅ Оплата заказа <b>№{$o->id}</b> получена ({$money}). Заказ передан в ресторан."
+                : "Заказ <b>№{$o->id}</b> принят — {$money}.\nМенеджер подтвердит его в течение пары минут."
         );
     }
 
-    public function paid(GuestOrder $o): void
+    /** Prepaid order created: only the guest hears about it, nobody cooks yet. */
+    public function awaitingPayment(GuestOrder $o): void
     {
-        $this->bot->toGuest($o->tgUserId, "✅ Оплата заказа <b>№{$o->id}</b> получена. Передаём на кухню.");
-        $this->bot->toStaff(
-            "✅ <b>Оплата получена</b>: заказ №{$o->id} (Poster #{$o->incomingOrderId}), "
-            . self::money($o->amountVnd) . ', назначение <code>' . $o->reference() . '</code>'
+        $this->bot->toGuest(
+            $o->tgUserId,
+            "Заказ <b>№{$o->id}</b> создан — " . self::money($o->amountVnd) . ".\n"
+            . 'Оплатите переводом с назначением <code>' . $o->reference() . '</code> в течение '
+            . self::PAY_WINDOW_MIN . ' мин. Как только деньги придут, передадим заказ в ресторан.'
+        );
+    }
+
+    /** Minutes a prepaid order waits for the transfer before it is dropped. */
+    public const PAY_WINDOW_MIN = 30;
+
+    public function expired(GuestOrder $o): void
+    {
+        $this->orders->setNotifiedStage($o->id, OrderStage::CANCELED);
+        $this->bot->toGuest(
+            $o->tgUserId,
+            "Время оплаты заказа <b>№{$o->id}</b> вышло, он отменён. Если вы уже перевели деньги — напишите нам, разберёмся."
         );
     }
 

@@ -26,7 +26,8 @@ export function renderPay(root, ctx, params) {
             <span class="big num">${vnd(order.amount_vnd)}</span></div>
         ${p ? `
         <button class="btn primary block" type="button" data-act="banks">${icon.bank} ${esc(t('payInBank'))}</button>
-        <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b><div class="small muted">${esc(t('waitingHint'))}</div></div></div>
+        <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b><div class="small muted">${esc(t('prepayHint'))}</div></div></div>
+        <button class="btn ghost block" type="button" data-act="check">${esc(t('checkPayment'))}</button>
         <div class="qr-wrap"><img src="${esc(p.qr_url)}" alt="${esc(t('qrAlt'))}" width="220" height="220"><small>${esc(t('qrHint'))}</small></div>
         <button class="btn ghost block" type="button" data-act="saveqr">${esc(t('saveQr'))}</button>
         <div class="group">
@@ -53,6 +54,25 @@ export function renderPay(root, ctx, params) {
     return () => { stopped = true; clearInterval(timer); };
 }
 
+/** «I paid»: the server asks SePay right now instead of waiting for the minute cron. */
+async function checkNow(btn, ctx, order) {
+    btn.disabled = true; btn.classList.add('loading');
+    try {
+        const r = await api.checkPayment(order.id);
+        if (r.order.stage !== 'await_payment') {
+            tg.haptic('success');
+            ctx.toast(t('paymentReceived'));
+            ctx.go('track', { id: order.id, order: r.order }, { replace: true });
+            return;
+        }
+        ctx.toast(t('paymentNotYet'));
+    } catch (e) {
+        ctx.toast(errorText(e.code || 'internal'), 'error');
+    } finally {
+        btn.disabled = false; btn.classList.remove('loading');
+    }
+}
+
 async function load(root, ctx, params) {
     try {
         const r = await api.order(params.id);
@@ -74,6 +94,7 @@ export function onPayClick(e, root, ctx, params) {
     const p = params.order?.payment;
     if (act === 'banks' && p) { openBanks(p); return true; }
     if (act === 'saveqr' && p) { tg.openLink(p.qr_url); ctx.toast(t('saveQrHint')); return true; }
+    if (act === 'check' && params.order) { checkNow(e.target.closest('[data-act]'), ctx, params.order); return true; }
     return false;
 }
 

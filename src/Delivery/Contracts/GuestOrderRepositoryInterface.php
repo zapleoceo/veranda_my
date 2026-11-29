@@ -28,7 +28,21 @@ interface GuestOrderRepositoryInterface
         array $lines,
         ?\DateTimeImmutable $scheduledAt,
         \DateTimeImmutable $now,
+        string $state = GuestOrder::STATE_CREATING,
+        ?array $draft = null,
     ): int;
+
+    /** What to send to Poster once a prepaid order's transfer arrives. */
+    public function draft(int $id): ?array;
+
+    /** Unpaid prepaid order ran out of time; false if it got paid meanwhile. */
+    public function markExpired(int $id): bool;
+
+    /** @return GuestOrder[] prepaid orders not paid in time, created before $before */
+    public function unpaidAwaiting(\DateTimeImmutable $before): array;
+
+    /** @return GuestOrder[] paid but not yet in Poster (first try or a retry) */
+    public function readyToSubmit(\DateTimeImmutable $since): array;
 
     public function markPlaced(int $id, int $incomingOrderId): void;
 
@@ -36,7 +50,7 @@ interface GuestOrderRepositoryInterface
 
     public function find(int $id): ?GuestOrder;
 
-    /** @return GuestOrder[] newest first, placed orders only */
+    /** @return GuestOrder[] newest first: placed, awaiting payment and expired */
     public function forUser(int $tgUserId, int $limit): array;
 
     /** Orders this Telegram account placed (or tried to) since $since — for throttling. */

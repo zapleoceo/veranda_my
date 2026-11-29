@@ -83,6 +83,10 @@ final class PosterIncomingOrderWriter implements IncomingOrderWriterInterface
         if ($d->deliveryPriceVnd > 0) {
             $params['delivery_price'] = $d->deliveryPriceVnd * 100;
         }
+        if ($d->prepaidVnd > 0) {
+            // createIncomingOrder «payment»: type 1 = paid in advance, sum in minor units.
+            $params['payment'] = ['type' => 1, 'sum' => $d->prepaidVnd * 100, 'currency' => 'VND'];
+        }
         return $params;
     }
 

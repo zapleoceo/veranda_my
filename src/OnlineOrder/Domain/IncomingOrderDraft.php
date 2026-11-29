@@ -32,6 +32,8 @@ final class IncomingOrderDraft
         public readonly int              $clientId = 0,
         public readonly ?string          $email = null,
         public readonly ?\DateTimeImmutable $deliveryTime = null,
+        /** Already paid by transfer (Mini App prepay): Poster marks the order prepaid. */
+        public readonly int              $prepaidVnd = 0,
     ) {
         if (!in_array($serviceMode, [self::MODE_PICKUP, self::MODE_DELIVERY], true)) {
             throw new \InvalidArgumentException('unsupported_service_mode');

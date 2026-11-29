@@ -36,6 +36,11 @@ final class OrderStage
     public static function resolve(GuestOrder $o, KitchenProgress $k): string
     {
         if ($o->state === GuestOrder::STATE_FAILED) return self::FAILED;
+        // Prepaid flow, before Poster: waiting for money, then handing over.
+        if ($o->state === GuestOrder::STATE_EXPIRED && !$o->isPaid()) return self::CANCELED;
+        if (in_array($o->state, [GuestOrder::STATE_AWAITING, GuestOrder::STATE_EXPIRED], true)) {
+            return $o->isPaid() ? self::CONFIRMING : self::AWAIT_PAYMENT;
+        }
         if ($o->incomingStatus === self::INCOMING_REJECTED || $o->transactionStatus === self::CHECK_DELETED) {
             return self::CANCELED;
         }

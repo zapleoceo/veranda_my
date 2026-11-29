@@ -46,9 +46,9 @@ final class OrderTrackingService
 
         if ($o->needsPayment()) {
             try {
+                // Orders placed before prepay-only (pay after placing).
                 foreach ($this->payments->reconcile($now, [$o]) as $paid) {
                     $o = $paid;
-                    $this->notifier->paid($o);
                 }
             } catch (\Throwable $e) {
                 $this->warn('payment reconcile failed', $o, $e);

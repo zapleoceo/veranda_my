@@ -133,14 +133,37 @@ final class FakeOrders implements GuestOrderRepositoryInterface
     public array $paidBy = [];
 
     public function reserve(int $tgUserId, int $clientId, string $mode, string $payMethod, int $amountVnd, float $discountPct,
-        int $deliveryFeeVnd, string $addressText, int $travelMin, array $lines, ?\DateTimeImmutable $scheduledAt, \DateTimeImmutable $now): int
+        int $deliveryFeeVnd, string $addressText, int $travelMin, array $lines, ?\DateTimeImmutable $scheduledAt, \DateTimeImmutable $now,
+        string $state = GuestOrder::STATE_CREATING, ?array $draft = null): int
     {
         $id = $this->next++;
-        $this->rows[$id] = new GuestOrder($id, $tgUserId, $clientId, GuestOrder::STATE_CREATING, $mode, $payMethod, $amountVnd,
+        $this->rows[$id] = new GuestOrder($id, $tgUserId, $clientId, $state, $mode, $payMethod, $amountVnd,
             $discountPct, $deliveryFeeVnd, $addressText, $travelMin, $lines, $now, $scheduledAt);
+        if ($draft !== null) $this->drafts[$id] = json_decode(json_encode($draft), true); // like the JSON column
         return $id;
     }
-    public function markPlaced(int $id, int $incomingOrderId): void { $this->replace($id, state: GuestOrder::STATE_PLACED, incoming: $incomingOrderId); }
+    public array $drafts = [];
+    public function draft(int $id): ?array { return $this->drafts[$id] ?? null; }
+    public function markExpired(int $id): bool
+    {
+        $o = $this->rows[$id];
+        if ($o->state !== GuestOrder::STATE_AWAITING || $o->paidAt !== null) return false;
+        $this->replace($id, state: GuestOrder::STATE_EXPIRED);
+        return true;
+    }
+    public function unpaidAwaiting(\DateTimeImmutable $before): array
+    {
+        return array_values(array_filter($this->rows, fn(GuestOrder $o) => $o->state === GuestOrder::STATE_AWAITING && $o->paidAt === null && $o->createdAt < $before));
+    }
+    public function readyToSubmit(\DateTimeImmutable $since): array
+    {
+        return array_values(array_filter($this->rows, fn(GuestOrder $o) => $o->isReadyToSubmit()));
+    }
+    public function markPlaced(int $id, int $incomingOrderId): void
+    {
+        if (!in_array($this->rows[$id]->state, [GuestOrder::STATE_CREATING, GuestOrder::STATE_AWAITING, GuestOrder::STATE_EXPIRED], true)) return;
+        $this->replace($id, state: GuestOrder::STATE_PLACED, incoming: $incomingOrderId);
+    }
     public function markFailed(int $id): void { $this->replace($id, state: GuestOrder::STATE_FAILED); }
     public function find(int $id): ?GuestOrder
     {
@@ -151,7 +174,7 @@ final class FakeOrders implements GuestOrderRepositoryInterface
     }
     public function forUser(int $tgUserId, int $limit): array
     {
-        return array_values(array_filter($this->rows, fn(GuestOrder $o) => $o->tgUserId === $tgUserId && $o->state === GuestOrder::STATE_PLACED));
+        return array_values(array_filter($this->rows, fn(GuestOrder $o) => $o->tgUserId === $tgUserId && in_array($o->state, [GuestOrder::STATE_PLACED, GuestOrder::STATE_AWAITING, GuestOrder::STATE_EXPIRED], true)));
     }
     public function countSince(int $tgUserId, \DateTimeImmutable $since): int
     {
@@ -159,9 +182,9 @@ final class FakeOrders implements GuestOrderRepositoryInterface
     }
     public function awaitingPayment(\DateTimeImmutable $since): array
     {
-        return array_values(array_filter($this->rows, fn(GuestOrder $o) => $o->state === GuestOrder::STATE_PLACED && $o->needsPayment()));
+        return array_values(array_filter($this->rows, fn(GuestOrder $o) => in_array($o->state, [GuestOrder::STATE_PLACED, GuestOrder::STATE_AWAITING, GuestOrder::STATE_EXPIRED], true) && $o->needsPayment()));
     }
-    public function active(\DateTimeImmutable $since): array { return array_values($this->rows); }
+    public function active(\DateTimeImmutable $since): array { return array_values(array_filter($this->rows, fn(GuestOrder $o) => $o->state === GuestOrder::STATE_PLACED)); }
     public function markPaid(int $id, int $sepayId, \DateTimeImmutable $paidAt): bool
     {
         if ($this->rows[$id]->paidAt !== null) return false;
@@ -183,7 +206,7 @@ final class FakeOrders implements GuestOrderRepositoryInterface
         $o = $this->rows[$id];
         $this->rows[$id] = new GuestOrder($o->id, $o->tgUserId, $o->clientId, $state, $o->mode, $o->payMethod, $o->amountVnd,
             $o->discountPct, $o->deliveryFeeVnd, $o->addressText, $o->travelMin, $o->lines, $o->createdAt, $o->scheduledAt,
-            $incoming ?? $o->incomingOrderId);
+            $incoming ?? $o->incomingOrderId, $o->paidAt, $o->incomingStatus, $o->transactionId, $o->transactionStatus, $o->kitchen, $o->syncedAt);
     }
 }
 

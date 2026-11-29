@@ -21,7 +21,7 @@ $preview = $account->isComplete()
 <div class="card" style="max-width:760px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1rem">
         <div>
-            <h2 style="margin-bottom:.25rem">Счёт для оплаты по QR</h2>
+            <h2 style="margin-bottom:.25rem">Счёт для предоплаты по QR</h2>
             <p style="color:#6b7280;font-size:.8rem;margin:0">Куда гости переводят деньги: Telegram Mini App (/order) и сайт (/onlineorder).</p>
         </div>
         <div style="text-align:right;font-size:.8rem;color:#6b7280">
@@ -69,8 +69,41 @@ $preview = $account->isComplete()
     </div>
 
     <div style="margin-top:1.25rem;padding:.75rem 1rem;background:#fffbeb;border:1px solid #fde68a;border-radius:8px;font-size:.8rem;color:#92400e">
-        Оплата отмечается автоматически, только если этот счёт подключён в SePay (сейчас там BIDV VA 96247VQ9UU).
-        Поменяли на счёт, которого нет в SePay, — заказы будут ждать ручного подтверждения.
+        Заказ из Mini App уходит в ресторан только после того, как SePay увидит перевод на этот счёт (сейчас BIDV VA 96247VQ9UU).
+        Если поставить счёт, которого нет в SePay, оплаты не подтвердятся и заказы не дойдут до кассы.
         Уже выданные QR не меняются: гость, открывший оплату до сохранения, видит старый счёт.
     </div>
+</div>
+
+<?php /** @var array $staff enabled, chat, thread, title, input */ ?>
+<div class="card" style="max-width:760px;margin-top:1.25rem">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1rem">
+        <div>
+            <h2 style="margin-bottom:.25rem">Уведомления персоналу</h2>
+            <p style="color:#6b7280;font-size:.8rem;margin:0">Сообщение об оплаченном заказе из Telegram Mini App. Заказ приходит в Poster только после оплаты.</p>
+        </div>
+        <div style="text-align:right;font-size:.8rem;font-weight:700;color:<?= $staff['enabled'] ? '#059669' : '#6b7280' ?>">
+            <?= $staff['enabled'] ? 'Включены' : 'Выключены' ?>
+            <?php if ($staff['title'] !== ''): ?>
+                <div style="font-weight:400;color:#6b7280">«<?= $h($staff['title']) ?>»<?= $staff['thread'] ? ' · тема #' . (int)$staff['thread'] : '' ?></div>
+            <?php endif; ?>
+        </div>
+    </div>
+    <form method="POST">
+        <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+        <input type="hidden" name="form" value="staff">
+        <div style="margin-bottom:.75rem">
+            <label for="target">Группа и тема</label>
+            <input id="target" name="target" value="<?= $h($staff['input']) ?>" autocomplete="off" spellcheck="false"
+                   style="font-family:ui-monospace,monospace" placeholder="https://t.me/c/3889942420/5279/5283">
+            <div style="font-size:.75rem;color:#6b7280;margin-top:.3rem">В нужной теме группы: меню сообщения → «Копировать ссылку», вставьте сюда. Бот @VerandamyBot должен быть в группе.</div>
+        </div>
+        <label style="display:flex;align-items:center;gap:.4rem;font-weight:400;font-size:.875rem;cursor:pointer;margin-bottom:.5rem">
+            <input type="checkbox" name="enabled" value="1" <?= $staff['enabled'] ? 'checked' : '' ?>> Присылать уведомления
+        </label>
+        <label style="display:flex;align-items:center;gap:.4rem;font-weight:400;font-size:.875rem;cursor:pointer;margin-bottom:1rem">
+            <input type="checkbox" name="test" value="1"> Отправить тестовое сообщение после сохранения
+        </label>
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+    </form>
 </div>

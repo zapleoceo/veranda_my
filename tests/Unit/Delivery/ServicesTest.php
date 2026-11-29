@@ -216,35 +216,60 @@ final class ServicesTest extends TestCase
         $this->place([]);
     }
 
-    public function test_delivery_order_prices_discount_and_poster_draft(): void
+    public function test_qr_order_waits_for_money_before_poster(): void
     {
         $this->links->link(5, 1043);
         $o = $this->place(['comment' => 'позвонить']);
 
         // 190 000 borscht (−10%) + 400 000 hookah (no discount) = 571 000
         $this->assertSame(571000, $o->amountVnd);
-        $this->assertSame(GuestOrder::STATE_PLACED, $o->state);
-        $this->assertSame(531, $o->incomingOrderId);
+        $this->assertSame(GuestOrder::STATE_AWAITING, $o->state);
+        $this->assertNull($o->incomingOrderId);
         $this->assertSame(28000, $o->deliveryFeeVnd);
         $this->assertSame(12, $o->travelMin, '2.4 km × 3.2 + 4');
         $this->assertSame([6, 0], [$o->lines[0]->prepMin, $o->lines[1]->prepMin], 'hookah has no kitchen station');
-        $this->assertSame([true, false], [$o->lines[0]->cooked, $o->lines[1]->cooked], 'no kitchen station → not tracked');
+        $this->assertSame([], $this->writer->drafts, 'nothing in Poster before the transfer');
+        $this->assertSame([], $this->bot->staff, 'staff hear only about paid orders');
+        $this->assertSame(5, $this->bot->guest[0][0]);
+        $this->assertStringContainsString('VR1001', $this->bot->guest[0][1]);
+    }
 
+    public function test_paid_order_goes_to_poster_as_prepaid(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place(['comment' => 'позвонить']);
+        $this->orders->markPaid($o->id, 777, $this->now);
+        $placed = $this->placement()->submitPaid($this->orders->find($o->id));
+
+        $this->assertSame(GuestOrder::STATE_PLACED, $placed->state);
+        $this->assertSame(531, $placed->incomingOrderId);
         $d = $this->writer->drafts[0];
         $this->assertSame(1043, $d->clientId);
         $this->assertSame(3, $d->serviceMode);
+        $this->assertSame(571000, $d->prepaidVnd);
+        $this->assertSame('', $d->phone, 'the card is attached by client_id');
         $this->assertSame('Tran Phu 86, кв. 1204', $d->address->fullText());
         $this->assertSame(28000, $d->deliveryPriceVnd);
+        $this->assertSame([301, 700], array_map(fn($l) => $l->productId, $d->lines));
         $this->assertStringContainsString('заказ №1001', $d->comment);
-        $this->assertStringContainsString('назначение VR1001', $d->comment);
+        $this->assertStringContainsString('ОПЛАЧЕНО ЗАРАНЕЕ', $d->comment);
+        $this->assertStringContainsString('VR1001', $d->comment);
         $this->assertStringContainsString('Скидка гостя 10% (группа Известные гости)', $d->comment);
         $this->assertStringContainsString('Гость: позвонить', $d->comment);
-
         $this->assertCount(1, $this->bot->staff);
+        $this->assertStringContainsString('ОПЛАЧЕН', $this->bot->staff[0]);
         $this->assertStringContainsString('571 000 ₫', $this->bot->staff[0]);
-        $this->assertSame(5, $this->bot->guest[0][0]);
+        $this->assertNull($this->placement()->submitPaid($this->orders->find($o->id)), 'never twice');
+        $this->assertCount(1, $this->writer->drafts);
     }
 
+    public function test_unpaid_order_cannot_be_submitted(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $this->assertNull($this->placement()->submitPaid($o));
+        $this->assertSame([], $this->writer->drafts);
+    }
     public function test_pickup_cash_has_no_address(): void
     {
         $this->links->link(5, 1043);
@@ -287,16 +312,29 @@ final class ServicesTest extends TestCase
         $this->place(['address_id' => 0, 'address' => ['address' => 'Cam Ranh airport']]);
     }
 
-    public function test_poster_failure_marks_the_order_failed(): void
+    public function test_poster_failure_after_payment_is_retried_not_lost(): void
     {
         $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $this->orders->markPaid($o->id, 777, $this->now);
         $this->writer->fail = new \RuntimeException('Poster API: 500');
-        try { $this->place([]); $this->fail('no error'); }
-        catch (OrderAppError $e) { $this->assertSame('poster_unavailable', $e->errorCode); }
-        $this->assertSame(GuestOrder::STATE_FAILED, $this->orders->find(1001)->state);
+        $this->assertNull($this->placement()->submitPaid($this->orders->find($o->id)));
+        $this->assertTrue($this->orders->find($o->id)->isReadyToSubmit(), 'paid money keeps the order in the queue');
         $this->assertSame([], $this->bot->staff, 'no alert for an order that is not in Poster');
+
+        $this->writer->fail = null;
+        $this->assertSame(GuestOrder::STATE_PLACED, $this->placement()->submitPaid($this->orders->find($o->id))->state);
     }
 
+    public function test_poster_failure_on_pay_at_till_marks_the_order_failed(): void
+    {
+        $this->links->link(5, 1043);
+        // TMA_CASH=true comes from the test env (cash is off by default on prod).
+        $this->writer->fail = new \RuntimeException('Poster API: 500');
+        try { $this->place(['mode' => 'pickup', 'pay' => 'cash', 'address_id' => 0]); $this->fail('no error'); }
+        catch (OrderAppError $e) { $this->assertSame('poster_unavailable', $e->errorCode); }
+        $this->assertSame(GuestOrder::STATE_FAILED, $this->orders->find(1001)->state);
+    }
     public function test_throttle_counts_attempts_per_telegram_account(): void
     {
         $this->links->link(5, 1043);
@@ -327,6 +365,73 @@ final class ServicesTest extends TestCase
         $this->assertSame(3, $this->orders->paidBy[$o->id], 'the short transfer did not count');
         $this->assertSame([], $this->payments([['sepay_id' => 3, 'amount_vnd' => 571000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']])
             ->reconcile($this->now->modify('+4 minutes')), 'never paid twice');
+    }
+
+    private function confirmations(array $rows, int &$pulls = 0): \App\Delivery\Services\PaymentConfirmationService
+    {
+        return new \App\Delivery\Services\PaymentConfirmationService(
+            $this->orders, $this->payments($rows), $this->placement(), new StageNotifier($this->orders, $this->bot),
+            function () use (&$pulls): void { $pulls++; },
+        );
+    }
+
+    public function test_cron_pays_and_hands_over_to_poster(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $pulls = 0;
+        $r = $this->confirmations([['sepay_id' => 3, 'amount_vnd' => 571000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']], $pulls)
+            ->runCron($this->now->modify('+3 minutes'));
+        $this->assertSame(['paid' => 1, 'submitted' => 1, 'expired' => 0], $r);
+        $this->assertSame(1, $pulls, 'SePay pulled once while an order waits');
+        $this->assertSame(GuestOrder::STATE_PLACED, $this->orders->find($o->id)->state);
+        $this->assertSame(571000, $this->writer->drafts[0]->prepaidVnd);
+    }
+
+    public function test_nothing_waiting_means_no_sepay_call(): void
+    {
+        $pulls = 0;
+        $this->confirmations([], $pulls)->runCron($this->now);
+        $this->assertSame(0, $pulls);
+    }
+
+    public function test_unpaid_order_expires_after_the_window_and_a_late_transfer_revives_it(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $c = $this->confirmations([]);
+        $this->assertSame(0, $c->runCron($this->now->modify('+29 minutes'))['expired'], 'still inside the window');
+        $this->assertSame(1, $c->runCron($this->now->modify('+31 minutes'))['expired']);
+        $this->assertSame(GuestOrder::STATE_EXPIRED, $this->orders->find($o->id)->state);
+        $this->assertSame([], $this->writer->drafts);
+        $this->assertStringContainsString('вышло', end($this->bot->guest)[1]);
+
+        // The guest paid anyway an hour later: money is in, the order goes out.
+        $late = $this->confirmations([['sepay_id' => 9, 'amount_vnd' => 571000, 'text' => 'VR1001', 'at' => '2026-11-29 21:30:00']])
+            ->runCron($this->now->modify('+70 minutes'));
+        $this->assertSame(1, $late['submitted']);
+        $this->assertSame(GuestOrder::STATE_PLACED, $this->orders->find($o->id)->state);
+    }
+
+    public function test_guest_check_pulls_bank_and_places_the_order(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $pulls = 0;
+        $after = $this->confirmations([['sepay_id' => 3, 'amount_vnd' => 571000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']], $pulls)
+            ->confirm($o, $this->now->modify('+3 minutes'), true);
+        $this->assertSame(1, $pulls);
+        $this->assertSame(GuestOrder::STATE_PLACED, $after->state);
+    }
+
+    public function test_short_transfer_does_not_place_the_order(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $after = $this->confirmations([['sepay_id' => 3, 'amount_vnd' => 500000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']])
+            ->confirm($o, $this->now->modify('+3 minutes'), true);
+        $this->assertSame(GuestOrder::STATE_AWAITING, $after->state);
+        $this->assertSame([], $this->writer->drafts);
     }
 
     public function test_payment_view_has_qr_and_bank_links(): void

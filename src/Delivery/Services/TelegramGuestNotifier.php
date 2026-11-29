@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Delivery\Services;
 
 use App\Delivery\Contracts\GuestNotifierInterface;
+use App\Delivery\Infrastructure\StaffNotifySettings;
 use App\Infrastructure\HttpClient;
 use App\Infrastructure\Logger;
 use App\Infrastructure\TelegramBotClient;
@@ -17,9 +18,8 @@ use App\Infrastructure\TelegramBotClient;
 final class TelegramGuestNotifier implements GuestNotifierInterface
 {
     public function __construct(
-        private readonly string $botToken,
-        private readonly string $staffChatId,
-        private readonly ?int   $staffThreadId,
+        private readonly string               $botToken,
+        private readonly StaffNotifySettings  $staff,
     ) {}
 
     public function toGuest(int $tgUserId, string $html): void
@@ -27,9 +27,11 @@ final class TelegramGuestNotifier implements GuestNotifierInterface
         $this->send((string)$tgUserId, $html, null);
     }
 
+    /** Only when the owner switched it on in /admin/payments, to the group/topic chosen there. */
     public function toStaff(string $html): void
     {
-        $this->send($this->staffChatId, $html, $this->staffThreadId);
+        if (!$this->staff->enabled()) return;
+        $this->send($this->staff->chatId(), $html, $this->staff->threadId());
     }
 
     private function send(string $chatId, string $html, ?int $threadId): void

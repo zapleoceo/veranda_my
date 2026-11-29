@@ -48,6 +48,7 @@ export const api = {
     locate:   (payload)  => request('POST', '/locate', payload),
     orders:   ()         => request('GET',  '/orders'),
     order:    (id)       => request('GET',  '/orders/' + Number(id)),
+    checkPayment: (id)   => request('POST', '/orders/' + Number(id) + '/check-payment', {}),
     place:    (payload)  => request('POST', '/orders', payload),
     profile:  (fields)   => request('POST', '/profile', fields),
     removeAddress: (id)  => request('DELETE', '/addresses/' + Number(id)),
