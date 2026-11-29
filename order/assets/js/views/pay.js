@@ -12,6 +12,7 @@ import { esc, vnd } from '../core/format.js';
 import { icon, openSheet, closeSheet } from '../core/ui.js';
 import { t, errorText } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
+import { copyText, selectText } from '../core/clipboard.js';
 
 const POLL_MS = 4000;
 
@@ -86,8 +87,14 @@ export function onPayClick(e, root, ctx, params) {
     const copy = e.target.closest('[data-copy]');
     if (copy) {
         const v = copy.dataset.copy;
-        const done = () => { tg.haptic('light'); ctx.toast(t('copied', { v })); };
-        try { navigator.clipboard.writeText(v).then(done, done); } catch (_) { done(); }
+        copyText(v).then((ok) => {
+            if (ok) { tg.haptic('light'); ctx.toast(t('copied', { v })); return; }
+            // Not copied: select the value on screen for copying by hand.
+            const target = copy.closest('.copyrow')?.querySelector('.v b');
+            if (target) selectText(target);
+            tg.haptic('warning');
+            ctx.toast(t('copyByHand'), 'error');
+        });
         return true;
     }
     const act = e.target.closest('[data-act]')?.dataset.act;

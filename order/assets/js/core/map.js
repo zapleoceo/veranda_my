@@ -16,6 +16,7 @@ import { esc } from './format.js';
 import { openSheet, closeSheet } from './ui.js';
 import { t } from './i18n.js';
 import { tg } from './tg.js';
+import { copyText, selectText } from './clipboard.js';
 
 const LEAFLET = 'https://unpkg.com/leaflet@1.9.4/dist/';
 let leafletReady = null;
@@ -82,14 +83,21 @@ export function openOnMap(p, { title = '' } = {}) {
             <button class="rowbtn" type="button" data-open="apple"><span class="v"><b>Apple Maps</b></span></button>
             ${android ? `<button class="rowbtn" type="button" data-open="geo"><span class="v"><b>${esc(t('otherMapApp'))}</b><span>${esc(t('otherMapAppHint'))}</span></span></button>` : ''}
             <button class="rowbtn" type="button" data-open="copy"><span class="v"><b>${esc(t('copyCoords'))}</b><span class="num">${esc(p.text)}</span></span></button>
-        </div>`, { label: t('openOnMap') });
-    sheet.addEventListener('click', (e) => {
+        </div>
+        <div class="manual-copy" id="mcBox" hidden><p class="muted small">${esc(t('copyByHand'))}</p>
+            <div class="copy-text num" id="mcText">${esc(p.text)}</div></div>`, { label: t('openOnMap') });
+    sheet.addEventListener('click', async (e) => {
         const b = e.target.closest('[data-open]');
         if (!b) return;
         const how = b.dataset.open;
         if (how === 'copy') {
-            const done = () => { tg.haptic('light'); closeSheet(); };
-            try { navigator.clipboard.writeText(p.text).then(done, done); } catch (_) { done(); }
+            // Close and buzz only when the clipboard really took it; otherwise
+            // keep the sheet and show the numbers ready to copy by hand.
+            if (await copyText(p.text)) { tg.haptic('success'); closeSheet(); return; }
+            const box = sheet.querySelector('#mcBox');
+            box.hidden = false;
+            selectText(sheet.querySelector('#mcText'));
+            tg.haptic('warning');
             return;
         }
         // HTTPS opens in the browser / maps app from any client; geo: is an
