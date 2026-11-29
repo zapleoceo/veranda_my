@@ -30,6 +30,8 @@ interface GuestOrderRepositoryInterface
         \DateTimeImmutable $now,
         string $state = GuestOrder::STATE_CREATING,
         ?array $draft = null,
+        ?float $destLat = null,
+        ?float $destLng = null,
     ): int;
 
     /** What to send to Poster once a prepaid order's transfer arrives. */

@@ -131,10 +131,16 @@ final class OrderPlacementService
 
         $lines = array_map(fn(PricedLine $l) => $this->snapshot($l), $priced->lines);
         $serviceMode = $req->mode === GuestOrder::MODE_DELIVERY ? IncomingOrderDraft::MODE_DELIVERY : IncomingOrderDraft::MODE_PICKUP;
-        $tail = $this->commentTail($req, $priced, $profile, $amount, $feeVnd, $scheduledAt);
+        $tail = $this->commentTail($req, $priced, $profile, $amount, $feeVnd, $scheduledAt, $address?->point);
         // The order is attached to the card by client_id; the name on the
         // incoming order is only what the cashier reads, so it goes whole.
         $guestName = $profile->displayName() !== '' ? $profile->displayName() : $user->displayName();
+
+        // The guest's name for a new address goes with its point; Poster
+        // adds the address itself to the card when the order is written.
+        if ($req->newAddress !== null) {
+            $this->accounts->rememberLabel($profile->clientId, $address?->point?->lat, $address?->point?->lng, $req->label);
+        }
 
         // ── Prepaid (QR): ours only until the transfer arrives ──────
         // Nothing reaches Poster, the kitchen or staff before the money is
@@ -157,6 +163,7 @@ final class OrderPlacementService
                     ],
                     'labels'       => $this->labels($priced),
                 ],
+                $address?->point?->lat, $address?->point?->lng,
             );
             $order = $this->orders->find($id) ?? throw new OrderAppError('internal', 500);
             try {
@@ -171,6 +178,7 @@ final class OrderPlacementService
         $id = $this->orders->reserve(
             $user->id, $profile->clientId, $req->mode, $req->payMethod, $amount, $discountPct, $feeVnd,
             $address?->fullText() ?? '', $travelMin, $lines, $scheduledAt, $now,
+            GuestOrder::STATE_CREATING, null, $address?->point?->lat, $address?->point?->lng,
         );
         $incomingId = $this->writeToPoster($id, new IncomingOrderDraft(
             phone:            '',
@@ -304,7 +312,7 @@ final class OrderPlacementService
     }
 
     /** The rest of the comment the manager and the kitchen read in Poster. */
-    private function commentTail(PlaceOrderRequest $req, PricedCart $priced, GuestProfile $p, int $amount, int $fee, ?\DateTimeImmutable $at): string
+    private function commentTail(PlaceOrderRequest $req, PricedCart $priced, GuestProfile $p, int $amount, int $fee, ?\DateTimeImmutable $at, ?\App\OnlineOrder\Domain\GeoPoint $point = null): string
     {
         $money = static fn(int $v) => number_format($v, 0, '.', ' ') . ' ₫';
         $parts = [];
@@ -316,6 +324,11 @@ final class OrderPlacementService
         }
         if ($req->mode === GuestOrder::MODE_DELIVERY) {
             $parts[] = 'Доставка: ' . ($fee > 0 ? $money($fee) . ' — гость платит курьеру' : 'стоимость уточнить с гостем');
+            if ($point !== null) {
+                // The courier navigates by these numbers, not by the text.
+                $m = \App\Delivery\Domain\MapLinks::for($point->lat, $point->lng);
+                $parts[] = 'ТОЧКА: ' . $m['text'] . ' ' . $m['google'];
+            }
         } else {
             $parts[] = 'САМОВЫВОЗ';
         }

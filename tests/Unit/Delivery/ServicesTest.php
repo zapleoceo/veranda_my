@@ -83,7 +83,7 @@ final class ServicesTest extends TestCase
 
     private function accounts(): GuestAccountService
     {
-        return new GuestAccountService($this->dir, $this->links, new InitDataValidator(self::TOKEN));
+        return new GuestAccountService($this->dir, $this->links, new InitDataValidator(self::TOKEN), null, $this->labelRepo());
     }
 
     private function menuService(): GuestMenuService
@@ -310,6 +310,53 @@ final class ServicesTest extends TestCase
         $this->geocoded = new GeoPoint(12.6, 109.2); // ~40 km
         $this->expectExceptionMessage('out_of_zone');
         $this->place(['address_id' => 0, 'address' => ['address' => 'Cam Ranh airport']]);
+    }
+
+    private ?\App\Delivery\Contracts\AddressLabelRepositoryInterface $labelRepo = null;
+
+    private function labelRepo(): \App\Delivery\Contracts\AddressLabelRepositoryInterface
+    {
+        return $this->labelRepo ??= new class implements \App\Delivery\Contracts\AddressLabelRepositoryInterface {
+            public array $rows = [];
+            public static function key(float $lat, float $lng): string { return \App\Delivery\Repositories\MysqlAddressLabelRepository::key($lat, $lng); }
+            public function labelsFor(int $clientId): array { return $this->rows[$clientId] ?? []; }
+            public function save(int $clientId, float $lat, float $lng, string $label): void { $this->rows[$clientId][self::key($lat, $lng)] = $label; }
+        };
+    }
+
+    public function test_confirmed_point_travels_unchanged_to_poster_staff_and_guest(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place(['address_id' => 0, 'address' => ['address' => 'Tran Phu 99', 'apartment' => 'кв. 5', 'lat' => 12.251234, 'lng' => 109.190987, 'label' => 'Дом']]);
+        $this->assertSame([12.251234, 109.190987], [$o->destLat, $o->destLng]);
+        $this->assertSame('12.251234, 109.190987', $o->mapPoint()['text']);
+
+        $this->orders->markPaid($o->id, 1, $this->now);
+        $placed = $this->placement()->submitPaid($this->orders->find($o->id));
+        $d = $this->writer->drafts[0];
+        $this->assertSame(12.251234, $d->address->point->lat, 'no re-geocoding: the confirmed pair');
+        $this->assertStringContainsString('ТОЧКА: 12.251234, 109.190987 https://www.google.com/maps/search/?api=1&query=12.251234,109.190987', $d->comment);
+        $this->assertStringContainsString('query=12.251234,109.190987', $this->bot->staff[0]);
+        $this->assertStringContainsString('<code>12.251234, 109.190987</code>', $this->bot->staff[0]);
+        $this->assertSame($o->mapPoint(), $placed->mapPoint(), 'guest and courier: the same pair');
+        $this->assertSame(['12.25123,109.19099' => 'Дом'], $this->labelRepo()->labelsFor(1043), 'label kept by point');
+    }
+
+    public function test_label_shows_on_the_saved_address_with_the_same_point(): void
+    {
+        $this->labelRepo()->save(1043, 12.24, 109.19, 'Работа'); // the fixture card's address pin
+        $this->links->link(5, 1043);
+        $p = $this->accounts()->profile($this->user);
+        $this->assertSame('Работа', $p->addresses[0]->label);
+        $j = $p->addresses[0]->toJson();
+        $this->assertSame('Работа', $j['label']);
+        $this->assertSame('12.240000, 109.190000', $j['point']['text']);
+    }
+
+    public function test_pickup_has_no_point(): void
+    {
+        $this->links->link(5, 1043);
+        $this->assertNull($this->place(['mode' => 'pickup', 'address_id' => 0])->mapPoint());
     }
 
     public function test_address_nobody_can_find_is_refused_without_any_write(): void

@@ -74,6 +74,8 @@ final class OrderAppConfig
             'cash'            => $this->cashEnabled(),
             'min_order_vnd'   => $this->shop->minOrderVnd(),
             'restaurant'      => $this->shop->restaurantAddress(),
+            // Where the address map opens when the guest has no point yet.
+            'map_center'      => ['lat' => $this->shop->restaurant()->lat, 'lng' => $this->shop->restaurant()->lng],
             'phone'           => $this->shop->restaurantPhone(),
             'hours'           => $this->shop->hours(),
             'qr'              => $this->shop->isPaymentConfigured(),

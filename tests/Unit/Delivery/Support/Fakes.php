@@ -134,11 +134,11 @@ final class FakeOrders implements GuestOrderRepositoryInterface
 
     public function reserve(int $tgUserId, int $clientId, string $mode, string $payMethod, int $amountVnd, float $discountPct,
         int $deliveryFeeVnd, string $addressText, int $travelMin, array $lines, ?\DateTimeImmutable $scheduledAt, \DateTimeImmutable $now,
-        string $state = GuestOrder::STATE_CREATING, ?array $draft = null): int
+        string $state = GuestOrder::STATE_CREATING, ?array $draft = null, ?float $destLat = null, ?float $destLng = null): int
     {
         $id = $this->next++;
         $this->rows[$id] = new GuestOrder($id, $tgUserId, $clientId, $state, $mode, $payMethod, $amountVnd,
-            $discountPct, $deliveryFeeVnd, $addressText, $travelMin, $lines, $now, $scheduledAt);
+            $discountPct, $deliveryFeeVnd, $addressText, $travelMin, $lines, $now, $scheduledAt, destLat: $destLat, destLng: $destLng);
         if ($draft !== null) $this->drafts[$id] = json_decode(json_encode($draft), true); // like the JSON column
         return $id;
     }
@@ -206,7 +206,8 @@ final class FakeOrders implements GuestOrderRepositoryInterface
         $o = $this->rows[$id];
         $this->rows[$id] = new GuestOrder($o->id, $o->tgUserId, $o->clientId, $state, $o->mode, $o->payMethod, $o->amountVnd,
             $o->discountPct, $o->deliveryFeeVnd, $o->addressText, $o->travelMin, $o->lines, $o->createdAt, $o->scheduledAt,
-            $incoming ?? $o->incomingOrderId, $o->paidAt, $o->incomingStatus, $o->transactionId, $o->transactionStatus, $o->kitchen, $o->syncedAt);
+            $incoming ?? $o->incomingOrderId, $o->paidAt, $o->incomingStatus, $o->transactionId, $o->transactionStatus, $o->kitchen, $o->syncedAt,
+            $o->notifiedStage, $o->destLat, $o->destLng);
     }
 }
 

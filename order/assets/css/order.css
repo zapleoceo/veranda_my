@@ -310,3 +310,17 @@ p { margin: 0; }
 .addr-row { display: flex; align-items: center; gap: 10px; }
 .addr-row .v { flex: 1; min-width: 0; }
 .addr-row .icon-btn { width: 36px; height: 36px; border-radius: 10px; color: var(--muted); }
+
+/* Address map: the pin stays in the centre, the map moves under it */
+.map-wrap { position: relative; height: 240px; border-radius: 16px; overflow: hidden; border: 1px solid var(--border); margin: 4px 0 10px; background: var(--surface); }
+.map-wrap .map { position: absolute; inset: 0; }
+.map-wrap .map-pin { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -100%); z-index: 500; pointer-events: none; color: var(--accent, #d39a4f); filter: drop-shadow(0 2px 3px rgba(0,0,0,.45)); }
+.map-wrap .map-pin svg { width: 36px; height: 36px; }
+.map-wrap .map-hint { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 500; font-size: 12px; text-align: center; padding: 6px 10px; border-radius: 10px; background: rgba(0,0,0,.6); color: #fff; pointer-events: none; }
+.map-wrap.broken { height: auto; min-height: 44px; }
+.map-wrap.broken .map, .map-wrap.broken .map-pin { display: none; }
+.map-wrap.broken .map-hint { position: static; background: none; color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.chip { border: 1px solid var(--border); background: var(--surface); color: inherit; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
+.chip.on { border-color: var(--accent, #d39a4f); color: var(--accent, #d39a4f); }
+#naPin { color: var(--ok, #34c759); }

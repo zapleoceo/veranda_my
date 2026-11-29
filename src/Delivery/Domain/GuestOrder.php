@@ -51,7 +51,17 @@ final class GuestOrder
         public readonly array               $kitchen = [],
         public readonly ?\DateTimeImmutable $syncedAt = null,
         public readonly string              $notifiedStage = '',
+        /** The confirmed delivery point; kept on the order even if the saved address is removed. */
+        public readonly ?float              $destLat = null,
+        public readonly ?float              $destLng = null,
     ) {}
+
+    /** @return ?array map links for the delivery point, null for pickup / no point */
+    public function mapPoint(): ?array
+    {
+        if ($this->mode !== self::MODE_DELIVERY || $this->destLat === null || $this->destLng === null) return null;
+        return MapLinks::for($this->destLat, $this->destLng);
+    }
 
     public function reference(): string
     {
@@ -103,7 +113,7 @@ final class GuestOrder
             $this->id, $this->tgUserId, $this->clientId, $this->state, $this->mode, $this->payMethod, $this->amountVnd,
             $this->discountPct, $this->deliveryFeeVnd, $this->addressText, $this->travelMin, $this->lines, $this->createdAt,
             $this->scheduledAt, $this->incomingOrderId, $this->paidAt, $incomingStatus, $transactionId, $transactionStatus,
-            $kitchen, $syncedAt, $this->notifiedStage,
+            $kitchen, $syncedAt, $this->notifiedStage, $this->destLat, $this->destLng,
         );
     }
 
@@ -113,7 +123,7 @@ final class GuestOrder
             $this->id, $this->tgUserId, $this->clientId, $this->state, $this->mode, $this->payMethod, $this->amountVnd,
             $this->discountPct, $this->deliveryFeeVnd, $this->addressText, $this->travelMin, $this->lines, $this->createdAt,
             $this->scheduledAt, $this->incomingOrderId, $paidAt, $this->incomingStatus, $this->transactionId,
-            $this->transactionStatus, $this->kitchen, $this->syncedAt, $this->notifiedStage,
+            $this->transactionStatus, $this->kitchen, $this->syncedAt, $this->notifiedStage, $this->destLat, $this->destLng,
         );
     }
 }
