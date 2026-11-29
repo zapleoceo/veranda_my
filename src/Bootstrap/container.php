@@ -496,8 +496,13 @@ return [
     // courier dispatch, payment QR, Telegram alerts. These closures
     // ARE the provider factories — OnlineOrderConfig decides which
     // implementation backs each interface, swap via .env, zero code.
-    \App\OnlineOrder\Infrastructure\OnlineOrderConfig::class => fn() =>
-        new \App\OnlineOrder\Infrastructure\OnlineOrderConfig(),
+    \App\OnlineOrder\Contracts\PaymentAccountSourceInterface::class => fn($c) =>
+        new \App\OnlineOrder\Infrastructure\SystemMetaPaymentAccountSource($c->get(Database::class)),
+
+    \App\OnlineOrder\Infrastructure\OnlineOrderConfig::class => fn($c) =>
+        new \App\OnlineOrder\Infrastructure\OnlineOrderConfig(
+            $c->get(\App\OnlineOrder\Contracts\PaymentAccountSourceInterface::class)
+        ),
 
     \App\OnlineOrder\Contracts\GeocoderInterface::class => function ($c) {
         $cfg = $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class);
@@ -539,10 +544,15 @@ return [
             $c->get(\App\OnlineOrder\Contracts\DeliveryQuoteProviderInterface::class),
         ),
 
+    // One Poster writer for every customer checkout (/onlineorder, /order).
+    \App\OnlineOrder\Contracts\IncomingOrderWriterInterface::class => fn($c) =>
+        new \App\OnlineOrder\Services\PosterIncomingOrderWriter(
+            $c->get(PosterApiProviderInterface::class),
+            $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class)->spotId(),
+        ),
     \App\OnlineOrder\Contracts\IncomingOrderServiceInterface::class => fn($c) =>
         new \App\OnlineOrder\Services\IncomingOrderService(
-            $c->get(PosterApiProviderInterface::class),
-            $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class),
+            $c->get(\App\OnlineOrder\Contracts\IncomingOrderWriterInterface::class),
         ),
     \App\OnlineOrder\Contracts\PaymentQrProviderInterface::class => fn($c) =>
         new \App\OnlineOrder\Services\VietQrPaymentProvider(
@@ -677,4 +687,130 @@ return [
             $c->get(\App\Bloggers\Contracts\PosterClientsGatewayInterface::class),
             $c->get(\App\Bloggers\Contracts\BloggerRepositoryInterface::class),
         ),
+
+    // ─── /order — guest Telegram Mini App ──────────────────────
+    // Guest data lives in Poster; we keep only tg→client links and the
+    // Mini App side of an order (tma_links, tma_orders).
+    \App\Delivery\Infrastructure\OrderAppConfig::class => fn($c) =>
+        new \App\Delivery\Infrastructure\OrderAppConfig(
+            $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class),
+        ),
+    \App\Delivery\Infrastructure\InitDataValidator::class => function ($c) {
+        $cfg = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class);
+        return new \App\Delivery\Infrastructure\InitDataValidator($cfg->botToken(), $cfg->initDataMaxAge());
+    },
+    \App\Delivery\Http\TelegramAuthMiddleware::class => fn($c) =>
+        new \App\Delivery\Http\TelegramAuthMiddleware(
+            $c->get(\App\Delivery\Infrastructure\InitDataValidator::class),
+            $c->get(ResponseFactoryInterface::class),
+        ),
+    \App\Delivery\Contracts\GuestDirectoryInterface::class => fn($c) =>
+        new \App\Delivery\Services\PosterGuestDirectory(
+            $c->get(PosterApiProviderInterface::class),
+            $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->newClientGroupId(),
+        ),
+    \App\Delivery\Contracts\GuestLinkRepositoryInterface::class => fn($c) =>
+        new \App\Delivery\Repositories\MysqlGuestLinkRepository($c->get(Database::class)),
+    \App\Delivery\Contracts\GuestOrderRepositoryInterface::class => fn($c) =>
+        new \App\Delivery\Repositories\MysqlGuestOrderRepository($c->get(Database::class)),
+    \App\Delivery\Contracts\KitchenStatsInterface::class => fn($c) =>
+        new \App\Delivery\Repositories\MysqlKitchenStats($c->get(Database::class)),
+    \App\Delivery\Contracts\IncomingPaymentsInterface::class => fn($c) =>
+        new \App\Delivery\Repositories\MysqlIncomingPayments($c->get(Database::class)),
+    \App\Delivery\Contracts\PosterOrderFeedInterface::class => fn($c) =>
+        new \App\Delivery\Services\PosterOrderFeed($c->get(PosterApiProviderInterface::class)),
+    \App\Delivery\Contracts\GuestNotifierInterface::class => function ($c) {
+        $cfg = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class);
+        return new \App\Delivery\Services\TelegramGuestNotifier($cfg->botToken(), $cfg->staffChatId(), $cfg->staffThreadId());
+    },
+    \App\Delivery\Services\GuestMenuService::class => fn($c) =>
+        new \App\Delivery\Services\GuestMenuService(
+            new \App\Order\Services\CachingMenuProvider(
+                $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
+                Config::privateDir('cache'),
+            ),
+            $c->get(\App\Delivery\Contracts\KitchenStatsInterface::class),
+            $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->defaultPrepMin(),
+            // Checkout prices against the live menu, never the cache.
+            $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
+        ),
+    \App\Delivery\Services\GuestAccountService::class => fn($c) =>
+        new \App\Delivery\Services\GuestAccountService(
+            $c->get(\App\Delivery\Contracts\GuestDirectoryInterface::class),
+            $c->get(\App\Delivery\Contracts\GuestLinkRepositoryInterface::class),
+            $c->get(\App\Delivery\Infrastructure\InitDataValidator::class),
+        ),
+    \App\Delivery\Services\StageNotifier::class => fn($c) =>
+        new \App\Delivery\Services\StageNotifier(
+            $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
+            $c->get(\App\Delivery\Contracts\GuestNotifierInterface::class),
+        ),
+    \App\Delivery\Services\GuestPaymentService::class => fn($c) =>
+        new \App\Delivery\Services\GuestPaymentService(
+            $c->get(\App\OnlineOrder\Contracts\PaymentQrProviderInterface::class),
+            $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
+            $c->get(\App\Delivery\Contracts\IncomingPaymentsInterface::class),
+            $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->bankCode(),
+        ),
+    \App\Delivery\Services\OrderTrackingService::class => fn($c) =>
+        new \App\Delivery\Services\OrderTrackingService(
+            $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
+            $c->get(\App\Delivery\Contracts\PosterOrderFeedInterface::class),
+            $c->get(\App\Delivery\Contracts\KitchenStatsInterface::class),
+            $c->get(\App\Delivery\Services\GuestPaymentService::class),
+            $c->get(\App\Delivery\Services\StageNotifier::class),
+        ),
+    \App\Delivery\Services\OrderPlacementService::class => fn($c) =>
+        new \App\Delivery\Services\OrderPlacementService(
+            $c->get(\App\Delivery\Services\GuestAccountService::class),
+            $c->get(\App\Delivery\Services\GuestMenuService::class),
+            new \App\Order\Services\CartPricer(),
+            $c->get(\App\OnlineOrder\Services\DeliveryQuoteService::class),
+            $c->get(\App\OnlineOrder\Contracts\IncomingOrderWriterInterface::class),
+            $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
+            $c->get(\App\Delivery\Services\StageNotifier::class),
+            $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
+            $c->get(\App\Delivery\Contracts\PosterOrderFeedInterface::class),
+        ),
+    \App\Delivery\Services\OrderHistoryService::class => fn($c) =>
+        new \App\Delivery\Services\OrderHistoryService(
+            $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
+            $c->get(\App\Delivery\Contracts\GuestDirectoryInterface::class),
+            $c->get(\App\Delivery\Services\OrderTrackingService::class),
+            $c->get(\App\Delivery\Services\GuestMenuService::class),
+        ),
+    \App\Delivery\Http\OrderApiController::class => fn($c) =>
+        new \App\Delivery\Http\OrderApiController(
+            $c->get(\App\Delivery\Services\GuestAccountService::class),
+            $c->get(\App\Delivery\Services\GuestMenuService::class),
+            $c->get(\App\OnlineOrder\Services\DeliveryQuoteService::class),
+            $c->get(\App\Delivery\Services\OrderPlacementService::class),
+            $c->get(\App\Delivery\Services\OrderTrackingService::class),
+            $c->get(\App\Delivery\Services\OrderHistoryService::class),
+            $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
+            $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
+            new \App\Delivery\Infrastructure\FileRateLimiter(Config::privateDir('cache')),
+        ),
+    \App\Delivery\Http\OrderPageController::class => fn($c) =>
+        new \App\Delivery\Http\OrderPageController(
+            $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
+        ),
+
+    // The bot webhook also links Mini App guests who share their contact in
+    // the chat. That part is optional: if it can't be built, bookings, afisha
+    // and the rest of the bot keep working.
+    \App\Controllers\WebhookController::class => function ($c) {
+        $guests = null;
+        try {
+            $guests = $c->get(\App\Delivery\Services\GuestAccountService::class);
+        } catch (\Throwable $e) {
+            Logger::get()->warning('webhook: mini app guests unavailable', ['err' => $e->getMessage()]);
+        }
+        return new \App\Controllers\WebhookController(
+            $c->get(Database::class),
+            $c->get(TelegramBotClient::class),
+            $c->get(LoggerInterface::class),
+            $guests,
+        );
+    },
 ];

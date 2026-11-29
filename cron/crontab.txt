@@ -28,3 +28,7 @@
 # CRON_TZ не используем: на сервере (Europe/Kyiv, летом UTC+3) он не действует,
 # а часовой пояс скрипта задан в коде. Поэтому расписание не зависит от летнего времени.
 0 * * * * /opt/php82/bin/php /var/www/veranda_my_usr/data/www/veranda.my/cron/payday3_daily_shot.php >> /var/www/veranda_my_usr/data/www/veranda.my/payday3_daily_shot.log 2>&1
+
+# Mini App /order: сверка QR-оплат с SePay, статусы заказов из Poster и сообщения гостям в бот.
+# Каждую минуту; без активных заказов скрипт ничего не делает и ничего не пишет в лог.
+* * * * * /opt/php82/bin/php /var/www/veranda_my_usr/data/www/veranda.my/cron/tma_orders.php >> /var/www/veranda_my_usr/data/www/veranda.my/tma_orders.log 2>&1

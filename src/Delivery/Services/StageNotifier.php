@@ -1,0 +1,131 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Delivery\Services;
+
+use App\Delivery\Contracts\GuestNotifierInterface;
+use App\Delivery\Contracts\GuestOrderRepositoryInterface;
+use App\Delivery\Domain\GuestOrder;
+use App\Delivery\Domain\KitchenProgress;
+use App\Delivery\Domain\OrderStage;
+
+/**
+ * Bot messages on the way: one per stage, never twice (the last stage
+ * announced is stored on the order). The guest can close the Mini App and
+ * still know when the food is coming.
+ */
+final class StageNotifier
+{
+    public function __construct(
+        private readonly GuestOrderRepositoryInterface $orders,
+        private readonly GuestNotifierInterface        $bot,
+    ) {}
+
+    public function placed(GuestOrder $o, string $guestName, array $labels): void
+    {
+        $money = self::money($o->amountVnd);
+        $what  = implode("\n", array_map(static fn(string $l) => '• ' . self::esc($l), $labels));
+        $how = $o->mode === GuestOrder::MODE_DELIVERY
+            ? '🛵 Доставка: ' . self::esc($o->addressText)
+            : '🏃 Самовывоз';
+        $when = $o->scheduledAt !== null ? "\n⏰ Ко времени: " . $o->scheduledAt->format('d.m H:i') : '';
+        $pay = $o->payMethod === GuestOrder::PAY_QR
+            ? '💳 QR-перевод <code>' . $o->reference() . '</code> — сверится автоматически'
+            : '💵 ' . ($o->mode === GuestOrder::MODE_DELIVERY ? 'Наличными курьеру' : 'Оплата на кассе');
+
+        $this->bot->toStaff(
+            "📱 <b>Mini App: заказ №{$o->id}</b> (Poster #{$o->incomingOrderId})\n"
+            . '👤 ' . self::esc($guestName) . ($o->discountPct > 0 ? ' · скидка ' . self::pct($o->discountPct) : '') . "\n"
+            . $how . $when . "\n\n" . $what . "\n\n"
+            . "💰 <b>{$money}</b>" . ($o->deliveryFeeVnd > 0 ? ' + доставка ' . self::money($o->deliveryFeeVnd) : '') . "\n"
+            . $pay
+        );
+
+        $this->bot->toGuest(
+            $o->tgUserId,
+            "Заказ <b>№{$o->id}</b> принят — {$money}.\n"
+            . ($o->payMethod === GuestOrder::PAY_QR
+                ? 'Оплатите переводом с назначением <code>' . $o->reference() . '</code>, и мы сразу начнём готовить.'
+                : 'Менеджер подтвердит его в течение пары минут.')
+        );
+    }
+
+    public function paid(GuestOrder $o): void
+    {
+        $this->bot->toGuest($o->tgUserId, "✅ Оплата заказа <b>№{$o->id}</b> получена. Передаём на кухню.");
+        $this->bot->toStaff(
+            "✅ <b>Оплата получена</b>: заказ №{$o->id} (Poster #{$o->incomingOrderId}), "
+            . self::money($o->amountVnd) . ', назначение <code>' . $o->reference() . '</code>'
+        );
+    }
+
+    /** Marker stored instead of await_payment once staff were warned. */
+    public const UNPAID_ALERTED = 'unpaid_alerted';
+    public const UNPAID_AFTER_MIN = 20;
+
+    /**
+     * A QR order still unpaid after {@see UNPAID_AFTER_MIN} minutes: one
+     * heads-up to staff (don't cook it yet) and a gentle reminder to the
+     * guest. Sent once per order.
+     */
+    public function unpaidReminder(GuestOrder $o, string $stage, \DateTimeImmutable $now): void
+    {
+        if ($stage !== OrderStage::AWAIT_PAYMENT || $o->notifiedStage !== OrderStage::AWAIT_PAYMENT) return;
+        if ($now->getTimestamp() - $o->createdAt->getTimestamp() < self::UNPAID_AFTER_MIN * 60) return;
+        if (!$this->orders->setNotifiedStage($o->id, self::UNPAID_ALERTED)) return;
+        $this->bot->toStaff(
+            "⚠️ Mini App: заказ №{$o->id} (Poster #{$o->incomingOrderId}) не оплачен уже " . self::UNPAID_AFTER_MIN
+            . ' мин — ' . self::money($o->amountVnd) . ', назначение <code>' . $o->reference() . '</code>. Не готовить до оплаты.'
+        );
+        $this->bot->toGuest(
+            $o->tgUserId,
+            "Заказ <b>№{$o->id}</b> ждёт оплату. Если передумали — просто не оплачивайте, мы его отменим."
+        );
+    }
+
+    public function stageReached(GuestOrder $o, string $stage, KitchenProgress $k, \DateTimeImmutable $now, float $load): void
+    {
+        if ($stage === $o->notifiedStage) return;
+        if ($stage === OrderStage::AWAIT_PAYMENT && $o->notifiedStage === self::UNPAID_ALERTED) return;
+        $text = match ($stage) {
+            OrderStage::COOKING => self::cookingText($o, $k, $now, $load),
+            OrderStage::READY   => $o->mode === GuestOrder::MODE_DELIVERY
+                ? "🍽 Заказ <b>№{$o->id}</b> готов, передаём курьеру."
+                : "🍽 Заказ <b>№{$o->id}</b> готов — можно забирать.",
+            OrderStage::DONE     => "Спасибо, что выбрали Veranda! Заказ <b>№{$o->id}</b> закрыт.",
+            OrderStage::CANCELED => "Заказ <b>№{$o->id}</b> отменён. Если это ошибка — напишите нам.",
+            default              => null,
+        };
+        // Remember every stage (also silent ones) so a later stage is
+        // compared against the latest, not against an old one. Only the
+        // caller that wins the conditional update sends the message.
+        if ($this->orders->setNotifiedStage($o->id, $stage) && $text !== null) {
+            $this->bot->toGuest($o->tgUserId, $text);
+        }
+    }
+
+    private static function cookingText(GuestOrder $o, KitchenProgress $k, \DateTimeImmutable $now, float $load): string
+    {
+        $eta = OrderStage::eta($o, OrderStage::COOKING, $k, $now, $load);
+        $when = $eta !== null
+            ? ($o->mode === GuestOrder::MODE_DELIVERY ? ' Привезём примерно к ' : ' Будет готово примерно к ') . $eta->format('H:i') . '.'
+            : '';
+        return "👨‍🍳 Заказ <b>№{$o->id}</b> на кухне." . $when;
+    }
+
+    private static function money(int $vnd): string
+    {
+        return number_format($vnd, 0, '.', ' ') . ' ₫';
+    }
+
+    private static function pct(float $p): string
+    {
+        return rtrim(rtrim(number_format($p, 2, '.', ''), '0'), '.') . '%';
+    }
+
+    private static function esc(string $s): string
+    {
+        return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+}

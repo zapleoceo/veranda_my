@@ -98,6 +98,8 @@ final class PosterMenuProvider implements PosterMenuProviderInterface
                 modifierGroups: $this->parseModifierGroups($r),
                 modifications:  $this->parseModifications($r),
                 sort:           (int)($r['sort_order'] ?? 0),
+                noDiscount:     (string)($r['nodiscount'] ?? '0') === '1',
+                workshopId:     (int)($r['workshop'] ?? 0),
             );
         }
         usort(

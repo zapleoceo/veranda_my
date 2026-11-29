@@ -17,8 +17,8 @@ use App\OnlineOrder\Infrastructure\SubmitThrottle;
 use App\OnlineOrder\Services\DeliveryQuoteService;
 use App\Order\Contracts\PosterMenuProviderInterface;
 use App\Order\Domain\CartLine;
-use App\Order\Domain\MenuItem;
 use App\Order\Http\JsonResponse;
+use App\Order\Services\CartPricer;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -55,6 +55,7 @@ final class OrderCreateAction
         private readonly SubmitThrottle                $throttle,
         private readonly OnlineOrderConfig             $config,
         private readonly ?TaxiDispatchInterface        $dispatch,
+        private readonly CartPricer                    $pricer = new CartPricer(),
     ) {}
 
     public function __invoke(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -97,8 +98,13 @@ final class OrderCreateAction
 
         // ── 2. Authoritative pricing against the live Poster menu ─
         try {
-            $catalog = $this->catalog();
-            $totalVnd = $this->priceCart($lines, $labels, $catalog);
+            $priced   = $this->pricer->price($lines, CartPricer::catalog($this->menu->fetchActiveProducts()));
+            $totalVnd = $priced->totalVnd();
+            // Backfill empty client labels so the kitchen comment and the
+            // Telegram alert stay readable even if the client sent none.
+            foreach ($priced->labels() as $i => $label) {
+                if (($labels[$i] ?? '') === '') $labels[$i] = $label;
+            }
         } catch (\InvalidArgumentException $e) {
             return JsonResponse::error($response, $e->getMessage(), 400);
         } catch (\Throwable $e) {
@@ -177,87 +183,6 @@ final class OrderCreateAction
             'payment'   => $payment,
             'dispatch'  => $dispatch,
         ]);
-    }
-
-    // ─── Pricing helpers ──────────────────────────────────────────
-
-    /** @return array<int, MenuItem> live menu keyed by product id */
-    private function catalog(): array
-    {
-        $byId = [];
-        foreach ($this->menu->fetchActiveProducts() as $p) {
-            $byId[$p->id] = $p;
-        }
-        return $byId;
-    }
-
-    /**
-     * Recompute the food total from Poster's own prices. A chosen
-     * modifier option (dish variant) REPLACES the base price — that's
-     * Poster's semantics; add-on modifications ADD price × count.
-     * Backfills empty labels so the kitchen comment + Telegram alert
-     * are readable even if the client sent none.
-     *
-     * @param CartLine[]          $lines
-     * @param array<int,string>   $labels  by-ref backfill
-     * @param array<int,MenuItem> $catalog
-     */
-    private function priceCart(array $lines, array &$labels, array $catalog): int
-    {
-        $total = 0;
-        foreach ($lines as $i => $l) {
-            $item = $catalog[$l->productId] ?? null;
-            if ($item === null) {
-                throw new \InvalidArgumentException('unknown_product:' . $l->productId);
-            }
-
-            $unit = $item->priceVnd;
-            $name = $item->name;
-            if ($l->modificatorId > 0) {
-                $opt = $this->findOption($item, $l->modificatorId);
-                if ($opt === null) {
-                    throw new \InvalidArgumentException('unknown_modifier:' . $l->modificatorId);
-                }
-                $unit = (int)$opt['price'];
-                $name .= ' (' . $opt['name'] . ')';
-            }
-
-            $addons = 0;
-            foreach ($l->modifications as $m) {
-                $addon = $this->findAddon($item, (int)$m['id']);
-                if ($addon === null) {
-                    throw new \InvalidArgumentException('unknown_addon:' . $m['id']);
-                }
-                $addons += (int)round(((int)$addon['price']) * (float)$m['count']);
-                $name   .= ' +' . $addon['name'];
-            }
-
-            $total += (int)round(($unit + $addons) * $l->count);
-            if (($labels[$i] ?? '') === '') {
-                $labels[$i] = $name;
-            }
-        }
-        return $total;
-    }
-
-    /** @return ?array{id:int,name:string,price:int} */
-    private function findOption(MenuItem $item, int $optionId): ?array
-    {
-        foreach ($item->toJson()['modifier_groups'] as $g) {
-            foreach ($g['options'] as $o) {
-                if ((int)$o['id'] === $optionId) return $o;
-            }
-        }
-        return null;
-    }
-
-    /** @return ?array{id:int,name:string,price:int} */
-    private function findAddon(MenuItem $item, int $addonId): ?array
-    {
-        foreach ($item->toJson()['modifications'] as $m) {
-            if ((int)$m['id'] === $addonId) return $m;
-        }
-        return null;
     }
 
     /** @param CartLine[] $lines */

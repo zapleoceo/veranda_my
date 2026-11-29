@@ -16,6 +16,7 @@ use App\Actions\VposterFixAction;
 use App\Actions\VrestoreAction;
 use App\Afisha\AfishaStore;
 use App\Afisha\AfishaUpdater;
+use App\Delivery\Services\GuestAccountService;
 use App\Infrastructure\AiBrokerClient;
 use App\Infrastructure\Config;
 use App\Infrastructure\Database;
@@ -57,6 +58,7 @@ class WebhookController
         private Database $db,
         private TelegramBotClient $bot,
         private LoggerInterface $logger,
+        private ?GuestAccountService $guests = null,
     ) {}
 
     public function handle(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -122,6 +124,14 @@ class WebhookController
             'text_len' => strlen($text),
         ]);
 
+        // Mini App login fallback: the guest shared their own contact in the
+        // bot chat (the signed requestContact() path covers most clients).
+        if (is_array($msg['contact'] ?? null) && ($chat['type'] ?? '') === 'private' && $chatId !== '') {
+            $this->_handleGuestContact($chatId, (array) ($msg['from'] ?? []), $msg['contact']);
+            $response->getBody()->write('ok');
+            return $response;
+        }
+
         if ($cmd === '/start' && $chatId !== '' && ($chat['type'] ?? '') === 'private') {
             if (preg_match('/^\/start(?:@\w+)?\s+([a-f0-9]{8,40})$/i', $text, $m)) {
                 $this->_handleReservationStart($chatId, strtolower($m[1]), $msg['from'] ?? []);
@@ -130,7 +140,8 @@ class WebhookController
             }
             $this->bot->withChatId($chatId)->sendMessageWithKeyboard(
                 'Выбери действие:',
-                [[['text' => 'Посмотреть меню', 'web_app' => ['url' => Config::baseUrl() . '/links/menu.php']]],
+                [[['text' => 'Заказать доставку или самовывоз', 'web_app' => ['url' => Config::baseUrl() . '/order']]],
+                 [['text' => 'Посмотреть меню', 'web_app' => ['url' => Config::baseUrl() . '/links/menu.php']]],
                  [['text' => 'Как добраться', 'url' => 'https://maps.app.goo.gl/wM9MMAGJjxUppDgR9']]]
             );
         } elseif (in_array($cmd, ['/start', '/menu'], true) && $chatId !== '' && ($chat['type'] ?? '') !== 'private') {
@@ -139,6 +150,31 @@ class WebhookController
 
         $response->getBody()->write('ok');
         return $response;
+    }
+
+    private function _handleGuestContact(string $chatId, array $from, array $contact): void
+    {
+        if ($this->guests === null) return;
+        $bot = $this->bot->withChatId($chatId);
+        if ((int) ($contact['user_id'] ?? 0) !== (int) ($from['id'] ?? -1)) {
+            $bot->sendMessage('Чтобы войти, поделитесь своим номером кнопкой в приложении Veranda.');
+            return;
+        }
+        try {
+            $profile = $this->guests->linkFromBot($from, $contact);
+        } catch (\Throwable $e) {
+            $this->logger->warning('webhook.guest_contact.failed', ['err' => $e->getMessage()]);
+            $bot->sendMessage('Не получилось найти карту гостя, попробуйте ещё раз через минуту.');
+            return;
+        }
+        if ($profile === null) return;
+        $discount = $profile->discountPct();
+        $bot->sendMessageWithKeyboard(
+            'Номер подтверждён.' . ($discount > 0
+                ? ' Ваша скидка гостя: ' . rtrim(rtrim(number_format($discount, 2, '.', ''), '0'), '.') . '%.'
+                : ''),
+            [[['text' => 'Открыть заказ', 'web_app' => ['url' => Config::baseUrl() . '/order']]]]
+        );
     }
 
     private function _handleReservationStart(string $chatId, string $code, array $from): void

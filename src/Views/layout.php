@@ -201,6 +201,7 @@ $navSections = [
             '/admin/access'       => ['label' => 'Доступы',  'perm' => 'admin'],
             '/admin/menu'         => ['label' => 'Меню',     'perm' => 'admin'],
             '/admin/telegram'     => ['label' => 'Telegram', 'perm' => 'admin'],
+            '/admin/payments'     => ['label' => 'Оплата QR', 'perm' => 'admin'],
             '/admin/logs'         => ['label' => 'Логи',     'perm' => 'admin'],
             '/admin/reservations' => ['label' => 'Брони',    'perm' => 'admin'],
         ],

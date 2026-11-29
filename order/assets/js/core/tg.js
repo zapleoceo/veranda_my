@@ -1,0 +1,152 @@
+// Thin wrapper over Telegram.WebApp with graceful fallbacks, so the same
+// code runs inside Telegram (native MainButton/BackButton, haptics,
+// CloudStorage, signed contact) and in a plain browser while developing.
+
+'use strict';
+
+const W = (typeof window !== 'undefined' && window.Telegram && window.Telegram.WebApp) || null;
+const inTelegram = !!(W && W.initData);
+// Native Main/Back buttons exist only inside a real Telegram client; a
+// browser with injected launch data (development) reports platform "unknown".
+const native = inTelegram && W.platform && W.platform !== 'unknown';
+
+export const tg = {
+    inTelegram,
+    initData: inTelegram ? W.initData : '',
+    user: inTelegram ? (W.initDataUnsafe && W.initDataUnsafe.user) || null : null,
+    colorScheme: (W && W.colorScheme) || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'),
+    platform: (W && W.platform) || 'web',
+
+    ready(bg) {
+        if (!W) return;
+        try {
+            W.ready();
+            W.expand();
+            if (bg && W.setHeaderColor) { W.setHeaderColor(bg); W.setBackgroundColor(bg); }
+            if (W.disableVerticalSwipes) W.disableVerticalSwipes();
+        } catch (_) { /* older clients */ }
+    },
+
+    onTheme(fn) {
+        if (W) W.onEvent('themeChanged', () => { this.colorScheme = W.colorScheme; fn(W.colorScheme); });
+    },
+
+    haptic(kind = 'light') {
+        try {
+            if (!W || !W.HapticFeedback) return;
+            if (kind === 'success' || kind === 'error' || kind === 'warning') W.HapticFeedback.notificationOccurred(kind);
+            else if (kind === 'select') W.HapticFeedback.selectionChanged();
+            else W.HapticFeedback.impactOccurred(kind);
+        } catch (_) { /* ignore */ }
+    },
+
+    /** Opens an external link (bank deeplink) outside the Mini App. */
+    openLink(url) {
+        if (W && W.openLink) W.openLink(url);
+        else window.open(url, '_blank', 'noopener');
+    },
+
+    openTelegramLink(url) {
+        if (W && W.openTelegramLink) W.openTelegramLink(url);
+        else window.open(url, '_blank', 'noopener');
+    },
+
+    /**
+     * Asks Telegram for the user's phone. Resolves {shared:boolean, signed:string|null}.
+     * `signed` is the Telegram-signed contact string the server verifies;
+     * some clients only deliver the contact to the bot chat (webhook path).
+     */
+    requestContact() {
+        return new Promise((resolve) => {
+            if (!W || !W.requestContact) { resolve({ shared: false, signed: null, unsupported: true }); return; }
+            try {
+                W.requestContact((shared, res) => {
+                    const signed = res && typeof res.response === 'string' ? res.response : null;
+                    resolve({ shared: !!shared, signed });
+                });
+            } catch (_) {
+                resolve({ shared: false, signed: null, unsupported: true });
+            }
+        });
+    },
+
+    /** Lets the bot message the guest about the order (asked once at login). */
+    requestWriteAccess() {
+        return new Promise((resolve) => {
+            if (!W || !W.requestWriteAccess) { resolve(false); return; }
+            try { W.requestWriteAccess((ok) => resolve(!!ok)); } catch (_) { resolve(false); }
+        });
+    },
+
+    // ── Buttons: native in Telegram, DOM elsewhere ───────────────────
+    _mainHandler: null,
+    _backHandler: null,
+
+    mainButton(text, onClick, { active = true, progress = false, color = null } = {}) {
+        const dom = document.getElementById('mainBtn');
+        if (!text) {
+            if (native) { W.MainButton.hide(); if (this._mainHandler) W.MainButton.offClick(this._mainHandler); }
+            if (dom) dom.hidden = true;
+            this._mainHandler = null;
+            document.body.classList.remove('has-main');
+            return;
+        }
+        if (native) {
+            if (this._mainHandler) W.MainButton.offClick(this._mainHandler);
+            this._mainHandler = () => { if (active) onClick(); };
+            W.MainButton.setParams({
+                text, is_visible: true, is_active: active,
+                ...(color ? { color } : {}),
+            });
+            if (progress) W.MainButton.showProgress(false); else W.MainButton.hideProgress();
+            W.MainButton.onClick(this._mainHandler);
+            if (dom) dom.hidden = true;
+            return;
+        }
+        if (!dom) return;
+        dom.hidden = false;
+        dom.textContent = text;
+        dom.disabled = !active || progress;
+        dom.classList.toggle('loading', progress);
+        dom.onclick = () => { if (active && !progress) onClick(); };
+        document.body.classList.add('has-main');
+    },
+
+    backButton(onClick) {
+        const dom = document.getElementById('backBtn');
+        if (native) {
+            if (this._backHandler) W.BackButton.offClick(this._backHandler);
+            this._backHandler = onClick || null;
+            if (onClick) { W.BackButton.onClick(onClick); W.BackButton.show(); } else W.BackButton.hide();
+            if (dom) dom.hidden = true;
+            return;
+        }
+        if (!dom) return;
+        dom.hidden = !onClick;
+        dom.onclick = onClick || null;
+    },
+
+    // ── Storage: Telegram CloudStorage (per user, synced), else localStorage ──
+    // CloudStorage answers through the Telegram client; a slow or missing
+    // answer must never block the app, so it races a short timeout and
+    // falls back to localStorage.
+    async get(key) {
+        if (native && W.CloudStorage && W.isVersionAtLeast && W.isVersionAtLeast('6.9')) {
+            const v = await new Promise((resolve) => {
+                const timer = setTimeout(() => resolve(null), 700);
+                try {
+                    W.CloudStorage.getItem(key, (err, val) => { clearTimeout(timer); resolve(err ? null : val); });
+                } catch (_) { clearTimeout(timer); resolve(null); }
+            });
+            if (v) return v;
+        }
+        try { return localStorage.getItem('vr_' + key); } catch (_) { return null; }
+    },
+
+    set(key, value) {
+        try { localStorage.setItem('vr_' + key, value); } catch (_) { /* private mode */ }
+        if (native && W.CloudStorage && W.isVersionAtLeast && W.isVersionAtLeast('6.9')) {
+            try { W.CloudStorage.setItem(key, value, () => {}); } catch (_) { /* ignore */ }
+        }
+    },
+};

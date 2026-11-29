@@ -1,0 +1,52 @@
+// /order/api client. Every request carries Telegram's signed initData;
+// the server answers {ok:true, ...} or {ok:false, error:"<code>"}.
+
+'use strict';
+
+import { tg } from './tg.js';
+
+export class ApiError extends Error {
+    constructor(code, status) {
+        super(code);
+        this.code = code;
+        this.status = status;
+    }
+}
+
+const BASE = '/order/api';
+
+async function request(method, path, body) {
+    let res;
+    try {
+        res = await fetch(BASE + path, {
+            method,
+            headers: {
+                'Accept': 'application/json',
+                'X-Telegram-Init-Data': tg.initData,
+                ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+            },
+            body: body !== undefined ? JSON.stringify(body) : undefined,
+            credentials: 'same-origin',
+            cache: 'no-store',
+        });
+    } catch (_) {
+        throw new ApiError('network', 0);
+    }
+    let data = null;
+    try { data = await res.json(); } catch (_) { /* non-JSON error page */ }
+    if (!res.ok || !data || data.ok !== true) {
+        throw new ApiError((data && data.error) || (res.status >= 500 ? 'internal' : 'bad_request'), res.status);
+    }
+    return data;
+}
+
+export const api = {
+    session:  ()         => request('GET',  '/session'),
+    contact:  (contact)  => request('POST', '/contact', { contact }),
+    menu:     ()         => request('GET',  '/menu'),
+    quote:    (payload)  => request('POST', '/quote', payload),
+    orders:   ()         => request('GET',  '/orders'),
+    order:    (id)       => request('GET',  '/orders/' + Number(id)),
+    place:    (payload)  => request('POST', '/orders', payload),
+    profile:  (fields)   => request('POST', '/profile', fields),
+};

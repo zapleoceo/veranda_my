@@ -51,9 +51,7 @@ class KitchenAnalytics {
      * Преобразование Unix Timestamp (мс) в локальное время Нячанга
      */
     private function formatTimestamp(int $ms): string {
-        $dt = new \DateTime('@' . round($ms / 1000));
-        $dt->setTimezone(new \DateTimeZone('Asia/Ho_Chi_Minh'));
-        return $dt->format('Y-m-d H:i:s');
+        return \App\Kitchen\KitchenHistory::formatTimestamp($ms);
     }
 
     private function resolveClosedAt(array $tx): ?string {
@@ -284,119 +282,10 @@ class KitchenAnalytics {
      * исторические данные, и любые точки, ещё отдающие старый формат.
      */
     private function extractSentProducts(mixed $valueText): array {
-        if (is_string($valueText)) {
-            $decoded = json_decode($valueText, true);
-            $valueText = is_array($decoded) ? $decoded : [];
-        }
-        if (!is_array($valueText)) return [];
-        if (isset($valueText['products']) && is_array($valueText['products'])) {
-            return $valueText['products'];
-        }
-        return $valueText;
+        return \App\Kitchen\KitchenHistory::sentProducts($valueText);
     }
 
     private function extractProductKitchenInstances(array $history, array $productQtyById): array {
-        $sendTimesById = [];
-        $firstSendById = [];
-        $finishTimesById = [];
-        $deletedCount = [];
-        $sendTotalById = [];
-        $maxCountById = [];
-
-        foreach ($history as $event) {
-            $type = $event['type_history'] ?? null;
-            $time = isset($event['time']) ? $this->formatTimestamp((int)$event['time']) : null;
-
-            if ($type === 'sendtokitchen') {
-                $items = $this->extractSentProducts($event['value_text'] ?? []);
-                foreach ($items as $item) {
-                    if (!is_array($item)) continue;
-                    $pId = (int)($item['product_id'] ?? 0);
-                    if ($pId <= 0) continue;
-                    $count = array_key_exists('count', $item) ? (int)$item['count'] : 1;
-                    if ($count <= 0) continue;
-                    if (!isset($sendTimesById[$pId])) $sendTimesById[$pId] = [];
-                    if (!isset($firstSendById[$pId]) && $time) $firstSendById[$pId] = $time;
-                    $sendTotalById[$pId] = ($sendTotalById[$pId] ?? 0) + $count;
-                    for ($i = 0; $i < $count; $i++) $sendTimesById[$pId][] = $time;
-                }
-                continue;
-            }
-
-            if ($type === 'finishedcooking') {
-                $pId = (int)($event['value'] ?? 0);
-                if ($pId <= 0) continue;
-                if (!isset($finishTimesById[$pId])) $finishTimesById[$pId] = [];
-                $finishTimesById[$pId][] = $time;
-                continue;
-            }
-
-            if ($type === 'deleteitem' || $type === 'delete') {
-                $pId = (int)($event['value'] ?? 0);
-                if ($pId <= 0) continue;
-                $deletedCount[$pId] = ($deletedCount[$pId] ?? 0) + 1;
-                continue;
-            }
-
-            if ($type === 'changeitemcount') {
-                $pId = (int)($event['value'] ?? 0);
-                if ($pId <= 0) continue;
-                $count = (int)($event['value2'] ?? 0);
-                if ($count > 0) {
-                    $maxCountById[$pId] = max($maxCountById[$pId] ?? 0, $count);
-                } else {
-                    $deletedCount[$pId] = ($deletedCount[$pId] ?? 0) + 1;
-                }
-                continue;
-            }
-        }
-
-        $instances = [];
-        $pids = array_unique(array_merge(
-            array_map('intval', array_keys($productQtyById)),
-            array_map('intval', array_keys($sendTotalById)),
-            array_map('intval', array_keys($maxCountById))
-        ));
-        foreach ($pids as $pId) {
-            if ($pId <= 0) continue;
-            $qty = max(
-                (int)($productQtyById[$pId] ?? 0),
-                (int)($sendTotalById[$pId] ?? 0),
-                (int)($maxCountById[$pId] ?? 0)
-            );
-            if ($qty <= 0) $qty = 1;
-            $instances[$pId] = [];
-            $sendList = $sendTimesById[$pId] ?? [];
-            $finishList = $finishTimesById[$pId] ?? [];
-            $fallbackSent = $firstSendById[$pId] ?? null;
-            $fallbackReady = null;
-            for ($j = count($finishList) - 1; $j >= 0; $j--) {
-                if (!empty($finishList[$j])) {
-                    $fallbackReady = $finishList[$j];
-                    break;
-                }
-            }
-            for ($i = 0; $i < $qty; $i++) {
-                $instances[$pId][] = [
-                    'sent' => $sendList[$i] ?? $fallbackSent,
-                    'ready' => $finishList[$i] ?? $fallbackReady,
-                    'was_deleted' => false
-                ];
-            }
-        }
-
-        foreach ($deletedCount as $pId => $del) {
-            $del = (int)$del;
-            if ($del <= 0) continue;
-            if (!isset($instances[$pId])) continue;
-            for ($i = count($instances[$pId]) - 1; $i >= 0 && $del > 0; $i--) {
-                if (!empty($instances[$pId][$i]['ready'])) continue;
-                if (($instances[$pId][$i]['was_deleted'] ?? false) === true) continue;
-                $instances[$pId][$i]['was_deleted'] = true;
-                $del--;
-            }
-        }
-
-        return $instances;
+        return \App\Kitchen\KitchenHistory::instances($history, $productQtyById);
     }
 }

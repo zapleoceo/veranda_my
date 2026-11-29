@@ -40,6 +40,12 @@ final class MenuItem
         public readonly array  $modifierGroups,
         public readonly array  $modifications,
         public readonly int    $sort,
+        // Poster's per-product "nodiscount" flag: client/group discounts
+        // never apply to this item (hookah, tobacco, deposits…).
+        public readonly bool   $noDiscount = false,
+        // Poster workshop (kitchen station) id; 0 = nothing to cook
+        // (bottled drinks etc.), the item never shows up in Kitchen Kit.
+        public readonly int    $workshopId = 0,
     ) {}
 
     public function toJson(): array
@@ -52,6 +58,8 @@ final class MenuItem
             'hidden'          => $this->hidden,
             'photo'           => $this->photoUrl,
             'sort'            => $this->sort,
+            'no_discount'     => $this->noDiscount,
+            'workshop'        => $this->workshopId,
             'modifier_groups' => array_map(fn(ModifierGroup $g) => $g->toJson(), $this->modifierGroups),
             'modifications'   => array_map(fn(ModificationAddOn $m) => $m->toJson(), $this->modifications),
         ];

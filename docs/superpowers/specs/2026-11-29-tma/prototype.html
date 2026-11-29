@@ -1,0 +1,1276 @@
+<title>Veranda Mini App</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700;800&display=swap">
+<style>
+/* Layout: guest and courier live in one phone-width Telegram WebView; the admin is a wide
+   desktop board. All three share one in-page store, so an order placed as a guest shows up on
+   the admin board and in the courier feed. Brand tokens from veranda.my common.css
+   (night navy + ember gold, Montserrat); the real app maps them onto Telegram themeParams. */
+:root {
+    --bg: #0e1016;
+    --surface: #171a23;
+    --surface-2: #20242f;
+    --raise: #262b38;
+    --border: #2a2f3c;
+    --text: #edf0f5;
+    --muted: #8c92a3;
+    --accent: #d39a4f;
+    --accent-2: #b9793a;
+    --accent-soft: rgba(211,154,79,.15);
+    --on-accent: #1b1208;
+    --ok: #52b788;
+    --ok-soft: rgba(82,183,136,.15);
+    --warn: #e7a93c;
+    --warn-soft: rgba(231,169,60,.15);
+    --bad: #e2685e;
+    --bad-soft: rgba(226,104,94,.14);
+    --info: #7ea6ff;
+    --info-soft: rgba(126,166,255,.14);
+    --tg: #1a1f2b;
+    --scrim: rgba(4,6,10,.62);
+    --shadow: 0 18px 48px rgba(0,0,0,.5);
+    --note-bg: rgba(126,166,255,.10);
+    --note-fg: #a9bfff;
+    --font: 'Montserrat', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+    :root:not([data-theme="dark"]) {
+        --bg: #f6f3ee; --surface: #ffffff; --surface-2: #f2eee7; --raise: #ffffff; --border: #e6dfd3;
+        --text: #191b21; --muted: #6c6f7b; --accent: #b07a33; --accent-2: #8f5f22; --accent-soft: rgba(176,122,51,.12);
+        --on-accent: #ffffff; --ok: #2c8c5f; --ok-soft: rgba(44,140,95,.11); --warn: #b5780f; --warn-soft: rgba(181,120,15,.12);
+        --bad: #c4473d; --bad-soft: rgba(196,71,61,.1); --info: #3a62c9; --info-soft: rgba(58,98,201,.1);
+        --tg: #ffffff; --scrim: rgba(25,18,8,.38); --shadow: 0 18px 48px rgba(70,45,10,.14);
+        --note-bg: rgba(58,98,201,.08); --note-fg: #3552b0;
+        color-scheme: light;
+    }
+}
+:root[data-theme="light"] {
+    --bg: #f6f3ee; --surface: #ffffff; --surface-2: #f2eee7; --raise: #ffffff; --border: #e6dfd3;
+    --text: #191b21; --muted: #6c6f7b; --accent: #b07a33; --accent-2: #8f5f22; --accent-soft: rgba(176,122,51,.12);
+    --on-accent: #ffffff; --ok: #2c8c5f; --ok-soft: rgba(44,140,95,.11); --warn: #b5780f; --warn-soft: rgba(181,120,15,.12);
+    --bad: #c4473d; --bad-soft: rgba(196,71,61,.1); --info: #3a62c9; --info-soft: rgba(58,98,201,.1);
+    --tg: #ffffff; --scrim: rgba(25,18,8,.38); --shadow: 0 18px 48px rgba(70,45,10,.14);
+    --note-bg: rgba(58,98,201,.08); --note-fg: #3552b0;
+    color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 15px; line-height: 1.4; -webkit-tap-highlight-color: transparent; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+img { display: block; max-width: 100%; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.num { font-variant-numeric: tabular-nums; }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+h1 { font-size: 23px; font-weight: 800; letter-spacing: -.02em; }
+h2 { font-size: 18px; font-weight: 800; letter-spacing: -.01em; }
+h3 { font-size: 15px; font-weight: 700; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.small { font-size: 12.5px; }
+.eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.ico { width: 18px; height: 18px; flex: none; }
+
+/* ── Stage ─────────────────────────────────────────── */
+.stage { min-height: 100%; display: flex; flex-direction: column; align-items: center; gap: 14px;
+    padding-block: 14px 24px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.demo { width: 100%; max-width: 1180px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 14px; font-size: 12.5px; color: var(--muted); }
+.demo .seg { min-width: 260px; }
+.demo .clock { display: inline-flex; align-items: center; gap: 8px; }
+.demo .clock b { color: var(--text); font-size: 13.5px; }
+.demo .mini { border: 1px solid var(--border); background: var(--surface); border-radius: 999px; padding: 5px 11px; font-size: 12px; font-weight: 600; }
+.demo label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.demo-hint { width: 100%; max-width: 1180px; text-align: center; font-size: 12px; color: var(--muted); margin-top: -6px; }
+
+.phone { width: 100%; max-width: 400px; height: min(840px, calc(100dvh - 110px)); min-height: 620px; background: var(--bg); border: 1px solid var(--border);
+    border-radius: 32px; overflow: hidden; display: flex; flex-direction: column; position: relative; box-shadow: var(--shadow); }
+@media (max-width: 440px) {
+    .stage { padding-left: 0; padding-right: 0; padding-block: 8px 0; gap: 8px; }
+    .demo { padding: 0 max(12px, env(safe-area-inset-left, 0px)); gap: 6px 10px; }
+    .demo .seg { min-width: 0; flex: 1 1 100%; }
+    .demo .seg button { min-height: 32px; }
+    .demo-hint { display: none; }
+    .phone { border-radius: 0; border-inline: 0; border-bottom: 0; box-shadow: none; height: calc(100dvh - 88px); min-height: 520px; }
+}
+
+/* Telegram chrome — drawn by Telegram, not by us */
+.tg-head { flex: none; height: 48px; background: var(--tg); border-bottom: 1px solid var(--border); display: grid; grid-template-columns: 90px 1fr 90px; align-items: center; padding: 0 12px; font-size: 14px; }
+.tg-head .ttl { text-align: center; font-weight: 700; line-height: 1.15; font-size: 14.5px; }
+.tg-head .ttl small { display: block; font-weight: 500; font-size: 11px; color: var(--muted); }
+.tg-head .r { text-align: right; color: var(--muted); letter-spacing: 2px; }
+.tg-btn { background: none; border: 0; padding: 6px 0; color: var(--accent); font-weight: 600; font-size: 14px; }
+.tg-close { color: var(--muted); }
+
+.app { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; }
+.view { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 28px; display: flex; flex-direction: column; gap: 16px; scroll-behavior: smooth; }
+.view > * { flex-shrink: 0; }
+.view > .pad-top { margin-top: 18px; }
+
+/* ── Shared components ──────────────────────────────── */
+.group { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; overflow: hidden; }
+.btn { min-height: 48px; padding: 0 18px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface-2); font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.ghost { background: transparent; }
+.btn.sm { min-height: 36px; padding: 0 12px; font-size: 13px; border-radius: 10px; }
+.btn.block { width: 100%; }
+.link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 700; }
+.row-btns { display: flex; gap: 8px; }
+.row-btns > .btn { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 700; white-space: nowrap; width: fit-content; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.info { background: var(--info-soft); color: var(--info); }
+.pill.gold { background: var(--accent-soft); color: var(--accent); }
+.pill.mute { background: var(--surface-2); color: var(--muted); }
+.pill .d { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--surface-2); border-radius: 12px; padding: 3px; gap: 3px; }
+.seg button { border: 0; background: transparent; border-radius: 9px; min-height: 36px; padding: 0 10px; font-weight: 700; font-size: 13px; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--raise); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.18); }
+.rowbtn { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; min-height: 58px; background: none; border: 0; border-bottom: 1px solid var(--border); text-align: left; }
+.rowbtn:last-child { border-bottom: 0; }
+.rowbtn .k { flex: none; width: 92px; color: var(--muted); font-size: 13px; }
+.rowbtn .v { flex: 1; min-width: 0; display: grid; }
+.rowbtn .v b { font-size: 14.5px; }
+.rowbtn .v span { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rowbtn.static { cursor: default; }
+.chev { color: var(--muted); flex: none; }
+.stepper { display: inline-flex; align-items: center; background: var(--accent); color: var(--on-accent); border-radius: 12px; }
+.stepper button { width: 34px; height: 34px; border: 0; background: transparent; font-size: 18px; font-weight: 800; line-height: 1; }
+.stepper span { min-width: 16px; text-align: center; font-weight: 800; font-size: 14px; }
+.stepper.lg button { width: 44px; height: 46px; }
+.empty { text-align: center; color: var(--muted); padding: 44px 16px; display: grid; gap: 14px; justify-items: center; }
+.api { display: none; font-family: var(--mono); font-size: 11px; line-height: 1.45; background: var(--note-bg); color: var(--note-fg); border-radius: 10px; padding: 7px 9px; }
+body.show-api .api { display: block; }
+.toast { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 16px; border-radius: 12px; font-size: 13.5px; font-weight: 600;
+    z-index: 60; width: max-content; max-width: calc(100% - 32px); text-align: center; box-shadow: var(--shadow); animation: drop .22s ease-out; }
+@keyframes drop { from { transform: translate(-50%, -8px); opacity: 0; } }
+
+/* Sheets */
+.scrim { position: absolute; inset: 0; background: var(--scrim); z-index: 40; display: flex; align-items: flex-end; animation: fade .18s ease-out; }
+.sheet { width: 100%; max-height: 92%; overflow-y: auto; background: var(--surface); border-radius: 24px 24px 0 0; padding: 8px 16px 18px; display: flex; flex-direction: column; gap: 14px; animation: rise .24s cubic-bezier(.2,.8,.2,1); }
+.sheet > * { flex-shrink: 0; }
+@keyframes fade { from { opacity: 0; } }
+@keyframes rise { from { transform: translateY(40px); opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .scrim, .sheet, .toast { animation: none; } }
+.grab { width: 38px; height: 4px; border-radius: 4px; background: var(--border); margin: 0 auto; }
+.opt { display: flex; align-items: center; gap: 12px; min-height: 50px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.opt:last-child { border-bottom: 0; }
+.opt input { accent-color: var(--accent); width: 20px; height: 20px; flex: none; margin: 0; }
+.opt .grow { flex: 1; min-width: 0; }
+.opt .grow small { display: block; color: var(--muted); font-size: 12.5px; }
+.field { display: grid; gap: 6px; }
+.field label { font-size: 12.5px; color: var(--muted); font-weight: 600; }
+.field input, textarea, .field select { width: 100%; border: 1px solid var(--border); background: var(--surface-2); border-radius: 12px; padding: 12px; font-size: 16px; resize: vertical; }
+.slots { display: flex; flex-wrap: wrap; gap: 8px; }
+.slot { border: 1px solid var(--border); background: transparent; border-radius: 10px; min-height: 40px; padding: 0 14px; font-weight: 700; }
+.slot[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+
+/* Main button + tabs */
+.main-btn { flex: none; margin: 8px 12px; min-height: 52px; border-radius: 14px; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 800; font-size: 15.5px;
+    display: flex; align-items: center; justify-content: center; gap: 10px; padding: 0 16px; }
+.main-btn .cnt { min-width: 24px; height: 24px; padding: 0 6px; border-radius: 8px; background: rgba(0,0,0,.16); display: grid; place-items: center; font-size: 12.5px; }
+.main-btn .sum { margin-left: auto; }
+.main-btn.center { justify-content: center; }
+.main-btn.center .sum { margin-left: 0; }
+.main-btn.ok { background: var(--ok); color: #fff; }
+.tabs { flex: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-top: 1px solid var(--border); background: var(--surface); padding-bottom: env(safe-area-inset-bottom, 0px); }
+.tab { position: relative; border: 0; background: transparent; min-height: 56px; font-size: 11px; font-weight: 700; color: var(--muted); display: grid; justify-items: center; align-content: center; gap: 3px; }
+.tab svg { width: 22px; height: 22px; }
+.tab[aria-selected="true"] { color: var(--accent); }
+.tab .badge { position: absolute; top: 6px; left: calc(50% + 6px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--accent); color: var(--on-accent); font-size: 10.5px; display: grid; place-items: center; }
+
+/* ── Guest: menu ─────────────────────────────────────── */
+.menu-top { position: sticky; top: 0; z-index: 5; background: var(--bg); margin: 0 -16px; padding: 12px 16px 6px; display: grid; gap: 10px; transition: box-shadow .2s; }
+.menu-top.stuck { box-shadow: 0 1px 0 var(--border); }
+.top-row { display: flex; align-items: center; gap: 8px; }
+.mode-pill { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 6px 12px; min-height: 46px; }
+.mode-pill .t { min-width: 0; display: grid; line-height: 1.2; }
+.mode-pill .t b { font-size: 13px; }
+.mode-pill .t span { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.icon-btn { flex: none; width: 46px; height: 46px; border-radius: 14px; border: 1px solid var(--border); background: var(--surface); display: grid; place-items: center; }
+.disc-chip { flex: none; height: 46px; padding: 0 12px; border-radius: 14px; border: 0; background: var(--accent-soft); color: var(--accent); font-weight: 800; font-size: 14px; }
+.search { display: flex; align-items: center; gap: 8px; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 0 6px 0 12px; min-height: 46px; }
+.search input { flex: 1; min-width: 0; border: 0; background: transparent; font-size: 16px; outline: none; }
+.search button { border: 0; background: none; color: var(--muted); padding: 8px; }
+.chips { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 12px; }
+.chips::-webkit-scrollbar { display: none; }
+.chip { flex: none; border: 0; background: transparent; border-radius: 999px; padding: 0 12px; min-height: 34px; font-size: 13.5px; font-weight: 700; color: var(--muted); }
+.chip[aria-pressed="true"] { background: var(--text); color: var(--bg); }
+.login-banner { display: flex; align-items: center; gap: 12px; background: linear-gradient(120deg, var(--accent-soft), transparent); border: 1px solid var(--accent-soft); border-radius: 16px; padding: 12px 12px 12px 14px; }
+.login-banner .grow { flex: 1; min-width: 0; font-size: 13px; color: var(--muted); }
+.login-banner b { display: block; color: var(--text); font-size: 14px; }
+.hits { display: grid; grid-auto-flow: column; grid-auto-columns: 62%; gap: 10px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 0 16px; scroll-snap-type: x mandatory; }
+.hits::-webkit-scrollbar { display: none; }
+.hit { position: relative; border-radius: 18px; overflow: hidden; aspect-ratio: 4 / 3.4; background: var(--surface-2); scroll-snap-align: start; border: 0; padding: 0; text-align: left; color: #fff; }
+.hit img { width: 100%; height: 100%; object-fit: cover; }
+.hit .cap { position: absolute; inset: auto 0 0 0; padding: 30px 12px 10px; background: linear-gradient(transparent, rgba(8,8,12,.86)); display: grid; gap: 2px; }
+.hit .cap b { font-size: 14.5px; }
+.hit .cap span { font-size: 13px; color: rgba(255,255,255,.85); }
+.hit .add { position: absolute; top: 10px; right: 10px; }
+.cat-title { padding-top: 8px; scroll-margin-top: 112px; display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.cat-title small { font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: 0; }
+.items { display: grid; }
+.item { display: grid; grid-template-columns: 1fr auto; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--border); cursor: pointer; align-items: center; }
+.items .item:last-child { border-bottom: 0; }
+.item .name { font-weight: 700; font-size: 15px; }
+.item .desc { font-size: 12.5px; color: var(--muted); margin-top: 3px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.item .meta { margin-top: 8px; display: flex; align-items: center; gap: 10px; }
+.item .price { font-weight: 800; }
+.item .prep { font-size: 12px; color: var(--muted); display: inline-flex; align-items: center; gap: 4px; }
+.pic { position: relative; width: 104px; height: 88px; }
+.pic img { width: 104px; height: 88px; object-fit: cover; border-radius: 14px; }
+.pic .add, .pic .stepper { position: absolute; right: -4px; bottom: -8px; box-shadow: 0 0 0 3px var(--bg); }
+.add { width: 38px; height: 38px; border-radius: 12px; border: 0; background: var(--accent); color: var(--on-accent); font-size: 21px; font-weight: 800; line-height: 1; display: grid; place-items: center; }
+.add.bump { animation: bump .3s ease-out; }
+@keyframes bump { 40% { transform: scale(1.18); } }
+.item.text { padding: 12px 0; }
+
+/* Product sheet */
+.hero-photo { position: relative; margin: 0 -16px; height: 230px; }
+.hero-photo img { width: 100%; height: 100%; object-fit: cover; }
+.hero-photo.noimg { height: 120px; display: grid; place-items: center; background: linear-gradient(140deg, var(--accent-soft), transparent); font-size: 44px; font-weight: 800; color: var(--accent); }
+.sheet .grab.over { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); background: rgba(255,255,255,.7); z-index: 2; }
+.sheet.photo { padding-top: 0; }
+
+/* Order screen */
+.line { display: grid; grid-template-columns: 48px 1fr auto; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.line:last-child { border-bottom: 0; }
+.line img, .line .ph { width: 48px; height: 48px; border-radius: 12px; object-fit: cover; }
+.ph { display: grid; place-items: center; background: var(--surface-2); color: var(--accent); font-weight: 800; }
+.line .mods { font-size: 12.5px; color: var(--muted); }
+.line .lp { font-size: 12.5px; color: var(--muted); }
+.totals { display: grid; gap: 7px; padding: 14px; font-size: 14px; }
+.totals .between { display: flex; justify-content: space-between; gap: 12px; }
+.totals .grand { font-size: 18px; font-weight: 800; padding-top: 9px; margin-top: 2px; border-top: 1px solid var(--border); }
+.disc { color: var(--ok); }
+.note { font-size: 12.5px; color: var(--muted); padding: 0 4px; }
+
+/* Payment */
+.pay-sum { text-align: center; display: grid; gap: 4px; }
+.pay-sum .big { font-size: 34px; font-weight: 800; letter-spacing: -.02em; }
+.qr-wrap { background: #ffffff; color: #111111; border-radius: 20px; padding: 14px; display: grid; justify-items: center; gap: 6px; }
+.qr-wrap canvas { width: 180px; height: 180px; image-rendering: pixelated; }
+.qr-wrap small { font-size: 11.5px; color: #555555; text-align: center; }
+.copyrow { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.copyrow:last-child { border-bottom: 0; }
+.copyrow .v { flex: 1; min-width: 0; }
+.copyrow .v small { display: block; color: var(--muted); font-size: 12px; }
+.copyrow .v b { font-size: 15px; overflow-wrap: anywhere; }
+.copy { flex: none; border: 1px solid var(--border); background: transparent; border-radius: 10px; padding: 7px 11px; font-size: 12.5px; font-weight: 700; }
+.wait { display: flex; align-items: center; gap: 12px; padding: 14px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex: none; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
+.banks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.bank { border: 1px solid var(--border); background: var(--surface-2); border-radius: 14px; padding: 10px 4px; display: grid; justify-items: center; gap: 6px; font-size: 11px; font-weight: 700; text-align: center; min-width: 0; }
+.bank i { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-style: normal; font-weight: 800; font-size: 11.5px; color: #ffffff; }
+
+/* Tracking */
+.track-hero { display: grid; grid-template-columns: 112px 1fr; gap: 16px; align-items: center; padding: 16px; }
+.ring { position: relative; width: 112px; height: 112px; }
+.ring svg { width: 112px; height: 112px; transform: rotate(-90deg); }
+.ring .bgc { stroke: var(--surface-2); }
+.ring .fgc { stroke: var(--accent); transition: stroke-dashoffset .6s ease; }
+.ring.done .fgc { stroke: var(--ok); }
+.ring .in { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1.05; }
+.ring .in b { font-size: 30px; font-weight: 800; letter-spacing: -.02em; }
+.ring .in span { font-size: 11px; color: var(--muted); font-weight: 600; }
+.track-hero .t { display: grid; gap: 6px; }
+.track-hero .t h2 { font-size: 19px; }
+.dish { display: grid; grid-template-columns: 44px 1fr auto; gap: 12px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.dish:last-child { border-bottom: 0; }
+.dish img, .dish .ph { width: 44px; height: 44px; border-radius: 11px; object-fit: cover; }
+.dish .bar { height: 4px; border-radius: 4px; background: var(--surface-2); margin-top: 6px; overflow: hidden; }
+.dish .bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; transition: width .6s ease; }
+.dish.ready .bar i { background: var(--ok); }
+.steps { padding: 14px; display: grid; }
+.step { display: grid; grid-template-columns: 22px 1fr; gap: 12px; }
+.step .rail { display: flex; flex-direction: column; align-items: center; }
+.step .rail b { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); background: var(--surface); margin-top: 3px; flex: none; }
+.step .rail span { flex: 1; width: 2px; background: var(--border); min-height: 18px; }
+.step:last-child .rail span { display: none; }
+.step.done .rail b, .step.done .rail span { background: var(--ok); border-color: var(--ok); }
+.step.now .rail b { background: var(--accent); border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.step .txt { padding-bottom: 12px; display: flex; justify-content: space-between; gap: 8px; }
+.step:last-child .txt { padding-bottom: 0; }
+.step .txt small { color: var(--muted); font-size: 12.5px; }
+.person { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.ava { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; color: #fff; flex: none; }
+.person .grow { flex: 1; min-width: 0; }
+.person .grow span { display: block; font-size: 12.5px; color: var(--muted); }
+.round { width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--border); background: var(--surface-2); display: grid; place-items: center; color: var(--accent); flex: none; }
+
+/* Orders + profile */
+.order { padding: 14px; display: grid; gap: 6px; border-bottom: 1px solid var(--border); }
+.order:last-child { border-bottom: 0; }
+.order .top { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.order .meta { font-size: 12.5px; color: var(--muted); }
+.order .thumbs { display: flex; gap: 6px; margin-top: 4px; }
+.order .thumbs img, .order .thumbs .ph { width: 40px; height: 40px; border-radius: 10px; object-fit: cover; font-size: 13px; }
+.card-guest { position: relative; overflow: hidden; border-radius: 20px; padding: 18px; color: #fff8ec; display: grid; gap: 4px;
+    background: radial-gradient(120% 140% at 100% 0%, #e0aa62 0%, #a8692e 45%, #5c3816 100%); }
+.card-guest::after { content: ""; position: absolute; right: -30px; bottom: -40px; width: 160px; height: 160px; border-radius: 50%; border: 22px solid rgba(255,255,255,.08); }
+.card-guest .big { font-size: 40px; font-weight: 800; letter-spacing: -.03em; line-height: 1.05; }
+.card-guest small { color: rgba(255,248,236,.85); font-size: 12.5px; }
+
+/* ── Courier ─────────────────────────────────────────── */
+.c-head { display: flex; align-items: center; gap: 12px; }
+.c-head .grow { flex: 1; min-width: 0; }
+.switch { position: relative; width: 50px; height: 30px; border-radius: 999px; border: 0; background: var(--surface-2); flex: none; transition: background .2s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; transition: transform .2s; box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.switch[aria-checked="true"] { background: var(--ok); }
+.switch[aria-checked="true"]::after { transform: translateX(20px); }
+.job { width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 14px; display: grid; gap: 10px; }
+.job.mine { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.job .top { display: flex; justify-content: space-between; gap: 10px; align-items: center; }
+.job .addr { font-weight: 800; font-size: 16px; }
+.job .sub { font-size: 12.5px; color: var(--muted); }
+.job .facts { display: flex; flex-wrap: wrap; gap: 6px; }
+.route { padding: 14px; display: grid; gap: 12px; }
+.route .pt { display: grid; grid-template-columns: 22px 1fr; gap: 10px; align-items: start; }
+.route .pt i { width: 14px; height: 14px; border-radius: 50%; margin-top: 3px; border: 3px solid var(--accent); }
+.route .pt.b i { border-color: var(--ok); background: var(--ok); }
+.route .line-v { width: 2px; height: 16px; background: var(--border); margin: -8px 0 -8px 6px; }
+.acts3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.acts3 .btn { padding: 0 6px; gap: 6px; font-size: 12.5px; }
+.map { position: relative; height: 150px; border-radius: 16px; overflow: hidden; background: var(--surface-2); }
+.map svg { width: 100%; height: 100%; }
+.check { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.check:last-child { border-bottom: 0; }
+.check input { accent-color: var(--ok); width: 22px; height: 22px; margin: 0; flex: none; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.stat { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px; display: grid; gap: 2px; }
+.stat b { font-size: 22px; font-weight: 800; letter-spacing: -.02em; }
+.stat span { font-size: 12px; color: var(--muted); }
+
+/* ── Admin (desktop) ─────────────────────────────────── */
+.desk { width: 100%; max-width: 1180px; min-height: min(760px, calc(100dvh - 110px)); display: grid; grid-template-columns: 216px minmax(0, 1fr); background: var(--bg);
+    border: 1px solid var(--border); border-radius: 22px; overflow: hidden; box-shadow: var(--shadow); position: relative; }
+.side { background: var(--surface); border-right: 1px solid var(--border); padding: 18px 12px; display: flex; flex-direction: column; gap: 4px; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 16px; }
+.brand i { width: 34px; height: 34px; border-radius: 10px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-style: normal; font-weight: 800; }
+.brand b { display: block; font-size: 14px; }
+.brand span { font-size: 11.5px; color: var(--muted); }
+.nav { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: transparent; border-radius: 10px; padding: 9px 10px; font-weight: 600; font-size: 13.5px; color: var(--muted); text-align: left; }
+.nav svg { width: 18px; height: 18px; }
+.nav[aria-current="page"] { background: var(--accent-soft); color: var(--accent); }
+.nav .badge { margin-left: auto; background: var(--accent); color: var(--on-accent); border-radius: 8px; padding: 1px 7px; font-size: 11px; font-weight: 800; }
+.side .foot { margin-top: auto; padding: 10px; font-size: 11.5px; color: var(--muted); display: grid; gap: 4px; }
+.main { min-width: 0; padding: 20px 22px 24px; display: flex; flex-direction: column; gap: 18px; }
+.main-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; display: grid; gap: 4px; }
+.kpi span { font-size: 12px; color: var(--muted); font-weight: 600; }
+.kpi b { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }
+.kpi small { font-size: 12px; color: var(--muted); }
+.kpi small.up { color: var(--ok); }
+.board-wrap { overflow-x: auto; margin: 0 -22px; padding: 0 22px 4px; }
+.board { display: grid; grid-template-columns: repeat(5, minmax(168px, 1fr)); gap: 10px; min-width: 880px; }
+.col { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-height: 300px; }
+.col-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 4px 4px; font-size: 12.5px; font-weight: 800; }
+.col-h span { color: var(--muted); font-weight: 700; }
+.tk { width: 100%; text-align: left; background: var(--raise); border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: grid; gap: 6px; font-size: 12.5px; }
+.tk:hover { border-color: var(--accent); }
+.tk .top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.tk .top b { font-size: 14px; }
+.tk .who { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tk .prog { height: 4px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.tk .prog i { display: block; height: 100%; background: var(--accent); }
+.tk .foot { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.below { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; }
+.feed { padding-bottom: 8px; }
+.ev { display: grid; grid-template-columns: 44px 10px 1fr; gap: 10px; align-items: center; padding: 7px 16px; font-size: 13px; }
+.evd { width: 8px; height: 8px; border-radius: 50%; background: var(--info); }
+.evd.ok { background: var(--ok); } .evd.warn { background: var(--warn); }
+@media (max-width: 860px) { .below { grid-template-columns: 1fr; } }
+.tbl-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; min-width: 640px; }
+th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+td { padding: 12px 14px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+tr:last-child td { border-bottom: 0; }
+.drawer-scrim { position: absolute; inset: 0; background: var(--scrim); z-index: 30; display: flex; justify-content: flex-end; animation: fade .18s; }
+.drawer { width: min(420px, 100%); height: 100%; overflow-y: auto; background: var(--surface); border-left: 1px solid var(--border); padding: 18px; display: flex; flex-direction: column; gap: 14px; animation: slide .24s cubic-bezier(.2,.8,.2,1); }
+.drawer > * { flex-shrink: 0; }
+@keyframes slide { from { transform: translateX(30px); opacity: .5; } }
+.kv { display: grid; grid-template-columns: 110px 1fr; gap: 8px 12px; font-size: 13.5px; }
+.kv dt { color: var(--muted); }
+.kv dd { margin: 0; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.search-big { display: flex; gap: 8px; }
+.search-big input { flex: 1; min-width: 0; border: 1px solid var(--border); background: var(--surface); border-radius: 12px; padding: 12px; font-size: 15px; }
+.set-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 860px) {
+    .desk { grid-template-columns: 1fr; border-radius: 0; border-inline: 0; }
+    .side { flex-direction: row; overflow-x: auto; padding: 10px; border-right: 0; border-bottom: 1px solid var(--border); gap: 4px; }
+    .brand, .side .foot { display: none; }
+    .nav { width: auto; flex: none; }
+    .main { padding: 16px; }
+    .board-wrap { margin: 0 -16px; padding: 0 16px 4px; }
+    .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .set-grid { grid-template-columns: 1fr; }
+}
+</style>
+
+<div class="stage">
+    <div class="demo">
+        <div class="seg" role="group" aria-label="Роль" id="roleSeg">
+            <button type="button" data-role="guest" aria-pressed="true">Гость</button>
+            <button type="button" data-role="courier" aria-pressed="false">Курьер</button>
+            <button type="button" data-role="admin" aria-pressed="false">Админка</button>
+        </div>
+        <span class="clock">Время <b class="num" id="clockTxt">20:41</b><button class="mini" type="button" id="tickBtn">+5 мин</button></span>
+        <label><input type="checkbox" id="apiToggle"> API</label>
+        <button class="mini" type="button" id="resetBtn">Сначала</button>
+    </div>
+    <p class="demo-hint" id="demoHint">Прототип на примерных данных. Роли используют одно состояние: заказ гостя появляется у админа и курьера. «+5 мин» прокручивает время кухни.</p>
+
+    <div class="phone" id="phone">
+        <div class="tg-head">
+            <span><span class="tg-close" id="tgClose">✕ Закрыть</span><button class="tg-btn" id="tgBack" type="button" hidden>‹ Назад</button></span>
+            <span class="ttl">Veranda<small id="tgSub">мини-приложение</small></span>
+            <span class="r" aria-hidden="true">···</span>
+        </div>
+        <div class="app" id="app">
+            <div id="screen" class="view"></div>
+            <div class="scrim" id="scrim" hidden></div>
+            <div class="toast" id="toast" role="status" hidden></div>
+        </div>
+        <button class="main-btn" id="mainBtn" type="button" hidden></button>
+        <nav class="tabs" id="tabs" role="tablist"></nav>
+    </div>
+
+    <div class="desk" id="desk" hidden>
+        <aside class="side" id="side"></aside>
+        <main class="main" id="deskMain"></main>
+        <div class="drawer-scrim" id="drawer" hidden></div>
+        <div class="toast" id="deskToast" role="status" hidden></div>
+    </div>
+</div>
+
+<script>
+(() => {
+'use strict';
+/* =====================================================================
+   0. Utilities
+   ===================================================================== */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = (n) => Math.round(n).toLocaleString('ru-RU').replace(/ /g, ' ') + ' ₫';
+const fmtK = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.', ',') + ' млн ₫' : Math.round(n / 1000) + ' тыс ₫');
+const hhmm = (m) => { m = Math.round(m); return String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'); };
+const plural = (n, a, b, c) => { const k = n % 10, h = n % 100; return k === 1 && h !== 11 ? a : k >= 2 && k <= 4 && (h < 12 || h > 14) ? b : c; };
+const ICON = {
+    chevR: '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+    chevD: '<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    search: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    clock: '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    phone: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2"/></svg>',
+    chat: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>',
+    nav: '<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m3 11 18-8-8 18-2-8z"/></svg>',
+    menu: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg>',
+    receipt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>',
+    user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>',
+    bike: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="5.5" cy="17" r="3"/><circle cx="18.5" cy="17" r="3"/><path d="M8.5 17h6l-3-7h4l3 7M12 6h3"/></svg>',
+    chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>',
+    board: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"/><rect x="10" y="4" width="5" height="10" rx="1.5"/><rect x="17" y="4" width="4" height="13" rx="1.5"/></svg>',
+    cash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>',
+    users: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1-3.5 3.5-5 6.5-5s5.5 1.5 6.5 5M16 4.5a3.5 3.5 0 0 1 0 7M18 15c2 .6 3.2 2.2 3.8 5"/></svg>',
+    gear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3h0a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8v0a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg>',
+};
+
+/* =====================================================================
+   1. Catalogue (real Veranda dishes; photos from veranda.my, prices approximate)
+      prep = average minutes from sendtokitchen to finishedcooking (kitchen_stats)
+   ===================================================================== */
+const CATS = [['hits', 'Хиты'], ['grill', 'Мангал'], ['hot', 'Горячее'], ['soup', 'Супы'], ['cold', 'Салаты и закуски'], ['breakfast', 'Завтраки'], ['drinks', 'Напитки']];
+const SAUCE = { group: 'Соус', one: true, opts: [['Томатный', 0], ['Чесночный', 0], ['Сацебели', 10000]] };
+const PRODUCTS = [
+    { id: 101, cat: 'grill', name: 'Шашлык куриный', desc: 'Бедро в маринаде, маринованный лук, лаваш', price: 120000, prep: 18, mods: [SAUCE] },
+    { id: 102, cat: 'grill', name: 'Шашлык свиной', desc: 'Шея на углях, лук, лаваш', price: 135000, prep: 20, mods: [SAUCE, { group: 'Гарнир', one: false, opts: [['Картофель по-деревенски', 35000], ['Овощи гриль', 40000]] }] },
+    { id: 103, cat: 'grill', name: 'Шаурма', desc: 'Курица, свежие овощи, фирменный соус', price: 80000, prep: 9, mods: [{ group: 'Острота', one: true, opts: [['Не острая', 0], ['Средняя', 0], ['Острая', 0]] }] },
+    { id: 201, cat: 'hot', name: 'Бефстроганов с пюре', desc: 'Говядина в сливочном соусе, картофельное пюре, огурчики', price: 145000, prep: 14, img: 'stroganoff', hit: true },
+    { id: 202, cat: 'hot', name: 'Курица в сливочном соусе', desc: 'Филе, грибы, пюре и зелень', price: 125000, prep: 13, img: 'chicken' },
+    { id: 203, cat: 'hot', name: 'Котлеты с пюре', desc: 'Домашние котлеты, пюре, свежий салат', price: 115000, prep: 12, img: 'cutlets' },
+    { id: 204, cat: 'hot', name: 'Бургер Veranda', desc: 'Говяжья котлета, чеддер, картофель фри', price: 140000, prep: 14, img: 'burger', mods: [{ group: 'Прожарка', one: true, opts: [['Medium', 0], ['Well done', 0]] }] },
+    { id: 301, cat: 'soup', name: 'Борщ', desc: 'Сметана, сало, бородинский хлеб', price: 95000, prep: 5, img: 'borscht', hit: true },
+    { id: 302, cat: 'soup', name: 'Уха', desc: 'Три вида рыбы, картофель, зелень', price: 105000, prep: 6, img: 'ukha' },
+    { id: 303, cat: 'soup', name: 'Грибной крем-суп', desc: 'Хрустящий лук, гренки', price: 85000, prep: 6, img: 'creamsoup' },
+    { id: 401, cat: 'cold', name: 'Татаки из тунца', desc: 'Тунец в кунжуте, соус понзу', price: 165000, prep: 8, img: 'tuna', hit: true },
+    { id: 402, cat: 'cold', name: 'Греческий салат', desc: 'Фета, оливки, овощи, орегано', price: 95000, prep: 6, img: 'greek' },
+    { id: 403, cat: 'cold', name: 'Хумус с начос', desc: 'Нутовый хумус, томаты, кукурузные чипсы', price: 85000, prep: 5, img: 'hummus' },
+    { id: 404, cat: 'cold', name: 'Паштет с гренками', desc: 'Куриный паштет, луковый конфитюр', price: 75000, prep: 5, img: 'pate' },
+    { id: 501, cat: 'breakfast', name: 'Завтрак Veranda', desc: 'Скрэмбл, хешбраун, лосось, салат', price: 125000, prep: 12, img: 'breakfast', hit: true },
+    { id: 601, cat: 'drinks', name: 'Draft Beer 0.5', desc: 'Разливное светлое', price: 35000, prep: 2 },
+    { id: 602, cat: 'drinks', name: 'Морс клюквенный', desc: '0.4 л, домашний', price: 40000, prep: 2 },
+];
+const P = Object.fromEntries(PRODUCTS.map((p) => [p.id, p]));
+const img = (p) => (p.img ? `img/${p.img}.jpg` : null);
+const GLYPH = {
+    grill: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3c1 3 4 4.5 4 8.5a4 4 0 0 1-8 0c0-1.6.7-2.7 1.6-3.6.2 1.4 1 2.2 1.9 2.3C11 8 10.6 5.6 12 3z"/><path d="M6 21h12"/></svg>',
+    drinks: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 4h10l-1 16H7z"/><path d="M16 8h2a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2h-2.4M6.5 9h9"/></svg>',
+};
+const thumb = (p, cls = '') => (p.img ? `<img class="${cls}" src="${img(p)}" alt="" loading="lazy">` : `<div class="ph ${cls}">${GLYPH[p.cat] || esc(p.name.charAt(0))}</div>`);
+
+const RESTAURANT = { name: 'Veranda', line: 'Đường Đệ, Nha Trang' };
+const COURIERS = [
+    { id: 1, name: 'Алексей', bike: 'Honda Vision · 79-K1 234.56', color: '#5c7cfa', online: true },
+    { id: 2, name: 'Минь', bike: 'Yamaha Janus · 79-H3 518.20', color: '#2f9e75', online: true },
+    { id: 3, name: 'Дмитрий К.', bike: 'Honda Air Blade', color: '#c2410c', online: false },
+];
+const GUEST_KNOWN = { name: 'Дмитрий', phone: '+84 90 123 45 67', disc: 10, group: 'Известные гости', clientId: 1043, email: 'd.guest@example.com', birthday: '14.03', spent: 4860000, visits: 23 };
+const BANKS = [['VCB', 'Vietcombank', '#0b7a3e'], ['TCB', 'Techcombank', '#d8262e'], ['MB', 'MB Bank', '#1b3f94'], ['BIDV', 'BIDV', '#1a6c7a'],
+    ['CTG', 'VietinBank', '#0a4f9c'], ['ACB', 'ACB', '#1d4fa0'], ['VPB', 'VPBank', '#0e8a4f'], ['TPB', 'TPBank', '#6a2c8c']];
+
+/* =====================================================================
+   2. Store — single source of truth shared by guest, courier and admin.
+      In production this is the server (Poster + our tma_orders); here it is in memory.
+   ===================================================================== */
+const Store = (() => {
+    let s;
+    const mkLines = (arr) => arr.map(([pid, qty, mods = []]) => ({ pid, qty, mods }));
+    function seed() {
+        const now = 20 * 60 + 41;
+        s = {
+            now,
+            nextNo: 352,
+            orders: [
+                { no: 346, guest: { name: 'Ирина', phone: '+84 93 210 77 41', disc: 0 }, mode: 'delivery', addr: { line: 'Hung Vuong 48', note: 'Отель Novotel, номер 1108', km: 1.6 }, lines: mkLines([[201, 1], [302, 1], [602, 2]]), pay: 'qr', paid: true, createdAt: now - 62, sentAt: now - 60, courierId: 2, cstate: 'delivered', deliveredAt: now - 18, fee: 22000, comment: '' },
+                { no: 349, guest: { name: 'Андрей', phone: '+84 90 774 10 05', disc: 15 }, mode: 'delivery', addr: { line: 'Tran Phu 120', note: 'Panorama, башня A, 2406', km: 2.4 }, lines: mkLines([[102, 2, [{ name: 'Чесночный', price: 0 }]], [601, 2]]), pay: 'cash', paid: false, createdAt: now - 38, sentAt: now - 34, courierId: 1, cstate: 'picked', pickedAt: now - 6, fee: 28000, comment: 'Позвонить за 5 минут' },
+                { no: 350, guest: { name: 'Sarah', phone: '+84 77 902 33 18', disc: 0 }, mode: 'delivery', addr: { line: 'Nguyen Thien Thuat 22', note: 'Lucky Hotel, reception', km: 1.1 }, lines: mkLines([[501, 2], [403, 1]]), pay: 'qr', paid: true, createdAt: now - 10, sentAt: now - 8, courierId: null, cstate: null, fee: 18000, comment: '' },
+                { no: 351, guest: { name: 'Олег', phone: '+84 39 615 22 70', disc: 0 }, mode: 'pickup', addr: null, lines: mkLines([[204, 1, [{ name: 'Medium', price: 0 }]], [601, 1]]), pay: 'cash', paid: false, createdAt: now - 3, sentAt: null, courierId: null, cstate: null, fee: 0, comment: '' },
+            ],
+            payments: [
+                { at: now - 61, amount: 361000, content: 'VR346 thanh toan', from: 'NGUYEN THI IRINA', order: 346 },
+                { at: now - 9, amount: 335000, content: 'VR350', from: 'SARAH J', order: 350 },
+                { at: now - 6, amount: 110000, content: 'MBVCB.17281258076.318473.MOLOCHNIKOV ILIA transfer', from: 'MOLOCHNIKOV ILIA', order: null },
+            ],
+            couriers: COURIERS.map((c) => ({ ...c })),
+            events: [
+                { at: now - 3, kind: 'info', text: 'Новый заказ №351 · самовывоз, наличные' },
+                { at: now - 6, kind: 'warn', text: 'Перевод 110 000 ₫ без назначения, нужна ручная привязка' },
+                { at: now - 6, kind: 'info', text: 'Алексей забрал №349' },
+                { at: now - 9, kind: 'ok', text: 'SePay: VR350 сверен, заказ ушёл на кухню' },
+                { at: now - 18, kind: 'ok', text: 'Минь доставил №346 за 44 мин' },
+                { at: now - 34, kind: 'info', text: 'Менеджер принял №349 · наличные' },
+            ],
+            // guest session (Telegram user on this device)
+            guest: null, cart: [], addresses: [], mode: 'delivery', addrId: null, time: 'asap', pay: 'qr', comment: '', myOrders: [], history: [],
+        };
+    }
+    seed();
+    const log = (text, kind = 'info') => s.events.unshift({ at: s.now, kind, text });
+    const listeners = new Set();
+    const emit = () => listeners.forEach((fn) => fn());
+
+    // ── derived ──
+    const discOf = (o) => o.guest.disc || 0;
+    const unit = (l) => P[l.pid].price + l.mods.reduce((a, m) => a + m.price, 0);
+    const sub = (lines) => lines.reduce((a, l) => a + unit(l) * l.qty, 0);
+    const totalOf = (o) => Math.round(sub(o.lines) * (1 - discOf(o) / 100));
+    // dish timing: lines go to the kitchen with the order, stagger 1 min; ready = sent + avg prep
+    function lineTimes(o) {
+        return o.lines.map((l, i) => {
+            if (o.sentAt == null) return { l, state: 'queue', start: null, ready: null };
+            const start = o.sentAt + Math.min(i, 3);
+            const ready = start + P[l.pid].prep;
+            return { l, start, ready, state: s.now >= ready ? 'ready' : s.now >= start ? 'cooking' : 'queue' };
+        });
+    }
+    const readyAt = (o) => (o.sentAt == null ? null : Math.max(...lineTimes(o).map((t) => t.ready)));
+    const travel = (o) => (o.addr ? Math.round(o.addr.km * 3.2 + 4) : 0);
+    function statusOf(o) {
+        if (o.cstate === 'delivered' || o.cstate === 'handed') return 'done';
+        if (o.cstate === 'picked') return 'delivering';
+        if (o.sentAt == null) return o.pay === 'qr' && !o.paid ? 'await_pay' : 'new';
+        return s.now >= readyAt(o) ? 'ready' : 'kitchen';
+    }
+    function etaOf(o) {
+        const st = statusOf(o);
+        if (st === 'done') return null;
+        if (st === 'delivering') return (o.pickedAt ?? s.now) + travel(o);
+        const r = readyAt(o) ?? s.now + Math.max(...o.lines.map((l) => P[l.pid].prep)) + 2;
+        return o.mode === 'delivery' ? Math.max(r, s.now) + 4 + travel(o) : Math.max(r, s.now);
+    }
+
+    // ── actions ──
+    const find = (no) => s.orders.find((o) => o.no === no);
+    function placeOrder() {
+        const a = s.addresses.find((x) => x.id === s.addrId);
+        const o = { no: s.nextNo++, guest: { name: s.guest.name || 'Гость', phone: s.guest.phone, disc: s.guest.disc }, mine: true, mode: s.mode,
+            addr: s.mode === 'delivery' && a ? { line: a.line, note: a.note, km: a.km ?? 2.1 } : null, lines: s.cart.map((l) => ({ ...l })), pay: s.pay, paid: false,
+            createdAt: s.now, sentAt: null, courierId: null, cstate: null, fee: s.mode === 'delivery' ? 28000 : 0, comment: s.comment, time: s.time };
+        s.orders.push(o); s.myOrders.unshift(o.no);
+        log(`Новый заказ №${o.no} · Mini App, ${o.mode === 'delivery' ? 'доставка' : 'самовывоз'}, ${o.pay === 'qr' ? 'QR' : 'наличные'}`);
+        s.cart = []; s.comment = '';
+        emit();
+        return o;
+    }
+    function markPaid(no, via) {
+        const o = find(no); if (!o || o.paid) return;
+        o.paid = true; o.sentAt = s.now;
+        log(via === 'sepay' ? `SePay: VR${o.no} сверен, заказ ушёл на кухню` : `Оплата №${o.no} отмечена вручную`, 'ok');
+        if (via === 'sepay') s.payments.unshift({ at: s.now, amount: totalOf(o), content: 'VR' + o.no, from: (o.guest.name || 'GUEST').toUpperCase(), order: o.no });
+        emit();
+    }
+    function accept(no) { const o = find(no); if (o && o.sentAt == null) { o.sentAt = s.now; log(`Менеджер принял №${no}`); emit(); } }
+    const cname = (id) => s.couriers.find((c) => c.id === id)?.name;
+    function assign(no, cid) { const o = find(no); if (o) { o.courierId = cid; o.cstate = cid ? 'assigned' : null; log(cid ? `№${no} назначен: ${cname(cid)}` : `С №${no} снят курьер`); emit(); } }
+    function courierTake(no, cid) { const o = find(no); if (o && !o.courierId) { o.courierId = cid; o.cstate = 'assigned'; log(`${cname(cid)} взял №${no}`); emit(); } }
+    function pickup(no) { const o = find(no); if (o) { o.cstate = 'picked'; o.pickedAt = s.now; log(`${cname(o.courierId)} забрал №${no}`); emit(); } }
+    function deliver(no) { const o = find(no); if (o) { o.cstate = 'delivered'; o.deliveredAt = s.now; if (o.pay === 'cash') o.cashCollected = true; log(`${cname(o.courierId)} доставил №${no} за ${Math.round(s.now - o.createdAt)} мин`, 'ok'); emit(); } }
+    function handOver(no) { const o = find(no); if (o) { o.cstate = 'handed'; o.deliveredAt = s.now; log(`№${no} выдан гостю`, 'ok'); emit(); } }
+    function tick(min) { s.now += min; emit(); }
+    function reset() { seed(); emit(); }
+
+    return {
+        get s() { return s; }, on: (fn) => listeners.add(fn), emit,
+        unit, sub, totalOf, lineTimes, readyAt, statusOf, etaOf, travel, find,
+        placeOrder, markPaid, accept, assign, courierTake, pickup, deliver, handOver, tick, reset,
+    };
+})();
+
+const STATUS = {
+    await_pay: { t: 'Ждёт оплату', c: 'warn' }, new: { t: 'Новый', c: 'info' }, kitchen: { t: 'Готовится', c: 'gold' },
+    ready: { t: 'Готов', c: 'ok' }, delivering: { t: 'В пути', c: 'info' }, done: { t: 'Доставлен', c: 'mute' },
+};
+
+/* =====================================================================
+   3. UI kit (sheet, toast, main button, tabs) — one place, used by all roles
+   ===================================================================== */
+const UI = (() => {
+    let tt;
+    function toast(msg, where = '#toast') { const t = $(where); t.textContent = msg; t.hidden = false; t.style.animation = 'none'; void t.offsetWidth; t.style.animation = ''; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, 2600); }
+    function sheet(html, { photo = false } = {}) { const sc = $('#scrim'); sc.innerHTML = `<div class="sheet${photo ? ' photo' : ''}" role="dialog" aria-modal="true">${html}</div>`; sc.hidden = false; return $('.sheet', sc); }
+    function closeSheet() { $('#scrim').hidden = true; $('#scrim').innerHTML = ''; }
+    const sheetOpen = () => !$('#scrim').hidden;
+    function main(html, fn, opts = {}) {
+        const b = $('#mainBtn');
+        if (!html) { b.hidden = true; b.onclick = null; return; }
+        b.hidden = false; b.innerHTML = html; b.onclick = fn; b.className = 'main-btn' + (opts.center ? ' center' : '') + (opts.ok ? ' ok' : '');
+    }
+    function tabs(list, current, onPick) {
+        const n = $('#tabs');
+        if (!list) { n.hidden = true; return; }
+        n.hidden = false;
+        n.innerHTML = list.map((t) => `<button class="tab" role="tab" type="button" data-t="${t.id}" aria-selected="${t.id === current}">${t.icon}${t.label}${t.badge ? `<span class="badge num">${t.badge}</span>` : ''}</button>`).join('');
+        n.onclick = (e) => { const b = e.target.closest('.tab'); if (b) onPick(b.dataset.t); };
+    }
+    function ring(pct, big, small, done) {
+        const r = 48, c = 2 * Math.PI * r, off = c * (1 - Math.max(0, Math.min(1, pct)));
+        return `<div class="ring${done ? ' done' : ''}"><svg viewBox="0 0 112 112" aria-hidden="true"><circle class="bgc" cx="56" cy="56" r="${r}" fill="none" stroke-width="9"/><circle class="fgc" cx="56" cy="56" r="${r}" fill="none" stroke-width="9" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"/></svg><div class="in"><b class="num">${big}</b><span>${small}</span></div></div>`;
+    }
+    const pill = (st) => `<span class="pill ${STATUS[st].c}"><span class="d"></span>${STATUS[st].t}</span>`;
+    const ava = (c) => `<div class="ava" style="background:${c.color}">${esc(c.name.charAt(0))}</div>`;
+    return { toast, sheet, closeSheet, sheetOpen, main, tabs, ring, pill, ava };
+})();
+
+/* =====================================================================
+   4. Guest mini app
+   ===================================================================== */
+const Guest = (() => {
+    const s = () => Store.s;
+    let view = 'menu', q = '', cat = 'hits', pendingCheckout = false, trackNo = null;
+    const BACK = { order: 'menu', pay: 'order', track: 'orders' };
+    const disc = () => (s().guest ? s().guest.disc : 0);
+    const priceOf = (p) => p.price * (1 - disc() / 100);
+    const count = () => s().cart.reduce((a, l) => a + l.qty, 0);
+    const cartSub = () => Store.sub(s().cart);
+    const cartTotal = () => Math.round(cartSub() * (1 - disc() / 100));
+    const addr = () => s().addresses.find((a) => a.id === s().addrId);
+
+    function go(v, opts = {}) { view = v; if (opts.no) trackNo = opts.no; render(); $('#screen').scrollTop = 0; }
+
+    function render() {
+        const sc = $('#screen');
+        $('#tgBack').hidden = !BACK[view]; $('#tgClose').hidden = !!BACK[view];
+        $('#tgSub').textContent = 'мини-приложение';
+        const tabbed = ['menu', 'orders', 'profile'].includes(view);
+        const live = s().myOrders.map(Store.find).filter((o) => Store.statusOf(o) !== 'done').length;
+        UI.tabs(tabbed ? [{ id: 'menu', label: 'Меню', icon: ICON.menu }, { id: 'orders', label: 'Заказы', icon: ICON.receipt, badge: live || null }, { id: 'profile', label: 'Профиль', icon: ICON.user }] : null, view, (t) => go(t));
+        UI.main(null);
+        ({ menu: renderMenu, order: renderOrder, pay: renderPay, track: renderTrack, orders: renderOrders, profile: renderProfile })[view](sc);
+    }
+
+    /* ── Menu ── */
+    function itemHtml(p) {
+        const n = s().cart.filter((l) => l.pid === p.id).reduce((a, l) => a + l.qty, 0);
+        const ctrl = n && !p.mods
+            ? `<div class="stepper" data-stop="1"><button type="button" data-dec="${p.id}" aria-label="Убрать ${esc(p.name)}">−</button><span class="num">${n}</span><button type="button" data-inc="${p.id}" aria-label="Ещё ${esc(p.name)}">+</button></div>`
+            : `<button class="add num" type="button" data-add="${p.id}" aria-label="Добавить ${esc(p.name)}">${n || '+'}</button>`;
+        const meta = `<div class="meta"><span class="price num">${fmt(priceOf(p))}</span><span class="prep">${ICON.clock}${p.prep} мин</span></div>`;
+        if (!p.img) return `<div class="item text" data-open="${p.id}"><div style="min-width:0"><div class="name">${esc(p.name)}</div><div class="desc">${esc(p.desc)}</div>${meta}</div>${ctrl}</div>`;
+        return `<div class="item" data-open="${p.id}"><div style="min-width:0"><div class="name">${esc(p.name)}</div><div class="desc">${esc(p.desc)}</div>${meta}</div><div class="pic">${thumb(p)}${ctrl}</div></div>`;
+    }
+    function renderMenu(sc) {
+        const a = addr();
+        const modeSub = s().mode === 'delivery' ? (a ? a.line : 'Укажите адрес') : `${RESTAURANT.line} · 20–25 мин`;
+        const ql = q.trim().toLowerCase();
+        const hits = PRODUCTS.filter((p) => p.hit);
+        let list;
+        if (ql) {
+            const found = PRODUCTS.filter((p) => (p.name + ' ' + p.desc).toLowerCase().includes(ql));
+            list = found.length ? `<div class="items">${found.map(itemHtml).join('')}</div>` : `<div class="empty">Ничего не нашли по «${esc(q)}»</div>`;
+        } else {
+            list = `<h2 class="cat-title" id="cat-hits">Хиты Veranda<small>чаще всего заказывают</small></h2>
+                <div class="hits">${hits.map((p) => `<button class="hit" type="button" data-open="${p.id}"><img src="${img(p)}" alt="" loading="lazy"><span class="cap"><b>${esc(p.name)}</b><span class="num">${fmt(priceOf(p))}</span></span><span class="add" data-add="${p.id}" role="button" aria-label="Добавить ${esc(p.name)}">+</span></button>`).join('')}</div>`
+                + CATS.filter(([id]) => id !== 'hits').map(([id, n]) => `<h2 class="cat-title" id="cat-${id}">${n}</h2><div class="items">${PRODUCTS.filter((p) => p.cat === id).map(itemHtml).join('')}</div>`).join('');
+        }
+        sc.innerHTML = `
+            <div class="menu-top" id="menuTop">
+                <div class="top-row">
+                    <button class="mode-pill" type="button" data-act="mode"><span class="t"><b>${s().mode === 'delivery' ? 'Доставка' : 'Самовывоз'}</b><span>${esc(modeSub)}</span></span>${ICON.chevD}</button>
+                    ${disc() ? `<button class="disc-chip num" type="button" data-act="disc">−${disc()}%</button>` : ''}
+                    <button class="icon-btn" type="button" data-act="search" aria-label="Поиск">${ICON.search}</button>
+                </div>
+                <div class="search" id="searchBox" ${q ? '' : 'hidden'}><input id="q" type="search" value="${esc(q)}" placeholder="Борщ, шашлык, пиво…" autocomplete="off" aria-label="Поиск по меню"><button type="button" data-act="search-close" aria-label="Закрыть поиск">✕</button></div>
+                <div class="chips" ${q ? 'hidden' : ''}>${CATS.map(([id, n]) => `<button class="chip" type="button" data-cat="${id}" aria-pressed="${id === cat}">${n}</button>`).join('')}</div>
+            </div>
+            ${s().guest ? '' : `<div class="login-banner"><div class="grow"><b>Карта гостя Veranda</b>Войдите по номеру: скидка сразу в ценах, адреса и история.</div><button class="btn primary sm" type="button" data-act="login">Войти</button></div>`}
+            <div class="api">Меню без входа. PosterMenuProvider (/neworder) + кеш 5 мин. Фото: Poster product.photo. «18 мин» — средняя готовка блюда из kitchen_stats (ready_pressed_at − ticket_sent_at).</div>
+            <div id="menuList">${list}</div>`;
+        if (count()) UI.main(`<span class="cnt num">${count()}</span>Ваш заказ<span class="sum num">${fmt(cartTotal())}</span>`, () => go('order'));
+        const inp = $('#q'); if (inp) { inp.oninput = (e) => { q = e.target.value; const pos = e.target.selectionStart; renderMenu(sc); const n = $('#q'); n.focus(); n.setSelectionRange(pos, pos); }; }
+    }
+    function bindMenuScroll() {
+        const sc = $('#screen');
+        sc.addEventListener('scroll', () => {
+            if (Roles.current !== 'guest' || view !== 'menu' || q) return;
+            const top = $('#menuTop'); if (!top) return;
+            top.classList.toggle('stuck', sc.scrollTop > 4);
+            const lim = top.getBoundingClientRect().bottom + 10;
+            let cur = 'hits';
+            CATS.forEach(([id]) => { const h = $('#cat-' + id); if (h && h.getBoundingClientRect().top <= lim) cur = id; });
+            if (cur !== cat) { cat = cur; $$('.chip').forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.cat === cur))); const c = $(`.chip[data-cat="${cur}"]`); if (c) c.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); }
+        }, { passive: true });
+    }
+
+    function openProduct(pid) {
+        const p = P[pid];
+        const groups = (p.mods || []).map((g, gi) => `<div><div class="eyebrow">${g.group}${g.one ? '' : ' · по желанию'}</div>${g.opts.map((o, oi) =>
+            `<label class="opt"><input type="${g.one ? 'radio' : 'checkbox'}" name="g${gi}" value="${oi}" ${g.one && oi === 0 ? 'checked' : ''}><span class="grow">${o[0]}</span><span class="muted num">${o[1] ? '+' + fmt(o[1] * (1 - disc() / 100)) : ''}</span></label>`).join('')}</div>`).join('');
+        const sh = UI.sheet(`${p.img ? `<div class="hero-photo"><img src="${img(p)}" alt=""></div><div class="grab over"></div>` : '<div class="grab"></div>'}
+            <div style="display:grid;gap:6px"><h2>${esc(p.name)}</h2><p class="muted">${esc(p.desc)}</p><span class="pill mute">${ICON.clock} Готовим ~${p.prep} мин</span></div>${groups}
+            <div class="row-btns" style="align-items:center"><div class="stepper lg" id="shQty" style="flex:none"><button type="button" data-d="-1" aria-label="Меньше">−</button><span class="num">1</span><button type="button" data-d="1" aria-label="Больше">+</button></div>
+            <button class="btn primary" type="button" id="shAdd" style="flex:1">Добавить · <span class="num" id="shSum"></span></button></div>
+            <div class="api">Модификаторы: те же группы, что в /neworder (modifiers.js → Poster modifications / group_modifications).</div>`, { photo: !!p.img });
+        let n = 1;
+        const picked = () => (p.mods || []).flatMap((g, gi) => $$(`input[name="g${gi}"]:checked`, sh).map((i) => ({ name: g.opts[i.value][0], price: g.opts[i.value][1] })));
+        const recalc = () => { $('#shSum').textContent = fmt((p.price + picked().reduce((a, m) => a + m.price, 0)) * (1 - disc() / 100) * n); };
+        recalc();
+        sh.addEventListener('change', recalc);
+        $('#shQty').onclick = (e) => { const d = +e.target.dataset.d || 0; n = Math.max(1, n + d); $('#shQty span').textContent = n; recalc(); };
+        $('#shAdd').onclick = () => { addLine(pid, picked(), n); UI.closeSheet(); };
+    }
+    function addLine(pid, mods, n = 1) {
+        const key = pid + '|' + mods.map((m) => m.name).join(',');
+        const ex = s().cart.find((l) => l.key === key);
+        if (ex) ex.qty += n; else s().cart.push({ key, pid, mods, qty: n });
+        render();
+        const b = $(`[data-add="${pid}"]`); if (b) b.classList.add('bump');
+    }
+    function changeQty(pid, d) {
+        const i = s().cart.findIndex((x) => x.pid === pid); if (i < 0) return;
+        s().cart[i].qty += d; if (s().cart[i].qty <= 0) s().cart.splice(i, 1); render();
+    }
+
+    /* ── Login (bottom sheet, only when it pays off) ── */
+    function openLogin() {
+        UI.sheet(`<div class="grab"></div><h2>Вход по номеру</h2>
+            <p class="muted">Telegram передаст номер, мы найдём вашу карту гостя: скидку, адреса и прошлые заказы. Без SMS и паролей.</p>
+            <button class="btn primary block" type="button" id="lgKnown">Поделиться номером</button>
+            <button class="link" type="button" id="lgNew" style="align-self:center">Демо: войти как новый гость</button>
+            <div class="api">WebApp.requestContact() → контакт приходит боту в вебхук, принимаем при contact.user_id == from.id. initData HMAC → clients.getClients(phone=84…) → client_id, скидка группы.</div>`);
+        $('#lgKnown').onclick = () => login(true);
+        $('#lgNew').onclick = () => login(false);
+    }
+    function login(known) {
+        const st = s();
+        st.guest = known ? { ...GUEST_KNOWN } : { name: '', phone: '+84 93 555 01 22', disc: 0, group: null, clientId: null, email: '', birthday: '', spent: 0, visits: 0 };
+        st.addresses = known ? [{ id: 1, title: 'Дом', line: 'Tran Phu 86, кв. 1204', note: 'Panorama, башня B', km: 2.2 }, { id: 2, title: 'Работа', line: 'Nguyen Thien Thuat 22', note: '3 этаж', km: 1.1 }] : [];
+        st.history = known ? [
+            { label: 'Заказ №341', date: '27 ноя, 20:14', kind: 'Доставка', sum: 270000, lines: [[102, 2], [601, 2]] },
+            { label: 'Чек в зале', date: '22 ноя, 21:40', kind: 'В зале', sum: 229500, lines: [[301, 1], [101, 1], [602, 1]] },
+            { label: 'Заказ №318', date: '15 ноя, 09:05', kind: 'Самовывоз', sum: 225000, lines: [[501, 2]] },
+        ] : [];
+        if (known && !st.addrId) st.addrId = 1;
+        UI.closeSheet();
+        UI.toast(known ? `Нашли вашу карту: скидка ${st.guest.disc}%` : 'Номер подтверждён. Карту создадим с первым заказом');
+        if (pendingCheckout) { pendingCheckout = false; go('order'); } else render();
+    }
+
+    /* ── Order (cart + checkout on one screen) ── */
+    function renderOrder(sc) {
+        const st = s();
+        if (!st.cart.length) { sc.innerHTML = `<div class="empty pad-top"><b>В заказе пока пусто</b><button class="btn primary sm" type="button" data-go="menu">Открыть меню</button></div>`; return; }
+        const a = addr();
+        const etaMin = Math.max(...st.cart.map((l) => P[l.pid].prep)) + (st.mode === 'delivery' ? 4 + Math.round((a?.km ?? 2) * 3.2 + 4) : 2);
+        const rows = [
+            ['mode', st.mode === 'delivery' ? 'Доставка' : 'Самовывоз', st.mode === 'delivery' ? (a ? `<b>${esc(a.line)}</b><span>${esc(a.title)} · ${esc(a.note)}</span>` : '<b style="color:var(--accent)">Укажите адрес</b>') : `<b>${RESTAURANT.name}, ${RESTAURANT.line}</b><span>Заберёте сами</span>`],
+            ['time', 'Когда', st.time === 'asap' ? `<b>Как можно скорее</b><span>~${etaMin} мин, считаем по кухне</span>` : `<b>Ко времени · ${st.time}</b><span>Сегодня</span>`],
+            ['pay', 'Оплата', st.pay === 'qr' ? '<b>Переводом по QR</b><span>Кухня начнёт сразу после оплаты</span>' : `<b>${st.mode === 'delivery' ? 'Наличными курьеру' : 'На кассе'}</b><span>Менеджер подтвердит заказ</span>`],
+            ['comment', 'Пожелания', st.comment ? `<b style="font-weight:500">${esc(st.comment)}</b>` : '<span>Без лука, приборы на двоих…</span>'],
+        ];
+        const t = [`<div class="between"><span>Блюда</span><span class="num">${fmt(cartSub())}</span></div>`];
+        if (disc()) t.push(`<div class="between disc"><span>Скидка гостя ${disc()}%</span><span class="num">−${fmt(cartSub() - cartTotal())}</span></div>`);
+        else if (!st.guest) t.push(`<div class="between"><span class="muted">Скидка гостя</span><button class="link small" type="button" data-act="login">Войти и проверить</button></div>`);
+        t.push(`<div class="between grand"><span>Итого</span><span class="num">${fmt(cartTotal())}</span></div>`);
+        sc.innerHTML = `<h1 class="pad-top">Ваш заказ</h1>
+            <div class="group">${st.cart.map((l, i) => { const p = P[l.pid]; return `<div class="line">${thumb(p)}<div style="min-width:0"><b>${esc(p.name)}</b>${l.mods.length ? `<div class="mods">${l.mods.map((m) => esc(m.name)).join(', ')}</div>` : ''}<div class="lp num">${fmt(Store.unit(l) * (1 - disc() / 100))}</div></div>
+                <div class="stepper"><button type="button" data-cq="${i}" data-d="-1" aria-label="Меньше">−</button><span class="num">${l.qty}</span><button type="button" data-cq="${i}" data-d="1" aria-label="Больше">+</button></div></div>`; }).join('')}</div>
+            <div class="group">${rows.map(([k, label, v]) => `<button class="rowbtn" type="button" data-act="${k}"><span class="k">${label}</span><span class="v">${v}</span>${ICON.chevR}</button>`).join('')}</div>
+            <div class="group totals">${t.join('')}</div>
+            ${st.mode === 'delivery' ? '<p class="note">Доставку (~28 000 ₫) оплачиваете курьеру: свой курьер Veranda или Grab.</p>' : ''}
+            <div class="api">Корзина в Telegram CloudStorage. POST /tma/api/orders → IncomingOrderService (/onlineorder) → incomingOrders.createIncomingOrder: phone без «+», client_id, products+modification, client_address, service_mode 3/2. Цены и скидка пересчитываются на сервере.</div>`;
+        if (!st.guest) UI.main('Войти и продолжить', () => { pendingCheckout = true; openLogin(); }, { center: true });
+        else if (st.mode === 'delivery' && !a) UI.main('Указать адрес доставки', openMode, { center: true });
+        else UI.main(`${st.pay === 'qr' ? 'Оплатить' : 'Заказать'} · <span class="num">${fmt(cartTotal())}</span>`, submit, { center: true });
+    }
+    function openMode() {
+        const st = s();
+        const sh = UI.sheet(`<div class="grab"></div><h2>Как получить заказ</h2>
+            <div class="seg" id="shMode"><button type="button" data-m="delivery" aria-pressed="${st.mode === 'delivery'}">Доставка</button><button type="button" data-m="pickup" aria-pressed="${st.mode === 'pickup'}">Самовывоз</button></div>
+            <div id="shDel" ${st.mode === 'delivery' ? '' : 'hidden'}>${st.addresses.length ? st.addresses.map((a) => `<label class="opt"><input type="radio" name="addr" value="${a.id}" ${a.id === st.addrId ? 'checked' : ''}><span class="grow">${esc(a.line)}<small>${esc(a.title)} · ${esc(a.note)}</small></span></label>`).join('') : '<p class="muted small">Адресов пока нет. Новый адрес сохранится в вашей карте гостя.</p>'}
+                <button class="btn ghost block" type="button" id="shNew" style="margin-top:10px">+ Новый адрес</button></div>
+            <p id="shPick" class="muted" ${st.mode === 'pickup' ? '' : 'hidden'}>${RESTAURANT.name}, ${RESTAURANT.line}. Бот напишет, когда заказ будет готов.</p>
+            <button class="btn primary block" type="button" id="shDone">Готово</button>
+            <div class="api">Адреса: clients.getClient → addresses[] (Poster сохраняет их из client_address заказа). Подсказки: Google Places, как /onlineorder. Цена доставки: DeliveryQuoteService.</div>`);
+        $('#shMode').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; st.mode = b.dataset.m; $$('#shMode button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); $('#shDel').hidden = st.mode !== 'delivery'; $('#shPick').hidden = st.mode !== 'pickup'; };
+        sh.addEventListener('change', (e) => { if (e.target.name === 'addr') st.addrId = +e.target.value; });
+        $('#shNew').onclick = () => openNewAddr(() => { UI.closeSheet(); render(); });
+        $('#shDone').onclick = () => { UI.closeSheet(); render(); };
+    }
+    function openNewAddr(after) {
+        UI.sheet(`<div class="grab"></div><h2>Новый адрес</h2>
+            <div class="field"><label for="naLine">Улица и дом</label><input id="naLine" value="Le Thanh Ton 9" autocomplete="street-address"></div>
+            <div class="field"><label for="naNote">Квартира, отель, как найти</label><input id="naNote" value="Liberty Central, номер 512"></div>
+            <div class="field"><label for="naTitle">Название</label><input id="naTitle" value="Отель"></div>
+            <button class="btn primary block" type="button" id="naSave">Сохранить адрес</button>`);
+        $('#naSave').onclick = () => {
+            const line = $('#naLine').value.trim(); if (!line) { $('#naLine').focus(); return; }
+            const id = Date.now();
+            s().addresses.push({ id, title: $('#naTitle').value.trim() || 'Адрес', line, note: $('#naNote').value.trim(), km: 1.4 });
+            s().addrId = id; s().mode = 'delivery'; UI.toast('Адрес сохранён в карте гостя'); after();
+        };
+    }
+    function openTime() {
+        const st = s(); const base = Store.s.now + 40;
+        const slots = Array.from({ length: 6 }, (_, i) => hhmm(Math.ceil((base + i * 30) / 30) * 30));
+        const sh = UI.sheet(`<div class="grab"></div><h2>Когда</h2>
+            <label class="opt"><input type="radio" name="t" value="asap" ${st.time === 'asap' ? 'checked' : ''}><span class="grow">Как можно скорее<small>Время считаем по средней готовке блюд и дороге</small></span></label>
+            <div class="eyebrow">Ко времени, сегодня</div>
+            <div class="slots">${slots.map((x) => `<button class="slot num" type="button" data-slot="${x}" aria-pressed="${st.time === x}">${x}</button>`).join('')}</div>
+            <button class="btn primary block" type="button" id="tDone">Готово</button>`);
+        sh.addEventListener('change', (e) => { if (e.target.name === 't') { st.time = 'asap'; $$('.slot', sh).forEach((x) => x.setAttribute('aria-pressed', 'false')); } });
+        $('.slots', sh).onclick = (e) => { const b = e.target.closest('.slot'); if (!b) return; st.time = b.dataset.slot; $$('.slot', sh).forEach((x) => x.setAttribute('aria-pressed', String(x === b))); $('input[name=t]', sh).checked = false; };
+        $('#tDone').onclick = () => { UI.closeSheet(); render(); };
+    }
+    function openPay() {
+        const st = s();
+        const sh = UI.sheet(`<div class="grab"></div><h2>Оплата</h2>
+            <label class="opt"><input type="radio" name="p" value="qr" ${st.pay === 'qr' ? 'checked' : ''}><span class="grow">Переводом по QR<small>Из приложения любого банка. Подтверждается сам.</small></span></label>
+            <label class="opt"><input type="radio" name="p" value="cash" ${st.pay === 'cash' ? 'checked' : ''}><span class="grow">${st.mode === 'delivery' ? 'Наличными курьеру' : 'На кассе'}<small>Менеджер подтвердит заказ</small></span></label>
+            <button class="btn primary block" type="button" id="pDone">Готово</button>`);
+        sh.addEventListener('change', (e) => { if (e.target.name === 'p') st.pay = e.target.value; });
+        $('#pDone').onclick = () => { UI.closeSheet(); render(); };
+    }
+    function openComment() {
+        UI.sheet(`<div class="grab"></div><h2>Пожелания к заказу</h2><textarea id="cmt" rows="3" placeholder="Без лука, приборы на двоих">${esc(s().comment)}</textarea><button class="btn primary block" type="button" id="cDone">Готово</button>`);
+        $('#cmt').focus();
+        $('#cDone').onclick = () => { s().comment = $('#cmt').value.trim(); UI.closeSheet(); render(); };
+    }
+    function submit() {
+        const o = Store.placeOrder();
+        trackNo = o.no;
+        if (o.pay === 'qr') go('pay'); else { UI.toast('Заказ отправлен'); go('track'); }
+    }
+
+    /* ── Payment ── */
+    function renderPay(sc) {
+        const o = Store.find(trackNo);
+        if (o.paid) { go('track'); return; }
+        sc.innerHTML = `<div class="pay-sum pad-top"><span class="muted small">Заказ №${o.no} · перевод</span><span class="big num">${fmt(Store.totalOf(o))}</span></div>
+            <button class="btn primary block" type="button" data-act="banks">Оплатить в приложении банка</button>
+            <div class="qr-wrap"><canvas id="qr" width="37" height="37" aria-label="QR-код для оплаты, демо"></canvas><small>Или отсканируйте с другого телефона · демо-код</small></div>
+            <button class="btn ghost block" type="button" data-act="saveqr">Сохранить QR в галерею</button>
+            <div class="group">
+                <div class="copyrow"><div class="v"><small>Назначение платежа, обязательно</small><b class="num">VR${o.no}</b></div><button class="copy" type="button" data-copy="VR${o.no}">Копировать</button></div>
+                <div class="copyrow"><div class="v"><small>Счёт BIDV · BOKAREV STANISLAV</small><b class="num">96247VQ9UU</b></div><button class="copy" type="button" data-copy="96247VQ9UU">Копировать</button></div>
+            </div>
+            <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>Ждём перевод</b><div class="small muted">Экран обновится сам. Можно закрыть: бот напишет, когда оплата придёт.</div></div></div>
+            <button class="link" type="button" data-act="simpaid" style="align-self:center">Демо: перевод пришёл</button>
+            <div class="api">VietQR на VA BIDV 96247VQ9UU (его видит SePay). Банк: deeplink dl.vietqr.io с суммой и VR${o.no}. Подтверждение: SePay-вебхук → поиск VR${o.no} + сумма → paid → заказ уходит на кухню. Экран опрашивает GET /tma/api/orders/${o.no}.</div>`;
+        drawQr('VR' + o.no);
+    }
+    function drawQr(seed) {
+        const c = $('#qr'); if (!c) return; const x = c.getContext('2d'), n = 37;
+        let h = 7; for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+        const rnd = () => ((h = (h * 1103515245 + 12345) >>> 0) / 4294967296);
+        x.fillStyle = '#fff'; x.fillRect(0, 0, n, n); x.fillStyle = '#111';
+        for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (rnd() > .52) x.fillRect(i, j, 1, 1);
+        const f = (ox, oy) => { x.fillStyle = '#fff'; x.fillRect(ox - 1, oy - 1, 9, 9); x.fillStyle = '#111'; x.fillRect(ox, oy, 7, 7); x.fillStyle = '#fff'; x.fillRect(ox + 1, oy + 1, 5, 5); x.fillStyle = '#111'; x.fillRect(ox + 2, oy + 2, 3, 3); };
+        f(1, 1); f(n - 8, 1); f(1, n - 8);
+    }
+    function openBanks() {
+        UI.sheet(`<div class="grab"></div><h2>Выберите банк</h2><p class="muted small">Откроется приложение банка с уже заполненными суммой и назначением.</p>
+            <div class="banks">${BANKS.map(([c, n, col]) => `<button class="bank" type="button" data-bank="${n}"><i style="background:${col}">${c}</i>${n}</button>`).join('')}</div>`);
+        $('.banks').onclick = (e) => { const b = e.target.closest('.bank'); if (!b) return; UI.closeSheet(); UI.toast(`Открываем ${b.dataset.bank}: сумма и VR${trackNo} уже заполнены`); };
+    }
+
+    /* ── Tracking: ETA ring + per-dish status ── */
+    function renderTrack(sc) {
+        const o = Store.find(trackNo);
+        if (!o) { go('orders'); return; }
+        const st = Store.statusOf(o), now = Store.s.now, eta = Store.etaOf(o), ready = Store.readyAt(o);
+        const times = Store.lineTimes(o);
+        let big, small, pct, title, sub;
+        if (st === 'await_pay') { big = '—'; small = 'ждём оплату'; pct = 0; title = 'Ждём перевод'; sub = 'Кухня начнёт сразу после оплаты'; }
+        else if (st === 'new') { big = '—'; small = 'подтверждение'; pct = .04; title = 'Заказ у менеджера'; sub = 'Подтвердит в течение пары минут'; }
+        else if (st === 'kitchen') { big = Math.max(1, Math.round(ready - now)); small = 'мин'; pct = (now - o.sentAt) / Math.max(1, ready - o.sentAt); title = 'Готовим, ещё ' + big + ' мин'; sub = `${o.mode === 'delivery' ? 'Привезём' : 'Можно забрать'} к ~${hhmm(eta)}`; }
+        else if (st === 'ready') { big = o.mode === 'delivery' ? Math.max(1, Math.round(eta - now)) : '✓'; small = o.mode === 'delivery' ? 'мин' : 'готово'; pct = 1; title = o.mode === 'delivery' ? (o.courierId ? 'Курьер забирает заказ' : 'Готово, ищем курьера') : 'Готово, можно забирать'; sub = o.mode === 'delivery' ? `Привезём к ~${hhmm(eta)}` : `${RESTAURANT.name}, ${RESTAURANT.line}`; }
+        else if (st === 'delivering') { big = Math.max(1, Math.round(eta - now)); small = 'мин'; pct = 1 - (eta - now) / Math.max(1, Store.travel(o)); title = 'Курьер в пути, ' + big + ' мин'; sub = `Будет к ~${hhmm(eta)}`; }
+        else { big = '✓'; small = 'доставлено'; pct = 1; title = 'Приятного аппетита!'; sub = `Заказ №${o.no} ${o.mode === 'delivery' ? 'доставлен' : 'выдан'}`; }
+        const steps = [
+            ['Принят', `№${o.no} в Poster`, o.createdAt, true],
+            [o.pay === 'qr' ? 'Оплачен' : 'Подтверждён', o.pay === 'qr' ? `перевод VR${o.no}` : 'менеджером', o.sentAt, o.sentAt != null],
+            ['Готов', 'все блюда с кухни', st === 'kitchen' || o.sentAt == null ? null : ready, ['ready', 'delivering', 'done'].includes(st)],
+            ...(o.mode === 'delivery' ? [['В пути', 'курьер забрал', o.pickedAt, ['delivering', 'done'].includes(st)], ['Доставлен', '', o.deliveredAt, st === 'done']] : [['Выдан', '', o.deliveredAt, st === 'done']]),
+        ];
+        const nowIdx = steps.findIndex((x) => !x[3]);
+        const c = o.courierId ? Store.s.couriers.find((x) => x.id === o.courierId) : null;
+        sc.innerHTML = `
+            <div class="group track-hero pad-top">${UI.ring(pct, big, small, st === 'done' || (st === 'ready' && o.mode === 'pickup'))}<div class="t">${UI.pill(st)}<h2>${title}</h2><span class="muted small">${sub}</span></div></div>
+            ${o.sentAt != null ? `<div><div class="eyebrow" style="margin:0 4px 8px">Кухня · по блюдам</div><div class="group">${times.map(({ l, start, ready: r, state }) => {
+                const p = P[l.pid];
+                const prc = state === 'ready' ? 100 : state === 'cooking' ? Math.round((now - start) / (r - start) * 100) : 0;
+                const label = state === 'ready' ? '<span class="pill ok">Готово</span>' : state === 'cooking' ? `<span class="pill gold num">~${Math.max(1, Math.round(r - now))} мин</span>` : '<span class="pill mute">В очереди</span>';
+                return `<div class="dish${state === 'ready' ? ' ready' : ''}">${thumb(p)}<div style="min-width:0"><b>${esc(p.name)}${l.qty > 1 ? ' ×' + l.qty : ''}</b><div class="bar"><i style="width:${prc}%"></i></div></div>${label}</div>`; }).join('')}</div></div>` : ''}
+            ${c && st !== 'done' ? `<div class="group person">${UI.ava(c)}<div class="grow"><b>${esc(c.name)} · ваш курьер</b><span>${esc(c.bike)}</span></div><button class="round" type="button" data-act="call" aria-label="Позвонить курьеру">${ICON.phone}</button><button class="round" type="button" data-act="chat" aria-label="Написать курьеру">${ICON.chat}</button></div>` : ''}
+            <div class="group steps">${steps.map((x, i) => `<div class="step ${x[3] ? 'done' : i === nowIdx ? 'now' : ''}"><div class="rail"><b></b><span></span></div><div class="txt"><span><b>${x[0]}</b>${x[1] ? ` <small>· ${x[1]}</small>` : ''}</span><small class="num">${x[2] != null ? hhmm(x[2]) : ''}</small></div></div>`).join('')}</div>
+            ${o.mode === 'delivery' ? `<div class="group"><div class="rowbtn static"><span class="k">Куда</span><span class="v"><b>${esc(o.addr.line)}</b><span>${esc(o.addr.note)}</span></span></div><div class="rowbtn static"><span class="k">Оплата</span><span class="v"><b>${o.pay === 'qr' ? (o.paid ? 'Оплачено переводом' : 'Ждём перевод') : 'Наличными курьеру'}</b><span class="num">${fmt(Store.totalOf(o))}${o.fee ? ' + доставка ' + fmt(o.fee) : ''}</span></span></div></div>` : ''}
+            ${st === 'await_pay' ? '<button class="btn primary block" type="button" data-go="pay">Перейти к оплате</button>' : ''}
+            <p class="note">Статусы блюд приходят из Kitchen Kit Poster (повар нажимает «Готово»). Бот пишет на каждом шаге, приложение можно закрыть.</p>
+            <div class="api">Блюда: kitchen_stats (ticket_sent_at, ready_pressed_at) из истории чека Poster sendtokitchen/finishedcooking. Для заказов мини-аппа — синк этого чека раз в минуту, а не раз в 5 минут. Прогноз: средняя готовка блюда по kitchen_stats с поправкой на загрузку кухни + дорога км×3,2 мин.</div>`;
+    }
+
+    /* ── Orders history ── */
+    function renderOrders(sc) {
+        const st = s();
+        if (!st.guest && !st.myOrders.length) { sc.innerHTML = `<h1 class="pad-top">Мои заказы</h1><div class="empty"><span>Войдите по номеру, и здесь появятся все ваши заказы: доставка и чеки из зала.</span><button class="btn primary sm" type="button" data-act="login">Войти</button></div>`; return; }
+        const live = st.myOrders.map(Store.find);
+        const liveHtml = live.map((o) => { const stt = Store.statusOf(o); const eta = Store.etaOf(o); return `<button class="order" type="button" data-track="${o.no}" style="background:none;border:0;border-bottom:1px solid var(--border);text-align:left;width:100%">
+            <div class="top"><b>Заказ №${o.no}</b>${UI.pill(stt)}</div><div class="meta">Сегодня, ${hhmm(o.createdAt)} · ${o.mode === 'delivery' ? 'Доставка' : 'Самовывоз'}${eta ? ` · к ~${hhmm(eta)}` : ''}</div>
+            <div class="thumbs">${o.lines.map((l) => thumb(P[l.pid])).join('')}</div></button>`; }).join('');
+        const histHtml = st.history.map((h, i) => `<div class="order"><div class="top"><b>${h.label}</b><b class="num">${fmt(h.sum)}</b></div><div class="meta">${h.date} · ${h.kind}</div>
+            <div class="thumbs">${h.lines.map(([pid]) => thumb(P[pid])).join('')}</div><div class="row-btns" style="margin-top:6px"><button class="btn sm" type="button" data-repeat="${i}">Повторить</button></div></div>`).join('');
+        sc.innerHTML = `<h1 class="pad-top">Мои заказы</h1>
+            ${live.length ? `<div class="eyebrow" style="margin:0 4px -8px">Сейчас</div><div class="group">${liveHtml}</div>` : ''}
+            ${histHtml ? `<div class="eyebrow" style="margin:0 4px -8px">Раньше</div><div class="group">${histHtml}</div>` : ''}
+            <div class="api">История: dash.getTransactions?type=clients&id=client_id (проверено: только чеки гостя, зал и доставка). Текущие: incomingOrders.getIncomingOrder + tma_orders.</div>`;
+    }
+
+    /* ── Profile ── */
+    const LANGS = ['Русский', 'English', 'Tiếng Việt'];
+    let lang = 0;
+    function renderProfile(sc) {
+        const g = s().guest;
+        if (!g) { sc.innerHTML = `<h1 class="pad-top">Профиль</h1><div class="empty"><span>Войдите по номеру телефона: покажем скидку, адреса и данные карты гостя.</span><button class="btn primary sm" type="button" data-act="login">Войти</button></div>`; return; }
+        const row = (k, l, v) => `<button class="rowbtn" type="button" data-edit="${k}"><span class="k">${l}</span><span class="v"><b style="font-weight:600">${esc(v)}</b></span>${ICON.chevR}</button>`;
+        sc.innerHTML = `<h1 class="pad-top">Профиль</h1>
+            <div class="card-guest"><small>Карта гостя Veranda${g.clientId ? ' · ID ' + g.clientId : ''}</small><span class="big num">${g.disc}%</span><small>${g.disc ? `Скидка группы «${esc(g.group)}» в зале и на доставку` : 'Скидки пока нет. Карта активируется с первым заказом'}</small>${g.visits ? `<small class="num" style="margin-top:6px">${g.visits} ${plural(g.visits, 'визит', 'визита', 'визитов')} · ${fmtK(g.spent)}</small>` : ''}</div>
+            <div class="group">${row('name', 'Имя', g.name || 'Как к вам обращаться?')}${row('email', 'Email', g.email || 'Не указан')}${row('birthday', 'День рождения', g.birthday || 'Не указан')}
+                <div class="rowbtn static"><span class="k">Телефон</span><span class="v"><b class="num" style="font-weight:600">${g.phone}</b><span>Из Telegram</span></span></div></div>
+            <div><div class="eyebrow" style="margin:0 4px 8px">Адреса доставки</div><div class="group">${s().addresses.map((a) => `<div class="rowbtn static"><span class="v"><b>${esc(a.line)}</b><span>${esc(a.title)} · ${esc(a.note)}</span></span><button class="link small" type="button" data-deladdr="${a.id}">Удалить</button></div>`).join('')}
+                <button class="rowbtn" type="button" data-act="newaddr"><span class="v"><b style="color:var(--accent)">+ Добавить адрес</b></span></button></div></div>
+            <div class="group"><button class="rowbtn" type="button" data-act="lang"><span class="k">Язык</span><span class="v"><b style="font-weight:600">${LANGS[lang]}</b></span><span class="muted small">сменить</span></button></div>
+            <div class="api">Только Poster: clients.getClient / clients.updateClient (client_name, email, birthday), addresses[]. Телефон из Telegram, не редактируется. У нас только связка tg_user_id → client_id.</div>`;
+    }
+    function editField(key) {
+        const L = { name: 'Имя', email: 'Email', birthday: 'День рождения' };
+        UI.sheet(`<div class="grab"></div><h2>${L[key]}</h2><div class="field"><label for="edVal">${L[key]}${key === 'birthday' ? ' (дд.мм)' : ''}</label>
+            <input id="edVal" value="${esc(s().guest[key] || '')}" ${key === 'email' ? 'type="email" inputmode="email"' : ''} ${key === 'birthday' ? 'inputmode="numeric" placeholder="14.03"' : ''}></div>
+            <p class="muted small">Сохраним в карте гостя. Официант увидит то же самое.</p><button class="btn primary block" type="button" id="edSave">Сохранить</button>`);
+        $('#edVal').focus();
+        $('#edSave').onclick = () => { s().guest[key] = $('#edVal').value.trim(); UI.closeSheet(); render(); UI.toast('Сохранено'); };
+    }
+
+    /* ── Events (delegated, bound once) ── */
+    function onClick(e) {
+        if (Roles.current !== 'guest') return;
+        const t = e.target;
+        const add = t.closest('[data-add]');
+        if (add) { e.stopPropagation(); const p = P[+add.dataset.add]; if (p.mods) openProduct(p.id); else addLine(p.id, []); return; }
+        const inc = t.closest('[data-inc]'), dec = t.closest('[data-dec]');
+        if (inc) { changeQty(+inc.dataset.inc, 1); return; }
+        if (dec) { changeQty(+dec.dataset.dec, -1); return; }
+        const cq = t.closest('[data-cq]');
+        if (cq) { const l = s().cart[+cq.dataset.cq]; l.qty += +cq.dataset.d; if (l.qty <= 0) s().cart.splice(+cq.dataset.cq, 1); render(); return; }
+        if (t.closest('[data-stop]')) return;
+        const chip = t.closest('[data-cat]');
+        if (chip) { cat = chip.dataset.cat; $$('.chip').forEach((x) => x.setAttribute('aria-pressed', String(x === chip))); const h = $('#cat-' + cat); if (h) h.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+        const open = t.closest('[data-open]'); if (open) { openProduct(+open.dataset.open); return; }
+        const gol = t.closest('[data-go]'); if (gol) { UI.closeSheet(); go(gol.dataset.go); return; }
+        const tr = t.closest('[data-track]'); if (tr) { go('track', { no: +tr.dataset.track }); return; }
+        const rep = t.closest('[data-repeat]');
+        if (rep) { s().history[+rep.dataset.repeat].lines.forEach(([pid, n]) => { const p = P[pid]; const mods = p.mods && p.mods[0].one ? [{ name: p.mods[0].opts[0][0], price: p.mods[0].opts[0][1] }] : []; const key = pid + '|' + mods.map((m) => m.name).join(','); const ex = s().cart.find((l) => l.key === key); if (ex) ex.qty += n; else s().cart.push({ key, pid, mods, qty: n }); }); go('order'); UI.toast('Тот же набор в заказе'); return; }
+        const ed = t.closest('[data-edit]'); if (ed) { editField(ed.dataset.edit); return; }
+        const del = t.closest('[data-deladdr]'); if (del) { const id = +del.dataset.deladdr; s().addresses = s().addresses.filter((a) => a.id !== id); if (s().addrId === id) s().addrId = s().addresses[0]?.id ?? null; render(); UI.toast('Адрес удалён'); return; }
+        const cp = t.closest('[data-copy]'); if (cp) { const v = cp.dataset.copy; const done = () => UI.toast('Скопировано: ' + v); try { navigator.clipboard.writeText(v).then(done, done); } catch (_) { done(); } return; }
+        const act = t.closest('[data-act]'); if (!act) return;
+        ({
+            mode: openMode, time: openTime, pay: openPay, comment: openComment, login: openLogin, banks: openBanks,
+            disc: () => UI.toast(`Скидка ${disc()}% уже в ценах`),
+            search: () => { $('#searchBox').hidden = false; $('#q').focus(); },
+            'search-close': () => { q = ''; render(); },
+            saveqr: () => UI.toast('QR сохранён. В банке: «Сканировать» → «Из галереи»'),
+            simpaid: () => { Store.markPaid(trackNo, 'sepay'); UI.toast('Оплата пришла, заказ на кухне'); go('track'); },
+            newaddr: () => openNewAddr(() => { UI.closeSheet(); render(); }),
+            lang: () => { lang = (lang + 1) % LANGS.length; render(); },
+            call: () => UI.toast('Звонок курьеру через Telegram'), chat: () => UI.toast('Откроется чат с курьером в боте'),
+        })[act.dataset.act]?.();
+    }
+    function back() { if (UI.sheetOpen()) { UI.closeSheet(); return; } if (BACK[view]) go(BACK[view]); }
+    function reset() { view = 'menu'; q = ''; cat = 'hits'; trackNo = null; pendingCheckout = false; }
+    return { render, onClick, back, bindMenuScroll, reset };
+})();
+
+/* =====================================================================
+   5. Courier — same mini app, role from users.telegram_user_id + permission «courier»
+   ===================================================================== */
+const Courier = (() => {
+    const ME = 1;
+    let view = 'jobs', openNo = null;
+    const me = () => Store.s.couriers.find((c) => c.id === ME);
+    const jobs = () => Store.s.orders.filter((o) => o.mode === 'delivery' && Store.statusOf(o) !== 'done' && o.sentAt != null && (o.courierId === ME || !o.courierId));
+    function go(v, no) { view = v; if (no) openNo = no; render(); $('#screen').scrollTop = 0; }
+    function render() {
+        const sc = $('#screen');
+        $('#tgBack').hidden = view !== 'job'; $('#tgClose').hidden = view === 'job';
+        $('#tgSub').textContent = 'курьер';
+        UI.tabs(view === 'job' ? null : [{ id: 'jobs', label: 'Доставки', icon: ICON.bike, badge: jobs().length || null }, { id: 'shift', label: 'Смена', icon: ICON.chart }], view, (t) => go(t));
+        UI.main(null);
+        ({ jobs: renderJobs, job: renderJob, shift: renderShift })[view](sc);
+    }
+    function payPill(o) { return o.pay === 'qr' ? (o.paid ? '<span class="pill ok">Оплачено</span>' : '<span class="pill warn">Ждёт оплату</span>') : `<span class="pill warn num">Взять ${fmt(Store.totalOf(o))}</span>`; }
+    function kitchenPill(o) {
+        const st = Store.statusOf(o); const r = Store.readyAt(o);
+        if (st === 'kitchen') return `<span class="pill gold num">${ICON.clock} готово через ${Math.max(1, Math.round(r - Store.s.now))} мин</span>`;
+        if (st === 'ready') return '<span class="pill ok">Ждёт на выдаче</span>';
+        if (st === 'delivering') return '<span class="pill info">В пути</span>';
+        return UI.pill(st);
+    }
+    function renderJobs(sc) {
+        const c = me();
+        const mine = jobs().filter((o) => o.courierId === ME), free = jobs().filter((o) => !o.courierId);
+        const card = (o) => `<button class="job${o.courierId === ME ? ' mine' : ''}" type="button" data-job="${o.no}">
+            <div class="top"><b class="num">№${o.no} · ${o.addr.km.toString().replace('.', ',')} км</b>${kitchenPill(o)}</div>
+            <div><div class="addr">${esc(o.addr.line)}</div><div class="sub">${esc(o.addr.note)}</div></div>
+            <div class="facts">${payPill(o)}<span class="pill mute num">Доставка ${fmt(o.fee)}</span><span class="pill mute">${o.lines.reduce((a, l) => a + l.qty, 0)} поз.</span></div></button>`;
+        sc.innerHTML = `<div class="c-head pad-top">${UI.ava(c)}<div class="grow"><b>${esc(c.name)}</b><div class="small muted">${c.online ? 'На линии · видите новые доставки' : 'Не на линии'}</div></div><button class="switch" type="button" role="switch" aria-checked="${c.online}" aria-label="На линии" data-act="online"></button></div>
+            ${mine.length ? `<div class="eyebrow" style="margin:0 4px -6px">Мои</div>${mine.map(card).join('')}` : ''}
+            <div class="eyebrow" style="margin:0 4px -6px">Свободные</div>
+            ${c.online ? (free.length ? free.map(card).join('') : '<div class="empty">Свободных доставок нет. Бот пришлёт уведомление, когда появится новая.</div>') : '<div class="empty">Включите «На линии», чтобы видеть и брать доставки.</div>'}
+            <div class="api">Роль: users.telegram_user_id (TelegramUserDirectory) + право courier в permissions_json. Лента: tma_orders с service_mode=3 и статусом кухни из kitchen_stats. Бот шлёт курьерам push о новых.</div>`;
+    }
+    function renderJob(sc) {
+        const o = Store.find(openNo); if (!o) { go('jobs'); return; }
+        const st = Store.statusOf(o);
+        const g = o.guest;
+        sc.innerHTML = `<div class="pad-top" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h1 class="num">№${o.no}</h1>${kitchenPill(o)}</div>
+            <div class="map" aria-hidden="true"><svg viewBox="0 0 360 150" preserveAspectRatio="xMidYMid slice"><defs><pattern id="gr" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" fill="none" stroke="var(--border)" stroke-width="1"/></pattern></defs>
+                <rect width="360" height="150" fill="url(#gr)"/><path d="M0 104 C 80 96, 120 40, 200 52 S 320 34, 360 20" fill="none" stroke="var(--info-soft)" stroke-width="18"/>
+                <path d="M54 112 L 54 82 L 150 82 L 150 54 L 288 54" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="1 8"/>
+                <circle cx="54" cy="112" r="9" fill="var(--accent)"/><circle cx="288" cy="54" r="9" fill="var(--ok)"/></svg></div>
+            <div class="group route"><div class="pt"><i></i><div><b>${RESTAURANT.name}</b><div class="small muted">${RESTAURANT.line}</div></div></div><div class="line-v"></div>
+                <div class="pt b"><i></i><div><b>${esc(o.addr.line)}</b><div class="small muted">${esc(o.addr.note)} · ${o.addr.km.toString().replace('.', ',')} км, ~${Store.travel(o)} мин</div></div></div>
+                <div class="acts3"><button class="btn sm" type="button" data-act="maps">${ICON.nav}Маршрут</button><button class="btn sm" type="button" data-act="call">${ICON.phone}Звонок</button><button class="btn sm" type="button" data-act="chat">${ICON.chat}Чат</button></div></div>
+            <div class="group"><div class="rowbtn static"><span class="k">Гость</span><span class="v"><b>${esc(g.name)}</b><span class="num">${esc(g.phone)}</span></span></div>
+                <div class="rowbtn static"><span class="k">Оплата</span><span class="v"><b>${o.pay === 'qr' ? (o.paid ? 'Оплачено переводом' : 'Ждёт перевод') : 'Наличные: взять ' + fmt(Store.totalOf(o))}</b><span class="num">+ доставка ${fmt(o.fee)} с гостя</span></span></div>
+                ${o.comment ? `<div class="rowbtn static"><span class="k">Комментарий</span><span class="v"><b style="font-weight:500">${esc(o.comment)}</b></span></div>` : ''}</div>
+            <div><div class="eyebrow" style="margin:0 4px 8px">Проверить пакет</div><div class="group">${o.lines.map((l, i) => `<label class="check"><input type="checkbox" ${o.cstate === 'picked' ? 'checked' : ''}><span style="flex:1">${esc(P[l.pid].name)}${l.mods.length ? ` <span class="muted small">· ${l.mods.map((m) => esc(m.name)).join(', ')}</span>` : ''}</span><b class="num">×${l.qty}</b></label>`).join('')}</div></div>
+            <div class="api">Шаги курьера пишутся в tma_orders и уходят гостю ботом. Наличные копятся на курьере до сдачи на кассу (смена). Маршрут: ссылка Google Maps по lat/lng адреса из Poster.</div>`;
+        if (!o.courierId) UI.main('Взять доставку', () => { Store.courierTake(o.no, ME); UI.toast('Доставка ваша. Гость получил уведомление'); }, { center: true });
+        else if (o.cstate === 'assigned') UI.main(st === 'ready' ? 'Забрал заказ' : `Забрал заказ · кухня ~${Math.max(1, Math.round(Store.readyAt(o) - Store.s.now))} мин`, () => { if (st !== 'ready') { UI.toast('Кухня ещё готовит. Дождитесь «Готово»'); return; } Store.pickup(o.no); UI.toast('В пути. Гость видит время прибытия'); });
+        else if (o.cstate === 'picked') UI.main(o.pay === 'cash' ? `Доставил · взял ${fmt(Store.totalOf(o) + o.fee)}` : 'Доставил', () => { Store.deliver(o.no); UI.toast('Готово! Доставка засчитана'); go('jobs'); }, { ok: true, center: true });
+    }
+    function renderShift(sc) {
+        const done = Store.s.orders.filter((o) => o.courierId === ME && o.cstate === 'delivered');
+        const cash = done.filter((o) => o.pay === 'cash').reduce((a, o) => a + Store.totalOf(o), 0) + Store.s.orders.filter((o) => o.courierId === ME && o.cstate === 'picked' && o.pay === 'cash').reduce(() => 0, 0);
+        const fees = done.reduce((a, o) => a + o.fee, 0);
+        const km = done.reduce((a, o) => a + o.addr.km * 2, 0);
+        sc.innerHTML = `<h1 class="pad-top">Смена</h1>
+            <div class="stats"><div class="stat"><b class="num">${done.length + 5}</b><span>доставок сегодня</span></div><div class="stat"><b class="num">${(km + 14.2).toFixed(1).replace('.', ',')} км</b><span>пробег</span></div>
+                <div class="stat"><b class="num">${fmtK(fees + 142000)}</b><span>за доставки</span></div><div class="stat"><b class="num">${fmtK(cash + 386000)}</b><span>наличные на руках</span></div></div>
+            <div class="group"><div class="rowbtn static"><span class="v"><b>Сдать наличные на кассу</b><span>Менеджер подтвердит сумму в админке</span></span><button class="btn sm primary" type="button" data-act="handcash">Сдать</button></div></div>
+            <div class="api">Смена: доставки из tma_orders по courier_id. Наличные: заказы pay=cash в статусе delivered минус сданные (запись менеджера). Оплата курьеру: сумма доставок по тарифу.</div>`;
+    }
+    function onClick(e) {
+        if (Roles.current !== 'courier') return;
+        const j = e.target.closest('[data-job]'); if (j) { go('job', +j.dataset.job); return; }
+        const act = e.target.closest('[data-act]'); if (!act) return;
+        ({
+            online: () => { me().online = !me().online; render(); },
+            maps: () => UI.toast('Откроется Google Maps с маршрутом'), call: () => UI.toast('Звонок гостю'), chat: () => UI.toast('Чат с гостем в боте'),
+            handcash: () => UI.toast('Запрос отправлен менеджеру'),
+        })[act.dataset.act]?.();
+    }
+    const back = () => { if (UI.sheetOpen()) { UI.closeSheet(); return; } if (view === 'job') go('jobs'); };
+    const reset = () => { view = 'jobs'; openNo = null; };
+    return { render, onClick, back, reset };
+})();
+
+/* =====================================================================
+   6. Admin — desktop board at /admin/delivery (staff Google login, permission «delivery_admin»)
+   ===================================================================== */
+const Admin = (() => {
+    let page = 'orders', drawerNo = null, guestQ = '';
+    const NAV = [['orders', 'Заказы', ICON.board], ['couriers', 'Курьеры', ICON.bike], ['payments', 'Оплаты', ICON.cash], ['guests', 'Гости', ICON.users], ['settings', 'Настройки', ICON.gear]];
+    const COLS = [['in', 'Новые и оплата', ['await_pay', 'new']], ['kitchen', 'Кухня', ['kitchen']], ['ready', 'Готовы', ['ready']], ['way', 'В пути', ['delivering']], ['done', 'Завершены', ['done']]];
+    function render() {
+        const S = Store.s;
+        const inCount = S.orders.filter((o) => ['await_pay', 'new'].includes(Store.statusOf(o))).length;
+        const unmatched = S.payments.filter((p) => !p.order).length;
+        $('#side').innerHTML = `<div class="brand"><i>V</i><div><b>Доставка</b><span>Veranda · админка</span></div></div>
+            ${NAV.map(([id, n, ic]) => `<button class="nav" type="button" data-nav="${id}" ${id === page ? 'aria-current="page"' : ''}>${ic}${n}${id === 'orders' && inCount ? `<span class="badge num">${inCount}</span>` : ''}${id === 'payments' && unmatched ? `<span class="badge num">${unmatched}</span>` : ''}</button>`).join('')}
+            <div class="foot"><span>Менеджер: Мария</span><span>Обновлено ${hhmm(S.now)}</span></div>`;
+        ({ orders: pOrders, couriers: pCouriers, payments: pPayments, guests: pGuests, settings: pSettings })[page]($('#deskMain'));
+        if (drawerNo) renderDrawer();
+    }
+    function ticket(o) {
+        const st = Store.statusOf(o), times = Store.lineTimes(o), ready = times.filter((t) => t.state === 'ready').length;
+        const c = o.courierId ? Store.s.couriers.find((x) => x.id === o.courierId) : null;
+        const ago = Math.round(Store.s.now - o.createdAt);
+        const right = st === 'kitchen' ? `<span class="pill gold num">~${Math.max(1, Math.round(Store.readyAt(o) - Store.s.now))} мин</span>` : st === 'delivering' ? `<span class="pill info num">к ${hhmm(Store.etaOf(o))}</span>` : '';
+        return `<button class="tk" type="button" data-order="${o.no}"><div class="top"><b class="num">№${o.no}${o.mine ? ' <span class="pill gold" style="padding:1px 7px">TMA</span>' : ''}</b><span class="muted num">${ago} мин</span></div>
+            <div class="who">${esc(o.guest.name)}${o.guest.disc ? ` · −${o.guest.disc}%` : ''} · ${o.mode === 'delivery' ? esc(o.addr.line) : 'Самовывоз'}</div>
+            ${o.sentAt != null && st !== 'done' ? `<div class="prog"><i style="width:${Math.round(ready / times.length * 100)}%"></i></div><div class="muted num">${ready}/${times.length} блюд готово</div>` : ''}
+            <div class="foot"><span class="num" style="font-weight:800">${fmt(Store.totalOf(o))}</span>${o.pay === 'qr' ? (o.paid ? '<span class="pill ok">QR оплачен</span>' : '<span class="pill warn">Ждёт QR</span>') : '<span class="pill mute">Наличные</span>'}</div>
+            ${c || right ? `<div class="foot"><span class="muted">${c ? '<span style="display:inline-flex;align-items:center;gap:5px">' + ICON.bike.replace('<svg ', '<svg width="15" height="15" ') + esc(c.name) + '</span>' : o.mode === 'delivery' && st !== 'done' ? '<span style="color:var(--warn)">Без курьера</span>' : ''}</span>${right}</div>` : ''}</button>`;
+    }
+    function pOrders(m) {
+        const S = Store.s, all = S.orders;
+        const done = all.filter((o) => Store.statusOf(o) === 'done');
+        const rev = all.filter((o) => o.paid || o.cstate === 'delivered' || o.cstate === 'handed').reduce((a, o) => a + Store.totalOf(o), 0);
+        const waitPay = all.filter((o) => Store.statusOf(o) === 'await_pay').length;
+        m.innerHTML = `<div class="main-head"><div><h1>Заказы</h1><span class="muted small">Сегодня · мини-приложение и /onlineorder</span></div><div class="seg" style="min-width:240px"><button type="button" aria-pressed="true">Сегодня</button><button type="button" aria-pressed="false">Вчера</button><button type="button" aria-pressed="false">Неделя</button></div></div>
+            <div class="kpis"><div class="kpi"><span>Заказов</span><b class="num">${all.length + 14}</b><small class="up">+4 к прошлой среде</small></div><div class="kpi"><span>Выручка доставки</span><b class="num">${fmtK(rev + 5480000)}</b><small>чек ${fmtK((rev + 5480000) / (all.length + 14))}</small></div>
+                <div class="kpi"><span>До двери, в среднем</span><b class="num">41 мин</b><small>кухня 17 · дорога 12</small></div><div class="kpi"><span>Ждут оплату</span><b class="num" style="color:${waitPay ? 'var(--warn)' : 'inherit'}">${waitPay}</b><small>${S.payments.filter((p) => !p.order).length} перевод без заказа</small></div></div>
+            <div class="board-wrap"><div class="board">${COLS.map(([id, n, sts]) => { const list = all.filter((o) => sts.includes(Store.statusOf(o))).sort((a, b) => b.createdAt - a.createdAt); return `<div class="col"><div class="col-h">${n}<span class="num">${list.length}</span></div>${list.map(ticket).join('') || '<div class="muted small" style="padding:8px 4px">Пусто</div>'}</div>`; }).join('')}</div></div>
+            <div class="below">
+                <div class="group feed"><div class="col-h" style="padding:14px 16px 6px">Лента событий<span class="num">${S.events.length}</span></div>${S.events.slice(0, 7).map((e) => `<div class="ev"><span class="num muted">${hhmm(e.at)}</span><i class="evd ${e.kind}"></i><span>${esc(e.text)}</span></div>`).join('')}</div>
+                <div class="group feed"><div class="col-h" style="padding:14px 16px 6px">Курьеры на линии<span class="num">${S.couriers.filter((c) => c.online).length}</span></div>${S.couriers.filter((c) => c.online).map((c) => { const cur = S.orders.find((o) => o.courierId === c.id && Store.statusOf(o) !== 'done'); return `<div class="person" style="padding:10px 16px">${UI.ava(c)}<div class="grow"><b>${esc(c.name)}</b><span>${cur ? `№${cur.no} · ${Store.statusOf(cur) === 'delivering' ? 'в пути к ' + esc(cur.addr.line) : 'едет в ресторан'}` : 'свободен, ждёт заказ'}</span></div>${cur ? '<span class="pill info">занят</span>' : '<span class="pill ok">свободен</span>'}</div>`; }).join('')}</div>
+            </div>
+            <div class="api">Источник: tma_orders + Poster incomingOrders.getIncomingOrders (заказы с /onlineorder тоже). Прогресс блюд: kitchen_stats. Доступ: Google-вход персонала + право delivery_admin (UserPermissionsService).</div>`;
+    }
+    function renderDrawer() {
+        const o = Store.find(drawerNo); const d = $('#drawer');
+        if (!o) { d.hidden = true; return; }
+        const st = Store.statusOf(o), times = Store.lineTimes(o), S = Store.s;
+        const couriers = S.couriers.filter((c) => c.online);
+        d.hidden = false;
+        d.innerHTML = `<div class="drawer" role="dialog" aria-modal="true" aria-label="Заказ ${o.no}">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px"><h2 class="num">Заказ №${o.no}</h2><button class="btn sm ghost" type="button" data-close="1">Закрыть</button></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">${UI.pill(st)}${o.pay === 'qr' ? (o.paid ? '<span class="pill ok">QR оплачен</span>' : '<span class="pill warn">Ждёт QR</span>') : '<span class="pill mute">Наличные</span>'}${o.mine ? '<span class="pill gold">Mini App</span>' : ''}</div>
+            <dl class="kv"><dt>Гость</dt><dd>${esc(o.guest.name)}${o.guest.disc ? ` · скидка ${o.guest.disc}%` : ''}</dd><dt>Телефон</dt><dd class="num">${esc(o.guest.phone)}</dd>
+                <dt>${o.mode === 'delivery' ? 'Адрес' : 'Получение'}</dt><dd>${o.mode === 'delivery' ? `${esc(o.addr.line)}<br><span class="muted">${esc(o.addr.note)}</span>` : 'Самовывоз'}</dd>
+                <dt>Создан</dt><dd class="num">${hhmm(o.createdAt)}${Store.etaOf(o) ? ` · прогноз ${hhmm(Store.etaOf(o))}` : ''}</dd>${o.comment ? `<dt>Комментарий</dt><dd>${esc(o.comment)}</dd>` : ''}</dl>
+            <div class="group">${times.map(({ l, ready: r, state }) => `<div class="dish${state === 'ready' ? ' ready' : ''}">${thumb(P[l.pid])}<div style="min-width:0"><b>${esc(P[l.pid].name)}${l.qty > 1 ? ' ×' + l.qty : ''}</b><div class="muted small num">${fmt(Store.unit(l) * l.qty)}</div></div>${state === 'ready' ? '<span class="pill ok">Готово</span>' : state === 'cooking' ? `<span class="pill gold num">~${Math.max(1, Math.round(r - S.now))} мин</span>` : '<span class="pill mute">Не отправлено</span>'}</div>`).join('')}
+                <div class="totals"><div class="between grand"><span>Итого</span><span class="num">${fmt(Store.totalOf(o))}</span></div></div></div>
+            ${st === 'await_pay' ? '<button class="btn primary block" type="button" data-adm="paid">Отметить оплату вручную</button><p class="muted small">Если гость прислал скрин, а SePay ещё не увидел перевод.</p>' : ''}
+            ${st === 'new' ? '<button class="btn primary block" type="button" data-adm="accept">Принять и отправить на кухню</button>' : ''}
+            ${o.mode === 'delivery' && !['done', 'delivering'].includes(st) ? `<div class="field"><label for="crSel">Курьер</label><select id="crSel"><option value="">Не назначен</option>${couriers.map((c) => `<option value="${c.id}" ${o.courierId === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}<option value="grab">Вызвать Grab</option></select></div>` : ''}
+            ${o.mode === 'pickup' && st === 'ready' ? '<button class="btn primary block" type="button" data-adm="handed">Выдан гостю</button>' : ''}
+            <button class="btn ghost block" type="button" data-adm="poster">Открыть в Poster</button>
+            <div class="api">Принять: incomingOrders → чек (как сейчас на кассе). Ручная оплата: запись в tma_orders + комментарий в Poster. Курьер: tma_orders.courier_id, бот уведомляет курьера и гостя.</div></div>`;
+        const sel = $('#crSel');
+        if (sel) sel.onchange = () => { if (sel.value === 'grab') { toast('Grab Express: курьер будет через ~8 мин'); return; } Store.assign(o.no, sel.value ? +sel.value : null); toast(sel.value ? 'Курьер назначен, ему пришло уведомление' : 'Курьер снят'); };
+    }
+    function pCouriers(m) {
+        const S = Store.s;
+        const row = (c) => { const cur = S.orders.find((o) => o.courierId === c.id && Store.statusOf(o) !== 'done'); const done = S.orders.filter((o) => o.courierId === c.id && Store.statusOf(o) === 'done').length + (c.id === 1 ? 5 : c.id === 2 ? 6 : 0);
+            const cash = S.orders.filter((o) => o.courierId === c.id && o.pay === 'cash' && o.cstate === 'delivered').reduce((a, o) => a + Store.totalOf(o), 0) + (c.id === 1 ? 386000 : 0);
+            return `<tr><td><div style="display:flex;align-items:center;gap:10px">${UI.ava(c)}<div><b>${esc(c.name)}</b><div class="muted small">${esc(c.bike)}</div></div></div></td>
+            <td>${c.online ? (cur ? `<span class="pill info">${Store.statusOf(cur) === 'delivering' ? 'В пути' : 'Едет за заказом'}</span>` : '<span class="pill ok">Свободен</span>') : '<span class="pill mute">Не на линии</span>'}</td>
+            <td class="num">${cur ? `№${cur.no} · ${esc(cur.addr.line)}` : '—'}</td><td class="num">${done}</td><td class="num">${cash ? fmt(cash) : '—'}</td>
+            <td>${cash ? '<button class="btn sm" type="button" data-adm="cash">Принять наличные</button>' : ''}</td></tr>`; };
+        m.innerHTML = `<div class="main-head"><div><h1>Курьеры</h1><span class="muted small">Свои курьеры в том же мини-приложении. Grab — запасной вариант.</span></div><button class="btn sm primary" type="button" data-adm="addcourier">+ Добавить курьера</button></div>
+            <div class="tbl-wrap"><table><thead><tr><th>Курьер</th><th>Статус</th><th>Сейчас</th><th>Доставок</th><th>Наличные на руках</th><th></th></tr></thead><tbody>${S.couriers.map(row).join('')}</tbody></table></div>
+            <div class="api">Курьер = пользователь из users с telegram_user_id и правом courier. Добавление: менеджер вводит @username / ID в /admin/access (уже есть).</div>`;
+    }
+    function pPayments(m) {
+        const S = Store.s;
+        m.innerHTML = `<div class="main-head"><div><h1>Оплаты</h1><span class="muted small">Переводы с SePay и автосверка с заказами по назначению VR&lt;номер&gt;</span></div></div>
+            <div class="tbl-wrap"><table><thead><tr><th>Время</th><th>Сумма</th><th>Назначение</th><th>Отправитель</th><th>Заказ</th></tr></thead><tbody>
+            ${S.payments.map((p, i) => `<tr><td class="num">${hhmm(p.at)}</td><td class="num"><b>${fmt(p.amount)}</b></td><td style="max-width:260px;overflow-wrap:anywhere" class="small">${esc(p.content)}</td><td class="small">${esc(p.from)}</td>
+                <td>${p.order ? `<span class="pill ok num">№${p.order} · сверено</span>` : `<button class="btn sm" type="button" data-match="${i}">Привязать к заказу</button>`}</td></tr>`).join('')}</tbody></table></div>
+            <div class="api">SePay-вебхук (SEPAY_WEBHOOK_API_KEY) → sepay_transactions → поиск VR\\d+ в content и сверка суммы. Без назначения — ручная привязка менеджером.</div>`;
+    }
+    function pGuests(m) {
+        const found = guestQ.replace(/\D/g, '').endsWith('1234567') || /дмит/i.test(guestQ);
+        m.innerHTML = `<div class="main-head"><div><h1>Гости</h1><span class="muted small">Карточки гостей читаются из Poster, у нас не хранятся</span></div></div>
+            <div class="search-big"><input id="gq" value="${esc(guestQ)}" placeholder="Телефон или имя, например +84 90 123 45 67" aria-label="Поиск гостя"><button class="btn primary" type="button" data-adm="gsearch">Найти</button></div>
+            ${guestQ ? (found ? `<div class="group" style="padding:16px;display:grid;gap:14px"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><h2>Дмитрий</h2><span class="muted small num">+84 90 123 45 67 · Poster ID 1043 · Telegram привязан</span></div><span class="pill gold">Известные гости · −10%</span></div>
+                <div class="kpis"><div class="kpi"><span>Визитов</span><b class="num">23</b></div><div class="kpi"><span>Потратил</span><b class="num">${fmtK(4860000)}</b></div><div class="kpi"><span>Средний чек</span><b class="num">${fmtK(211000)}</b></div><div class="kpi"><span>Последний заказ</span><b class="num" style="font-size:18px">27 ноя</b></div></div>
+                <div class="muted small">Адреса: Tran Phu 86, кв. 1204 · Nguyen Thien Thuat 22</div></div>` : '<div class="empty">В Poster нет гостя с таким номером</div>') : '<div class="empty">Введите номер: покажем карту гостя из Poster, скидку и историю.</div>'}
+            <div class="api">clients.getClients?phone=84… (проверено: точный поиск) → clients.getClient + dash.getTransactions?type=clients&id=…</div>`;
+    }
+    function pSettings(m) {
+        const item = (t, v, d) => `<div class="group" style="padding:14px;display:grid;gap:4px"><span class="muted small">${t}</span><b>${v}</b><span class="muted small">${d}</span></div>`;
+        m.innerHTML = `<div class="main-head"><div><h1>Настройки доставки</h1><span class="muted small">Хранятся в system_meta, как остальные настройки сайта</span></div></div>
+            <div class="set-grid">${item('Часы приёма заказов', '10:00 – 22:30', 'После — только «ко времени» на завтра')}${item('Зона доставки', 'до 6 км от ресторана', 'Дальше — только Grab')}
+                ${item('Тариф доставки', '15 000 ₫ + 5 000 ₫/км', 'Гость платит курьеру')}${item('Назначение курьеров', 'Курьер берёт сам', 'Менеджер может переназначить')}
+                ${item('Скидки гостей на доставку', 'Как в зале', 'Группы Poster: Friends 15%, Founders 50%…')}${item('Уведомления', 'Группа «Кухня · доставка»', 'Новые заказы, оплаты, задержки')}</div>`;
+    }
+    function toast(msg) { UI.toast(msg, '#deskToast'); }
+    function onClick(e) {
+        if (Roles.current !== 'admin') return;
+        const nav = e.target.closest('[data-nav]'); if (nav) { page = nav.dataset.nav; drawerNo = null; $('#drawer').hidden = true; render(); return; }
+        const ord = e.target.closest('[data-order]'); if (ord) { drawerNo = +ord.dataset.order; renderDrawer(); return; }
+        if (e.target.closest('[data-close]') || e.target.id === 'drawer') { drawerNo = null; $('#drawer').hidden = true; return; }
+        const mt = e.target.closest('[data-match]'); if (mt) { toast('Выберите заказ с такой суммой: найдено 0. Вероятно, оплата в зале'); return; }
+        const a = e.target.closest('[data-adm]'); if (!a) return;
+        const o = drawerNo ? Store.find(drawerNo) : null;
+        ({
+            paid: () => { Store.markPaid(o.no, 'manual'); toast('Оплата отмечена, заказ на кухне'); },
+            accept: () => { Store.accept(o.no); toast('Принят, кухня получила'); },
+            handed: () => { Store.handOver(o.no); toast('Выдан'); },
+            poster: () => toast('Откроется чек в Poster'),
+            cash: () => toast('Наличные приняты, смена курьера обнулена'),
+            addcourier: () => toast('Откроется /admin/access: Telegram ID + право courier'),
+            gsearch: () => { guestQ = $('#gq').value; render(); },
+        })[a.dataset.adm]?.();
+    }
+    const reset = () => { page = 'orders'; drawerNo = null; guestQ = ''; };
+    return { render, onClick, reset };
+})();
+
+/* =====================================================================
+   7. Roles + boot
+   ===================================================================== */
+const Roles = { current: 'guest' };
+const VIEWS = { guest: Guest, courier: Courier, admin: Admin };
+function setRole(r) {
+    Roles.current = r;
+    $$('#roleSeg button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.role === r)));
+    $('#phone').hidden = r === 'admin'; $('#desk').hidden = r !== 'admin';
+    UI.closeSheet();
+    VIEWS[r].render();
+}
+Store.on(() => { $('#clockTxt').textContent = hhmm(Store.s.now); if (!UI.sheetOpen()) VIEWS[Roles.current].render(); else if (Roles.current === 'admin') Admin.render(); });
+$('#roleSeg').onclick = (e) => { const b = e.target.closest('button'); if (b) setRole(b.dataset.role); };
+$('#tickBtn').onclick = () => Store.tick(5);
+$('#resetBtn').onclick = () => { Guest.reset(); Courier.reset(); Admin.reset(); Store.reset(); setRole('guest'); };
+$('#apiToggle').onchange = (e) => document.body.classList.toggle('show-api', e.target.checked);
+$('#tgBack').onclick = () => (Roles.current === 'courier' ? Courier.back() : Guest.back());
+$('#scrim').onclick = (e) => { if (e.target.id === 'scrim') UI.closeSheet(); };
+$('#app').addEventListener('click', (e) => { Guest.onClick(e); Courier.onClick(e); });
+$('#desk').addEventListener('click', Admin.onClick);
+Guest.bindMenuScroll();
+setRole('guest');
+})();
+</script>

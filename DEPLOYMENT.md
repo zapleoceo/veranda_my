@@ -106,6 +106,23 @@ crontab -l   # проверка
 - **При выкатке:** на сервере должна стоять ровно эта строка для скрипта, а не старое `0 3 * * *` (то есть 03:00 Kyiv). Летом 03:00 Kyiv — это 07:00 ICT, и отправки не будет вовсе.
 - Архив `payday3/balance_shots/` исключён из обоих rsync (`--exclude`), поэтому `--delete` его не трогает.
 
+### 6b) Mini App для гостей `/order` (Telegram)
+
+Что это: меню, оформление доставки и самовывоза, оплата VietQR с автосверкой, статус блюд с кухни, история и профиль гостя. Код — `src/Delivery/`, фронтенд — `order/assets/`, проект — `docs/superpowers/specs/2026-11-29-tma/DESIGN.md`.
+
+Включение (один раз, всё в руках владельца):
+1. `.env` на сервере:
+   - `TELEGRAM_BOT_TOKEN` — уже есть (бот `@VerandamyBot`, им подписывается initData).
+   - Счёт для QR задаётся **в админке: Управление → «Оплата QR» (`/admin/payments`)**: банк, номер счёта, имя владельца; хранится в `system_meta` (`pay_qr_*`), действует и для `/order`, и для `/onlineorder`. Сейчас это виртуальный счёт BIDV `96247VQ9UU` (BOKAREV STANISLAV), который видит SePay. Пока в админке ничего не сохранено, берутся старые ключи `.env` `VIETQR_BANK_BIN` / `VIETQR_ACCOUNT_NO` / `VIETQR_ACCOUNT_NAME`.
+   - `SEPAY_API_TOKEN` — уже есть; cron по нему подтягивает переводы, пока заказы ждут оплату.
+   - необязательно: `TMA_PICKUP`, `TMA_CASH` (по умолчанию `true`), `TMA_NEW_CLIENT_GROUP_ID` (группа Poster для новых гостей, по умолчанию 1 «Анонимы»), `TMA_DEFAULT_PREP_MIN` (15), `TMA_INITDATA_MAX_AGE` (86400).
+   - Минимальный заказ, зона и тариф доставки — общие с `/onlineorder` (`ONLINEORDER_MIN_ORDER_VND`, `ONLINEORDER_MAX_RADIUS_KM`, `ONLINEORDER_DELIVERY_*`), алерты менеджерам — в `ONLINEORDER_TG_CHAT_ID`.
+2. Cron: строка `* * * * * … cron/tma_orders.php` из [`cron/crontab.txt`](cron/crontab.txt). Без активных заказов скрипт ничего не делает.
+3. Кнопка в боте: @BotFather → `/mybots` → @VerandamyBot → Bot Settings → Menu Button → URL `https://veranda.my/order`, текст «Заказать». Кнопка «Заказать доставку или самовывоз» в ответе на `/start` уже ведёт туда.
+4. Проверка: открыть бота с телефона → «Заказать»; в обычном браузере `/order` показывает экран «Откройте в Telegram» — так и должно быть.
+
+Таблицы `tma_links` и `tma_orders` создаются сами при первом запросе. Персональных данных гостей в них нет: имя, телефон, адреса и история — только в Poster.
+
 ### 7) WhatsApp listener (pm2 + systemd)
 
 `wa_listener/` — Node.js-сервис, который держит WhatsApp Web-сессию через
