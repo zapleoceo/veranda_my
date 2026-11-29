@@ -368,6 +368,23 @@ $app->group('/onlineorder', function (RouteCollectorProxy $g) {
 });
 $app->get('/onlineorder/assets/{file:.+}', [StaticController::class, 'onlineorderAssets']);
 
+// /order — guest Telegram Mini App (menu, checkout, QR payment, live
+// order tracking, history, profile). The page is public; every API call
+// is authenticated by Telegram's signed initData (TelegramAuthMiddleware),
+// stateless — Telegram Web runs Mini Apps in a third-party iframe.
+$app->get('/order[/]', [\App\Delivery\Http\OrderPageController::class, 'index']);
+$app->group('/order/api', function (RouteCollectorProxy $api) {
+    $api->get('/session',            [\App\Delivery\Http\OrderApiController::class, 'session']);
+    $api->post('/contact',           [\App\Delivery\Http\OrderApiController::class, 'contact']);
+    $api->get('/menu',               [\App\Delivery\Http\OrderApiController::class, 'menu']);
+    $api->post('/quote',             [\App\Delivery\Http\OrderApiController::class, 'quote']);
+    $api->get('/orders',             [\App\Delivery\Http\OrderApiController::class, 'index']);
+    $api->post('/orders',            [\App\Delivery\Http\OrderApiController::class, 'create']);
+    $api->get('/orders/{id:[0-9]+}', [\App\Delivery\Http\OrderApiController::class, 'show']);
+    $api->post('/profile',           [\App\Delivery\Http\OrderApiController::class, 'profile']);
+})->add(\App\Delivery\Http\TelegramAuthMiddleware::class);
+$app->get('/order/assets/{file:.+}', [StaticController::class, 'orderAssets']);
+
 // /poster-app — JS widget Poster loads inside the POS iframe.
 // GET renders the page; POSTs accept events from the widget. Each
 // mutation is wrapped in PosterOriginMiddleware which restricts

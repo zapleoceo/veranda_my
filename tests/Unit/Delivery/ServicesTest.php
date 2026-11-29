@@ -1,0 +1,451 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Unit\Delivery;
+
+use App\Delivery\Domain\GuestOrder;
+use App\Delivery\Domain\OrderAppError;
+use App\Delivery\Domain\OrderLine;
+use App\Delivery\Domain\OrderStage;
+use App\Delivery\Domain\PlaceOrderRequest;
+use App\Delivery\Domain\TelegramUser;
+use App\Delivery\Infrastructure\InitDataValidator;
+use App\Delivery\Infrastructure\OrderAppConfig;
+use App\Delivery\Services\GuestAccountService;
+use App\Delivery\Services\GuestMenuService;
+use App\Delivery\Services\GuestPaymentService;
+use App\Delivery\Services\OrderPlacementService;
+use App\Delivery\Services\OrderTrackingService;
+use App\Delivery\Services\StageNotifier;
+use App\OnlineOrder\Contracts\DeliveryQuoteProviderInterface;
+use App\OnlineOrder\Contracts\GeocoderInterface;
+use App\OnlineOrder\Domain\DeliveryQuote;
+use App\OnlineOrder\Domain\GeoPoint;
+use App\OnlineOrder\Infrastructure\OnlineOrderConfig;
+use App\OnlineOrder\Services\DeliveryQuoteService;
+use App\OnlineOrder\Services\VietQrPaymentProvider;
+use App\Order\Services\CartPricer;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+use Tests\Unit\Delivery\Support\FakeDirectory;
+use Tests\Unit\Delivery\Support\FakeFeed;
+use Tests\Unit\Delivery\Support\FakeLinks;
+use Tests\Unit\Delivery\Support\FakeMenu;
+use Tests\Unit\Delivery\Support\FakeNotifier;
+use Tests\Unit\Delivery\Support\FakeOrders;
+use Tests\Unit\Delivery\Support\FakePayments;
+use Tests\Unit\Delivery\Support\Fakes;
+use Tests\Unit\Delivery\Support\FakeStats;
+use Tests\Unit\Delivery\Support\FakeWriter;
+
+require_once __DIR__ . '/Support/Fakes.php';
+
+final class ServicesTest extends TestCase
+{
+    private const TOKEN = '123:unit';
+    private const ENV = [
+        'TELEGRAM_BOT_TOKEN' => self::TOKEN, 'VIETQR_BANK_BIN' => '970418', 'VIETQR_ACCOUNT_NO' => '96247VQ9UU',
+        'VIETQR_ACCOUNT_NAME' => 'BOKAREV STANISLAV', 'ONLINEORDER_MIN_ORDER_VND' => '50000', 'ONLINEORDER_MAX_RADIUS_KM' => '6',
+        'ONLINEORDER_RESTAURANT_LAT' => '12.2388', 'ONLINEORDER_RESTAURANT_LNG' => '109.1967', 'TMA_PICKUP' => 'true', 'TMA_CASH' => 'true',
+    ];
+
+    private FakeDirectory $dir;
+    private FakeLinks $links;
+    private FakeOrders $orders;
+    private FakeWriter $writer;
+    private FakeNotifier $bot;
+    private FakeMenu $menu;
+    private TelegramUser $user;
+    private \DateTimeImmutable $now;
+    private ?GeoPoint $geocoded;
+    private array $backupEnv = [];
+
+    protected function setUp(): void
+    {
+        foreach (self::ENV as $k => $v) { $this->backupEnv[$k] = $_ENV[$k] ?? null; $_ENV[$k] = $v; }
+        $this->dir = new FakeDirectory();
+        $this->dir->clients[1043] = Fakes::posterClient(1043);
+        $this->links = new FakeLinks();
+        $this->orders = new FakeOrders();
+        $this->writer = new FakeWriter();
+        $this->bot = new FakeNotifier();
+        $this->menu = new FakeMenu(Fakes::menu());
+        $this->user = new TelegramUser(5, 'Дима');
+        $this->now = new \DateTimeImmutable('2026-11-29 20:30:00');
+        $this->geocoded = new GeoPoint(12.25, 109.19);
+    }
+
+    protected function tearDown(): void
+    {
+        foreach ($this->backupEnv as $k => $v) { if ($v === null) unset($_ENV[$k]); else $_ENV[$k] = $v; }
+    }
+
+    private function accounts(): GuestAccountService
+    {
+        return new GuestAccountService($this->dir, $this->links, new InitDataValidator(self::TOKEN));
+    }
+
+    private function menuService(): GuestMenuService
+    {
+        return new GuestMenuService($this->menu, new FakeStats([301 => 6, 101 => 18]), 15);
+    }
+
+    private function placement(?DeliveryQuote $quote = null): OrderPlacementService
+    {
+        $shop = new OnlineOrderConfig();
+        $geo = new class($this) implements GeocoderInterface {
+            public function __construct(private ServicesTest $t) {}
+            public function geocode(string $address): ?GeoPoint { return $this->t->geocoded(); }
+            public function reverse(GeoPoint $point): ?string { return null; }
+        };
+        $provider = new class($quote) implements DeliveryQuoteProviderInterface {
+            public function __construct(private ?DeliveryQuote $q) {}
+            public function name(): string { return 'distance'; }
+            public function quote(GeoPoint $from, GeoPoint $to): DeliveryQuote { return $this->q ?? DeliveryQuote::ok('distance', 28000, 2.4, null); }
+        };
+        return new OrderPlacementService(
+            $this->accounts(), $this->menuService(), new CartPricer(), new DeliveryQuoteService($shop, $geo, $provider),
+            $this->writer, $this->orders, new StageNotifier($this->orders, $this->bot), new OrderAppConfig($shop),
+        );
+    }
+
+    public function geocoded(): ?GeoPoint { return $this->geocoded; }
+
+    private function contact(int $userId, string $phone = '+84 90 123 45 67'): string
+    {
+        return Fakes::signed([
+            'contact'   => json_encode(['user_id' => $userId, 'phone_number' => $phone, 'first_name' => 'Дима', 'last_name' => 'Z']),
+            'auth_date' => (string)time(),
+        ], self::TOKEN);
+    }
+
+    // ── Login ───────────────────────────────────────────────────
+
+    public function test_login_links_the_existing_poster_card_by_phone(): void
+    {
+        $p = $this->accounts()->linkWithSignedContact($this->user, $this->contact(5));
+        $this->assertSame(1043, $p->clientId);
+        $this->assertSame(10.0, $p->discountPct());
+        $this->assertSame(1043, $this->links->clientIdFor(5));
+        $this->assertSame([], $this->dir->created);
+    }
+
+    public function test_login_with_someone_elses_contact_is_refused(): void
+    {
+        try {
+            $this->accounts()->linkWithSignedContact($this->user, $this->contact(6));
+            $this->fail('foreign contact accepted');
+        } catch (OrderAppError $e) {
+            $this->assertSame('contact_not_own', $e->errorCode);
+        }
+        $this->assertNull($this->links->clientIdFor(5));
+    }
+
+    public function test_forged_contact_is_refused(): void
+    {
+        $this->expectExceptionMessage('contact_invalid');
+        $this->accounts()->linkWithSignedContact($this->user, str_replace('84', '85', $this->contact(5)));
+    }
+
+    public function test_new_guest_gets_a_poster_card(): void
+    {
+        $p = $this->accounts()->linkWithSignedContact($this->user, $this->contact(5, '+84 93 555 01 22'));
+        $this->assertSame([['Дима', 'Z', '84935550122']], $this->dir->created);
+        $this->assertSame(0.0, $p->discountPct());
+        $this->assertSame($p->clientId, $this->links->clientIdFor(5));
+    }
+
+    public function test_bot_contact_only_links_own_number(): void
+    {
+        $from = ['id' => 5, 'first_name' => 'Дима'];
+        $this->assertNull($this->accounts()->linkFromBot($from, ['user_id' => 7, 'phone_number' => '84901234567']));
+        $this->assertSame(1043, $this->accounts()->linkFromBot($from, ['user_id' => 5, 'phone_number' => '84901234567'])->clientId);
+    }
+
+    public function test_deleted_poster_card_unlinks(): void
+    {
+        $this->links->link(5, 4040);
+        $this->assertNull($this->accounts()->profile($this->user));
+        $this->assertNull($this->links->clientIdFor(5));
+    }
+
+    public function test_profile_update_validates_and_writes_to_poster(): void
+    {
+        $this->links->link(5, 1043);
+        $this->accounts()->update($this->user, ['email' => 'guest@example.com', 'birthday' => '1990-03-14']);
+        $this->assertSame([[1043, ['email' => 'guest@example.com', 'birthday' => '1990-03-14']]], $this->dir->updates);
+        foreach ([['email' => 'nope'], ['birthday' => '2999-01-01'], ['birthday' => '1990-02-30'], ['name' => '']] as $bad) {
+            try { $this->accounts()->update($this->user, $bad); $this->fail('accepted ' . json_encode($bad)); }
+            catch (OrderAppError) { $this->addToAssertionCount(1); }
+        }
+    }
+
+    // ── Checkout ────────────────────────────────────────────────
+
+    private function place(array $body, ?DeliveryQuote $quote = null): GuestOrder
+    {
+        return $this->placement($quote)->place($this->user, PlaceOrderRequest::fromInput($body + [
+            'items' => [['product_id' => 301, 'count' => 2], ['product_id' => 700, 'count' => 1]],
+            'mode'  => 'delivery', 'pay' => 'qr', 'address_id' => 7,
+        ]), $this->now);
+    }
+
+    public function test_checkout_requires_login(): void
+    {
+        $this->expectExceptionMessage('login_required');
+        $this->place([]);
+    }
+
+    public function test_delivery_order_prices_discount_and_poster_draft(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place(['comment' => 'позвонить']);
+
+        // 190 000 borscht (−10%) + 400 000 hookah (no discount) = 571 000
+        $this->assertSame(571000, $o->amountVnd);
+        $this->assertSame(GuestOrder::STATE_PLACED, $o->state);
+        $this->assertSame(531, $o->incomingOrderId);
+        $this->assertSame(28000, $o->deliveryFeeVnd);
+        $this->assertSame(12, $o->travelMin, '2.4 km × 3.2 + 4');
+        $this->assertSame([6, 0], [$o->lines[0]->prepMin, $o->lines[1]->prepMin], 'hookah has no kitchen station');
+        $this->assertSame([true, false], [$o->lines[0]->cooked, $o->lines[1]->cooked], 'no kitchen station → not tracked');
+
+        $d = $this->writer->drafts[0];
+        $this->assertSame(1043, $d->clientId);
+        $this->assertSame(3, $d->serviceMode);
+        $this->assertSame('Tran Phu 86, кв. 1204', $d->address->fullText());
+        $this->assertSame(28000, $d->deliveryPriceVnd);
+        $this->assertStringContainsString('заказ №1001', $d->comment);
+        $this->assertStringContainsString('назначение VR1001', $d->comment);
+        $this->assertStringContainsString('Скидка гостя 10% (группа Известные гости)', $d->comment);
+        $this->assertStringContainsString('Гость: позвонить', $d->comment);
+
+        $this->assertCount(1, $this->bot->staff);
+        $this->assertStringContainsString('571 000 ₫', $this->bot->staff[0]);
+        $this->assertSame(5, $this->bot->guest[0][0]);
+    }
+
+    public function test_pickup_cash_has_no_address(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place(['mode' => 'pickup', 'pay' => 'cash', 'address_id' => 0]);
+        $this->assertSame(GuestOrder::MODE_PICKUP, $o->mode);
+        $this->assertNull($this->writer->drafts[0]->address);
+        $this->assertSame(2, $this->writer->drafts[0]->serviceMode);
+        $this->assertStringContainsString('САМОВЫВОЗ', $this->writer->drafts[0]->comment);
+    }
+
+    #[DataProvider('refusalProvider')]
+    public function test_checkout_refusals(array $body, string $code, ?DeliveryQuote $quote = null): void
+    {
+        $this->links->link(5, 1043);
+        try {
+            $this->place($body, $quote);
+            $this->fail("expected $code");
+        } catch (OrderAppError $e) {
+            $this->assertSame($code, $e->errorCode);
+        }
+        $this->assertSame([], $this->writer->drafts, 'nothing reaches Poster');
+    }
+
+    public static function refusalProvider(): array
+    {
+        return [
+            'menu changed'   => [['items' => [['product_id' => 9999, 'count' => 1]]], 'menu_changed'],
+            'min order'      => [['items' => [['product_id' => 601, 'count' => 1]]], 'min_order'],
+            'unknown addr'   => [['address_id' => 99], 'address_unknown'],
+            'out of zone'    => [[], 'out_of_zone', DeliveryQuote::unavailable('distance', 'out_of_zone')],
+            'too soon'       => [['time' => '20:45'], 'time_too_soon'],
+        ];
+    }
+
+    public function test_out_of_radius_address_is_refused_before_quoting(): void
+    {
+        $this->links->link(5, 1043);
+        $this->geocoded = new GeoPoint(12.6, 109.2); // ~40 km
+        $this->expectExceptionMessage('out_of_zone');
+        $this->place(['address_id' => 0, 'address' => ['address' => 'Cam Ranh airport']]);
+    }
+
+    public function test_poster_failure_marks_the_order_failed(): void
+    {
+        $this->links->link(5, 1043);
+        $this->writer->fail = new \RuntimeException('Poster API: 500');
+        try { $this->place([]); $this->fail('no error'); }
+        catch (OrderAppError $e) { $this->assertSame('poster_unavailable', $e->errorCode); }
+        $this->assertSame(GuestOrder::STATE_FAILED, $this->orders->find(1001)->state);
+        $this->assertSame([], $this->bot->staff, 'no alert for an order that is not in Poster');
+    }
+
+    public function test_throttle_counts_attempts_per_telegram_account(): void
+    {
+        $this->links->link(5, 1043);
+        for ($i = 0; $i < 5; $i++) $this->place(['mode' => 'pickup', 'pay' => 'cash', 'address_id' => 0]);
+        $this->expectExceptionMessage('throttled');
+        $this->place(['mode' => 'pickup', 'pay' => 'cash', 'address_id' => 0]);
+    }
+
+    // ── Payment reconciliation ─────────────────────────────────
+
+    private function payments(array $rows): GuestPaymentService
+    {
+        return new GuestPaymentService(new VietQrPaymentProvider(new OnlineOrderConfig()), $this->orders, new FakePayments($rows), 'bidv');
+    }
+
+    public function test_transfer_with_reference_and_enough_money_pays_the_order(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $paid = $this->payments([
+            ['sepay_id' => 1, 'amount_vnd' => 571000, 'text' => 'VR9999', 'at' => '2026-11-29 20:31:00'],
+            ['sepay_id' => 2, 'amount_vnd' => 500000, 'text' => 'VR1001 thieu tien', 'at' => '2026-11-29 20:31:00'],
+            ['sepay_id' => 3, 'amount_vnd' => 571000, 'text' => 'MBVCB.123.VR1001 Dima', 'at' => '2026-11-29 20:32:00'],
+        ])->reconcile($this->now->modify('+3 minutes'));
+
+        $this->assertCount(1, $paid);
+        $this->assertSame($o->id, $paid[0]->id);
+        $this->assertSame(3, $this->orders->paidBy[$o->id], 'the short transfer did not count');
+        $this->assertSame([], $this->payments([['sepay_id' => 3, 'amount_vnd' => 571000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']])
+            ->reconcile($this->now->modify('+4 minutes')), 'never paid twice');
+    }
+
+    public function test_payment_view_has_qr_and_bank_links(): void
+    {
+        $this->links->link(5, 1043);
+        $view = $this->payments([])->view($this->place([]));
+        $this->assertSame('VR1001', $view['reference']);
+        $this->assertStringContainsString('img.vietqr.io/image/970418-96247VQ9UU', $view['qr_url']);
+        $this->assertStringContainsString('am=571000&tn=VR1001', $view['banks'][0]['url']);
+    }
+
+    // ── Tracking + notifications ───────────────────────────────
+
+    public function test_tracking_refreshes_from_poster_and_announces_each_stage_once(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place(['pay' => 'cash']);
+        $feed = new FakeFeed(['status' => 1, 'transaction_id' => 33866], ['status' => 1, 'instances' => [
+            301 => [['sent' => '2026-11-29 20:31:00', 'ready' => null, 'was_deleted' => false], ['sent' => '2026-11-29 20:31:00', 'ready' => null, 'was_deleted' => false]],
+        ]]);
+        $notifier = new StageNotifier($this->orders, $this->bot);
+        $tracking = new OrderTrackingService($this->orders, $feed, new FakeStats(), $this->payments([]), $notifier);
+
+        $view = $tracking->track($o, $this->now->modify('+2 minutes'));
+        $this->assertSame(OrderStage::COOKING, $view['stage']);
+        $this->assertSame(33866, $this->orders->find($o->id)->transactionId);
+        $guestMsgs = count($this->bot->guest);
+
+        $tracking->track($this->orders->find($o->id), $this->now->modify('+2 minutes +10 seconds'));
+        $this->assertSame(1, $feed->calls, 'second poll within 20 s uses the cached snapshot');
+        $this->assertCount($guestMsgs, $this->bot->guest, 'cooking is announced once');
+
+        $feed->check = ['status' => 2, 'instances' => []];
+        $done = $tracking->track($this->orders->find($o->id), $this->now->modify('+40 minutes'));
+        $this->assertSame(OrderStage::DONE, $done['stage']);
+        $this->assertStringContainsString('Спасибо', end($this->bot->guest)[1]);
+    }
+
+    public function test_unpaid_qr_order_warns_staff_once_and_never_flips_back(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $notifier = new StageNotifier($this->orders, $this->bot);
+        $tracking = new OrderTrackingService($this->orders, new FakeFeed(['status' => 0, 'transaction_id' => null]), new FakeStats(), $this->payments([]), $notifier);
+        $staffBefore = count($this->bot->staff);
+
+        foreach (['+5 minutes', '+21 minutes', '+22 minutes', '+30 minutes'] as $at) {
+            $now = $this->now->modify($at);
+            $cur = $this->orders->find($o->id);
+            [$stage, $k, $load] = $tracking->evaluate($cur, $now);
+            $notifier->stageReached($cur, $stage, $k, $now, $load);
+            $notifier->unpaidReminder($this->orders->find($o->id), $stage, $now);
+        }
+
+        $this->assertCount($staffBefore + 1, $this->bot->staff, 'exactly one warning');
+        $this->assertStringContainsString('не оплачен', end($this->bot->staff));
+        $this->assertSame(StageNotifier::UNPAID_ALERTED, $this->orders->stages[$o->id]);
+    }
+
+    public function test_guest_name_round_trips_through_poster_client_name(): void
+    {
+        // Poster splits client_name "Дмитрий Z" into lastname "Дмитрий", firstname "Z".
+        $p = \App\Delivery\Domain\GuestProfile::fromPoster(Fakes::posterClient(1, '84901234567', ['lastname' => 'Дмитрий', 'firstname' => 'Z']));
+        $this->assertSame('Дмитрий Z', $p->displayName());
+    }
+
+    public function test_one_transfer_pays_only_one_order(): void
+    {
+        $this->links->link(5, 1043);
+        $a = $this->place(['mode' => 'pickup', 'address_id' => 0]);
+        $b = $this->place(['mode' => 'pickup', 'address_id' => 0]);
+        $paid = $this->payments([
+            ['sepay_id' => 9, 'amount_vnd' => $a->amountVnd, 'text' => "VR{$a->id} VR{$b->id}", 'at' => '2026-11-29 20:31:00'],
+        ])->reconcile($this->now->modify('+2 minutes'));
+        $this->assertCount(1, $paid, 'money for one order pays one order');
+        $this->assertNull($this->orders->find($b->id)->paidAt);
+    }
+
+    public function test_lost_poster_answer_is_recovered_instead_of_duplicating(): void
+    {
+        $this->links->link(5, 1043);
+        $feed = new FakeFeed();
+        $feed->foundByMarker = 777;
+        $this->writer->fail = new \RuntimeException('Operation timed out');
+        $shop = new OnlineOrderConfig();
+        $svc = new OrderPlacementService(
+            $this->accounts(), $this->menuService(), new CartPricer(),
+            new DeliveryQuoteService($shop, new class implements GeocoderInterface {
+                public function geocode(string $a): ?GeoPoint { return null; }
+                public function reverse(GeoPoint $p): ?string { return null; }
+            }, new class implements DeliveryQuoteProviderInterface {
+                public function name(): string { return 'x'; }
+                public function quote(GeoPoint $f, GeoPoint $t): DeliveryQuote { return DeliveryQuote::ok('x', 1, 1.0, 1); }
+            }),
+            $this->writer, $this->orders, new StageNotifier($this->orders, $this->bot), new OrderAppConfig($shop), $feed,
+        );
+        $o = $svc->place($this->user, PlaceOrderRequest::fromInput(['items' => [['product_id' => 301, 'count' => 1]], 'mode' => 'pickup', 'pay' => 'cash']), $this->now);
+        $this->assertSame(GuestOrder::STATE_PLACED, $o->state);
+        $this->assertSame(777, $o->incomingOrderId);
+        $this->assertSame(['TELEGRAM MINI APP · заказ №1001'], $feed->markers);
+    }
+
+    public function test_fractional_quantities_are_refused(): void
+    {
+        $this->expectExceptionMessage('qty_invalid');
+        PlaceOrderRequest::fromInput(['items' => [['product_id' => 301, 'count' => 0.01]], 'mode' => 'pickup', 'pay' => 'cash']);
+    }
+
+    public function test_bonus_group_is_not_a_discount(): void
+    {
+        $p = \App\Delivery\Domain\GuestProfile::fromPoster(Fakes::posterClient(1, '84901234567', ['loyalty_type' => '1', 'client_groups_discount' => '7']));
+        $this->assertSame(0.0, $p->discountPct());
+    }
+
+    public function test_tracking_survives_poster_errors(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place(['pay' => 'cash']);
+        $feed = new class implements \App\Delivery\Contracts\PosterOrderFeedInterface {
+            public function incomingOrder(int $id): ?array { throw new \RuntimeException('down'); }
+            public function check(int $id): ?array { return null; }
+            public function findIncomingByMarker(string $marker): ?int { return null; }
+        };
+        $view = (new OrderTrackingService($this->orders, $feed, new FakeStats(), $this->payments([]), new StageNotifier($this->orders, $this->bot)))
+            ->track($o, $this->now);
+        $this->assertSame(OrderStage::CONFIRMING, $view['stage']);
+    }
+
+    public function test_menu_view_marks_tracked_dishes_and_popular_with_photos(): void
+    {
+        $view = (new GuestMenuService($this->menu, new FakeStats([301 => 6], 0, [601, 301, 9999]), 15))->view();
+        $byId = array_column($view['products'], null, 'id');
+        $this->assertTrue($byId[301]['tracked']);
+        $this->assertSame(6, $byId[301]['prep_min']);
+        $this->assertFalse($byId[101]['tracked'], 'station but no history: default time, not tracked');
+        $this->assertSame(15, $byId[101]['prep_min']);
+        $this->assertSame(0, $byId[601]['prep_min']);
+        $this->assertSame([301], $view['popular'], 'only dishes with a photo that are on the menu');
+        $this->assertArrayHasKey(204, $byId, 'variant-only dish with price 0 is still sellable');
+    }
+}

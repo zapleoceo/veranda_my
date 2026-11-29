@@ -1,0 +1,128 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Delivery\Services;
+
+use App\Delivery\Contracts\GuestDirectoryInterface;
+use App\Delivery\Domain\GuestProfile;
+use App\OnlineOrder\Services\PosterIncomingOrderWriter;
+use App\Payday3\Contracts\PosterApiProviderInterface;
+
+/**
+ * Guest cards straight from Poster (verified live, Nov 2026):
+ *   - clients.getClients&phone=<digits> is an exact phone match
+ *     (phone_number= is silently ignored);
+ *   - the name is set only through client_name, stored "Last First";
+ *   - dash.getTransactions filters by client with type=clients&id=<id>
+ *     (client_id= is ignored).
+ */
+final class PosterGuestDirectory implements GuestDirectoryInterface
+{
+    public function __construct(
+        private readonly PosterApiProviderInterface $poster,
+        private readonly int                        $newClientGroupId,
+    ) {}
+
+    public function findByPhone(string $phone): ?GuestProfile
+    {
+        $digits = self::digits($phone);
+        if (strlen($digits) < 8) return null;
+        $rows = $this->poster->client()->request('clients.getClients', ['phone' => $digits, 'num' => 5], 'GET');
+        foreach ((array)$rows as $r) {
+            if (!is_array($r) || (string)($r['delete'] ?? '0') === '1') continue;
+            // Belt and braces: accept only an exact digits match.
+            if (self::digits((string)($r['phone_number'] ?? $r['phone'] ?? '')) !== $digits) continue;
+            return GuestProfile::fromPoster($r);
+        }
+        return null;
+    }
+
+    public function get(int $clientId): ?GuestProfile
+    {
+        if ($clientId <= 0) return null;
+        $resp = $this->poster->client()->request('clients.getClient', ['client_id' => $clientId], 'GET');
+        $row = is_array($resp) && isset($resp[0]) && is_array($resp[0]) ? $resp[0] : $resp;
+        if (!is_array($row) || (int)($row['client_id'] ?? 0) !== $clientId) return null;
+        if ((string)($row['delete'] ?? '0') === '1') return null;
+        return GuestProfile::fromPoster($row);
+    }
+
+    public function create(string $firstName, string $lastName, string $phone): int
+    {
+        // Written the way people say it ("Дмитрий Z"); Poster stores the first
+        // word as lastname, and GuestProfile::displayName() reads it back intact.
+        $name = PosterIncomingOrderWriter::posterSafe(trim($firstName . ' ' . $lastName));
+        $resp = $this->poster->client()->request('clients.createClient', [
+            'client_name'             => $name !== '' ? $name : 'Гость Telegram',
+            'client_groups_id_client' => $this->newClientGroupId,
+            'phone'                   => self::digits($phone),
+        ], 'POST');
+        $id = is_array($resp) ? (int)($resp[0] ?? $resp['client_id'] ?? 0) : (int)$resp;
+        if ($id <= 0) {
+            throw new \RuntimeException('Poster: client not created');
+        }
+        return $id;
+    }
+
+    public function update(int $clientId, array $fields): void
+    {
+        $params = ['client_id' => $clientId];
+        if (array_key_exists('name', $fields)) {
+            $params['client_name'] = PosterIncomingOrderWriter::posterSafe((string)$fields['name']);
+        }
+        if (array_key_exists('email', $fields)) {
+            $params['email'] = (string)$fields['email'];
+        }
+        if (array_key_exists('birthday', $fields)) {
+            $params['birthday'] = (string)($fields['birthday'] ?? '');
+        }
+        if (count($params) === 1) return;
+        $this->poster->client()->request('clients.updateClient', $params, 'POST');
+    }
+
+    public function checks(int $clientId, \DateTimeImmutable $from, \DateTimeImmutable $to): array
+    {
+        $rows = $this->poster->client()->request('dash.getTransactions', [
+            'dateFrom'         => $from->format('Ymd'),
+            'dateTo'           => $to->format('Ymd'),
+            'type'             => 'clients',
+            'id'               => $clientId,
+            'status'           => 2,
+            'include_products' => 'true',
+        ], 'GET');
+
+        $out = [];
+        foreach ((array)$rows as $r) {
+            if (!is_array($r)) continue;
+            // type=clients already filters; the extra check guards against a
+            // Poster regression silently returning everyone's checks.
+            if ((int)($r['client_id'] ?? 0) !== $clientId) continue;
+            $products = [];
+            foreach ((array)($r['products'] ?? []) as $p) {
+                if (!is_array($p)) continue;
+                $pid = (int)($p['product_id'] ?? 0);
+                if ($pid <= 0) continue;
+                $products[] = [
+                    'product_id' => $pid,
+                    'name'       => trim((string)($p['product_name'] ?? '')),
+                    'count'      => (float)($p['num'] ?? $p['count'] ?? 1),
+                ];
+            }
+            $out[] = [
+                'transaction_id' => (int)($r['transaction_id'] ?? 0),
+                'closed_at'      => (string)($r['date_close_date'] ?? ''),
+                'sum_vnd'        => (int)round(((float)($r['payed_sum'] ?? $r['sum'] ?? 0)) / 100),
+                'service_mode'   => (int)($r['service_mode'] ?? 1),
+                'products'       => $products,
+            ];
+        }
+        usort($out, static fn(array $a, array $b) => strcmp($b['closed_at'], $a['closed_at']));
+        return $out;
+    }
+
+    private static function digits(string $s): string
+    {
+        return preg_replace('/\D+/', '', $s) ?? '';
+    }
+}

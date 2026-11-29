@@ -1,0 +1,227 @@
+// Menu: opens without login. One compact header row (how you get the
+// food · discount · search), sticky categories, «Popular» with photos,
+// then every category. Cart total lives in the Telegram MainButton.
+
+'use strict';
+
+import { store } from '../core/store.js';
+import { esc, vnd, pct, dishName } from '../core/format.js';
+import { icon, thumb } from '../core/ui.js';
+import { t, lang } from '../core/i18n.js';
+import { tg } from '../core/tg.js';
+import { openProduct } from './product.js';
+import { openLogin } from './login.js';
+import { openMode } from './checkout.js';
+
+let query = '';
+let activeCat = null;
+let scrollBound = null;
+
+function itemControl(p) {
+    const n = store.countOf(p.id);
+    const hasOptions = (p.modifier_groups || []).length || (p.modifications || []).length;
+    if (n && !hasOptions) {
+        return `<div class="stepper" data-stop>
+            <button type="button" data-dec="${p.id}" aria-label="${esc(t('less'))}">−</button>
+            <span class="num">${n}</span>
+            <button type="button" data-inc="${p.id}" aria-label="${esc(t('more'))}">+</button></div>`;
+    }
+    return `<button class="add num" type="button" data-add="${p.id}" aria-label="${esc(t('addItem', { name: p.display || p.name }))}">${n || '+'}</button>`;
+}
+
+function priceOf(p) {
+    const pctOff = store.discountPct();
+    return pctOff > 0 && !p.no_discount ? Math.round(p.price * (100 - pctOff) / 100) : p.price;
+}
+
+function itemHtml(p) {
+    const fromPrice = (p.modifier_groups || []).length && !p.price
+        ? Math.min(...p.modifier_groups.flatMap((g) => g.options.map((o) => o.price)))
+        : p.price;
+    const price = priceOf({ ...p, price: fromPrice });
+    const meta = `<div class="meta"><span class="price num">${(p.modifier_groups || []).length && !p.price ? t('from') + ' ' : ''}${vnd(price)}</span>`
+        + (p.prep_min ? `<span class="prep">${icon.clock}~${p.prep_min} ${t('min')}</span>` : '') + '</div>';
+    const text = `<div class="item-text"><div class="name">${esc(p.display || p.name)}</div>${meta}</div>`;
+    if (!p.photo) {
+        return `<div class="item text" data-open="${p.id}">${text}${itemControl(p)}</div>`;
+    }
+    return `<div class="item" data-open="${p.id}">${text}<div class="pic">${thumb(p)}${itemControl(p)}</div></div>`;
+}
+
+function skeleton() {
+    const row = '<div class="sk-row"><div class="sk sk-line"></div><div class="sk sk-pic"></div></div>';
+    return `<div class="menu-top"><div class="sk sk-pill"></div></div><div class="sk sk-banner"></div>${row.repeat(6)}`;
+}
+
+export function renderMenu(root, ctx) {
+    if (!store.menu) {
+        root.innerHTML = skeleton();
+        tg.mainButton(null);
+        return;
+    }
+
+    const s = store.settings;
+    const c = store.checkout;
+    const addr = (store.profile?.addresses || []).find((a) => a.id === c.addressId);
+    const modeSub = c.mode === 'pickup'
+        ? (s.restaurant || 'Veranda')
+        : (addr ? addr.line : c.newAddress ? c.newAddress.address : t('addAddress'));
+
+    const cats = store.menu.categories || [];
+    const products = store.menu.products || [];
+    const popular = (store.menu.popular || []).map((id) => store.product(id)).filter(Boolean);
+    const q = query.trim().toLowerCase();
+
+    let list;
+    if (q) {
+        const found = products.filter((p) => (p.name + ' ' + (p.display || '')).toLowerCase().includes(q));
+        list = found.length
+            ? `<div class="items">${found.map(itemHtml).join('')}</div>`
+            : `<div class="empty">${esc(t('nothingFound', { q: query }))}</div>`;
+    } else {
+        list = (popular.length
+            ? `<h2 class="cat-title" id="cat-popular">${esc(t('popular'))}</h2>
+               <div class="hits">${popular.map((p) => `
+                    <div class="hit" data-open="${p.id}" role="button" tabindex="0" aria-label="${esc(p.display || p.name)}">
+                        ${thumb(p)}
+                        <span class="cap"><b>${esc(p.display || p.name)}</b><span class="num">${vnd(priceOf(p))}</span></span>
+                        <button class="add" type="button" data-add="${p.id}" aria-label="${esc(t('addItem', { name: p.display || p.name }))}">+</button>
+                    </div>`).join('')}</div>`
+            : '')
+            + cats.map((cat) => {
+                const items = products.filter((p) => Number(p.category_id) === Number(cat.id));
+                return items.length
+                    ? `<h2 class="cat-title" id="cat-${cat.id}">${esc(dishName(cat.name, lang()))}</h2><div class="items">${items.map(itemHtml).join('')}</div>`
+                    : '';
+            }).join('');
+    }
+
+    const chipIds = [...(popular.length ? ['popular'] : []), ...cats.filter((cat) => products.some((p) => Number(p.category_id) === Number(cat.id))).map((cat) => String(cat.id))];
+    if (!activeCat || !chipIds.includes(activeCat)) activeCat = chipIds[0] || null;
+
+    root.innerHTML = `
+        <div class="menu-top" id="menuTop">
+            <div class="top-row">
+                <button class="mode-pill" type="button" data-act="mode">
+                    <span class="t"><b>${esc(c.mode === 'pickup' ? t('pickup') : t('delivery'))}</b><span>${esc(modeSub)}</span></span>${icon.chevD}
+                </button>
+                ${store.discountPct() > 0 ? `<button class="disc-chip num" type="button" data-act="disc">−${pct(store.discountPct())}</button>` : ''}
+                <button class="icon-btn" type="button" data-act="search" aria-label="${esc(t('search'))}">${icon.search}</button>
+            </div>
+            <div class="search" id="searchBox" ${q ? '' : 'hidden'}>
+                <input id="q" type="search" value="${esc(query)}" placeholder="${esc(t('searchHint'))}" autocomplete="off" enterkeyhint="search" aria-label="${esc(t('search'))}">
+                <button type="button" data-act="search-close" aria-label="${esc(t('close'))}">${icon.close}</button>
+            </div>
+            <div class="chips" ${q ? 'hidden' : ''} role="tablist">
+                ${chipIds.map((id) => {
+                    const name = id === 'popular' ? t('popular') : dishName(cats.find((x) => String(x.id) === id)?.name || '', lang());
+                    return `<button class="chip" type="button" role="tab" data-cat="${id}" aria-selected="${id === activeCat}">${esc(name)}</button>`;
+                }).join('')}
+            </div>
+        </div>
+        ${store.profile ? '' : `<div class="login-banner"><div class="grow"><b>${esc(t('cardTitle'))}</b>${esc(t('cardHint'))}</div><button class="btn primary sm" type="button" data-act="login">${esc(t('login'))}</button></div>`}
+        <div id="menuList">${list}</div>`;
+
+    const tot = store.totals();
+    if (tot.count > 0) {
+        tg.mainButton(`${t('yourOrder')} · ${tot.count} · ${vnd(tot.total)}`, () => ctx.go('checkout'));
+    } else {
+        tg.mainButton(null);
+    }
+
+    const input = root.querySelector('#q');
+    if (input) {
+        input.oninput = () => {
+            query = input.value;
+            const pos = input.selectionStart;
+            renderMenu(root, ctx);
+            const again = root.querySelector('#q');
+            again.focus();
+            again.setSelectionRange(pos, pos);
+        };
+    }
+    bindScrollSpy(root);
+}
+
+function bindScrollSpy(root) {
+    if (scrollBound === root) return;
+    scrollBound = root;
+    root.addEventListener('scroll', () => {
+        const top = root.querySelector('#menuTop');
+        if (!top || query) return;
+        top.classList.toggle('stuck', root.scrollTop > 4);
+        const limit = top.getBoundingClientRect().bottom + 12;
+        let current = null;
+        root.querySelectorAll('.cat-title').forEach((h) => {
+            if (h.getBoundingClientRect().top <= limit) current = h.id.replace('cat-', '');
+        });
+        current ??= root.querySelector('.chip')?.dataset.cat || null;
+        if (current && current !== activeCat) {
+            activeCat = current;
+            root.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.cat === current)));
+            root.querySelector(`.chip[data-cat="${current}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+        }
+    }, { passive: true });
+}
+
+/** Delegated clicks for the menu screen. Returns true when handled. */
+export function onMenuClick(e, root, ctx) {
+    const el = e.target;
+    const add = el.closest('[data-add]');
+    if (add) {
+        e.stopPropagation();
+        const p = store.product(add.dataset.add);
+        if (!p) return true;
+        if ((p.modifier_groups || []).length || (p.modifications || []).length) {
+            openProduct(p.id, ctx);
+        } else {
+            store.add({ product_id: p.id, count: 1, modificator_id: 0, modifications: [], comment: '' });
+            tg.haptic('light');
+            renderMenu(root, ctx);
+        }
+        return true;
+    }
+    const inc = el.closest('[data-inc]');
+    const dec = el.closest('[data-dec]');
+    if (inc || dec) {
+        const pid = Number((inc || dec).dataset.inc || (inc || dec).dataset.dec);
+        // The simple (no options) line of this product.
+        const i = store.cart.findIndex((l) => Number(l.product_id) === pid && !l.modificator_id && !(l.modifications || []).length && !(l.comment || ''));
+        if (i >= 0) store.change(i, inc ? 1 : -1);
+        tg.haptic('select');
+        renderMenu(root, ctx);
+        return true;
+    }
+    if (el.closest('[data-stop]')) return true;
+    const chip = el.closest('[data-cat]');
+    if (chip) {
+        activeCat = chip.dataset.cat;
+        root.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-selected', String(x === chip)));
+        root.querySelector('#cat-' + chip.dataset.cat)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return true;
+    }
+    const open = el.closest('[data-open]');
+    if (open) { openProduct(Number(open.dataset.open), ctx); return true; }
+    const act = el.closest('[data-act]')?.dataset.act;
+    if (!act) return false;
+    if (act === 'mode') openMode(ctx, () => renderMenu(root, ctx));
+    else if (act === 'login') openLogin(ctx);
+    else if (act === 'disc') ctx.toast(t('discountInPrices', { pct: pct(store.discountPct()) }));
+    else if (act === 'search') {
+        const box = root.querySelector('#searchBox');
+        box.hidden = false;
+        root.querySelector('.chips').hidden = true;
+        root.querySelector('#q').focus();
+    } else if (act === 'search-close') {
+        query = '';
+        renderMenu(root, ctx);
+    } else return false;
+    return true;
+}
+
+export function onMenuKey(e) {
+    if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('hit')) {
+        e.preventDefault();
+        e.target.click();
+    }
+}

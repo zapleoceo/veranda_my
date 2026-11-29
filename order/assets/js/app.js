@@ -1,0 +1,148 @@
+// Veranda guest Mini App — entry point: boot, screen stack, tabs and the
+// Telegram Back/Main buttons. Screens live in ./views, shared logic in ./core.
+
+'use strict';
+
+import { tg } from './core/tg.js';
+import { store } from './core/store.js';
+import { api } from './core/api.js';
+import { esc } from './core/format.js';
+import { toast, bindScrim, closeSheet, sheetIsOpen, icon } from './core/ui.js';
+import { initLang, setLang, lang, t, errorText } from './core/i18n.js';
+import { renderMenu, onMenuClick, onMenuKey } from './views/menu.js';
+import { renderCheckout, onCheckoutClick } from './views/checkout.js';
+import { renderPay, onPayClick } from './views/pay.js';
+import { renderTrack } from './views/track.js';
+import { renderOrders, onOrdersClick, resetOrdersCache } from './views/orders.js';
+import { renderProfile, onProfileClick } from './views/profile.js';
+
+const SCREENS = {
+    menu:     { render: renderMenu,     click: onMenuClick,     tab: 'menu' },
+    orders:   { render: renderOrders,   click: onOrdersClick,   tab: 'orders' },
+    profile:  { render: renderProfile,  click: onProfileClick,  tab: 'profile' },
+    checkout: { render: renderCheckout, click: onCheckoutClick },
+    pay:      { render: renderPay,      click: onPayClick },
+    track:    { render: renderTrack },
+};
+
+const root = document.getElementById('screen');
+let stack = [{ name: 'menu', params: {} }];
+let cleanup = null;
+
+const top = () => stack[stack.length - 1];
+
+const ctx = {
+    current: () => top().name,
+    toast,
+    go(name, params = {}, { replace = false } = {}) {
+        closeSheet();
+        if (SCREENS[name].tab) stack = [{ name, params }];
+        else if (replace) stack[stack.length - 1] = { name, params };
+        else stack.push({ name, params });
+        show(true);
+    },
+    back() {
+        if (closeSheet()) return;
+        if (stack.length > 1) { stack.pop(); show(true); }
+    },
+    rerender() { show(false); },
+    relabel() {
+        tg.set('lang', lang());
+        store.relabelMenu();
+        renderTabs();
+        show(false);
+    },
+    async reloadMenu() {
+        const m = await api.menu();
+        store.setMenu(m);
+    },
+};
+
+function show(fresh) {
+    if (cleanup) { cleanup(); cleanup = null; }
+    const { name, params } = top();
+    const screen = SCREENS[name];
+    const y = root.scrollTop;
+    root.dataset.screen = name;
+    renderTabs();
+    tg.backButton(stack.length > 1 ? () => ctx.back() : null);
+    cleanup = screen.render(root, ctx, params) || null;
+    root.scrollTop = fresh ? 0 : y;
+}
+
+function renderTabs() {
+    const nav = document.getElementById('tabs');
+    const tab = SCREENS[top().name].tab;
+    nav.hidden = !tab;
+    if (!tab) return;
+    const items = [['menu', t('tabMenu'), icon.menu], ['orders', t('tabOrders'), icon.receipt], ['profile', t('tabProfile'), icon.user]];
+    nav.innerHTML = items.map(([id, label, ic]) =>
+        `<button class="tab" type="button" role="tab" data-tab="${id}" aria-selected="${id === tab}">${ic}<span>${esc(label)}</span></button>`).join('');
+}
+
+function bindEvents() {
+    document.getElementById('tabs').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-tab]');
+        if (!b) return;
+        tg.haptic('select');
+        if (b.dataset.tab === 'orders') resetOrdersCache();
+        ctx.go(b.dataset.tab);
+    });
+    root.addEventListener('click', (e) => {
+        const go = e.target.closest('[data-go]');
+        if (go) { ctx.go(go.dataset.go); return; }
+        const { name, params } = top();
+        SCREENS[name].click?.(e, root, ctx, params);
+    });
+    root.addEventListener('keydown', onMenuKey);
+    document.getElementById('scrim').addEventListener('click', (e) => {
+        // Sheet content clicks are handled by the sheets themselves.
+        if (e.target.closest('[data-go]')) { closeSheet(); ctx.go(e.target.closest('[data-go]').dataset.go); }
+    });
+    bindScrim();
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden && ['menu', 'checkout', 'profile'].includes(top().name) && !sheetIsOpen()) ctx.rerender();
+    });
+    tg.onTheme((scheme) => { document.documentElement.dataset.theme = scheme; });
+}
+
+function fatal(title, text, retry) {
+    tg.mainButton(null);
+    document.getElementById('tabs').hidden = true;
+    root.innerHTML = `<div class="empty fatal"><div class="logo">V</div><h2>${esc(title)}</h2><p class="muted">${esc(text)}</p>
+        ${retry ? `<button class="btn primary sm" type="button" id="retryBtn">${esc(t('retry'))}</button>` : ''}
+        ${store.settings.bot ? `<a class="btn ghost sm" href="https://t.me/${esc(store.settings.bot)}">${esc(t('openBot'))}</a>` : ''}</div>`;
+    root.querySelector('#retryBtn')?.addEventListener('click', () => { boot(); });
+}
+
+async function boot() {
+    try {
+        const [session, menu] = await Promise.all([api.session(), api.menu()]);
+        store.setSession(session);
+        const dropped = store.setMenu(menu);
+        if (!tg.user && session.user?.language && !(await tg.get('lang'))) setLang(initLang(null, session.user.language));
+        const start = String(window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
+        const m = start.match(/^order_?(\d+)$/);
+        if (m) ctx.go('track', { id: Number(m[1]) });
+        else show(true);
+        if (dropped > 0) toast(t('menuChanged'));
+    } catch (e) {
+        if (e.code === 'auth_required') fatal(t('openInTelegram'), t('openInTelegramText'), false);
+        else fatal(t('err_internal'), errorText(e.code), true);
+    }
+}
+
+(async function start() {
+    document.documentElement.dataset.theme = tg.colorScheme;
+    setLang(initLang(await tg.get('lang'), tg.user?.language_code));
+    tg.ready(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0e1016');
+    bindEvents();
+    await store.restore();
+
+    if (!tg.inTelegram) {
+        fatal(t('openInTelegram'), t('openInTelegramText'), false);
+        return;
+    }
+    show(true); // skeleton while loading
+    boot();
+})();

@@ -1,0 +1,232 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Delivery\Services;
+
+use App\Delivery\Contracts\GuestOrderRepositoryInterface;
+use App\Delivery\Contracts\PosterOrderFeedInterface;
+use App\Delivery\Domain\GuestOrder;
+use App\Delivery\Domain\GuestProfile;
+use App\Delivery\Domain\OrderAppError;
+use App\Delivery\Domain\OrderLine;
+use App\Delivery\Domain\PaymentReference;
+use App\Delivery\Domain\PlaceOrderRequest;
+use App\Delivery\Domain\TelegramUser;
+use App\Delivery\Infrastructure\OrderAppConfig;
+use App\Infrastructure\Logger;
+use App\OnlineOrder\Contracts\IncomingOrderWriterInterface;
+use App\OnlineOrder\Domain\DeliveryAddress;
+use App\OnlineOrder\Domain\IncomingOrderDraft;
+use App\OnlineOrder\Services\DeliveryQuoteService;
+use App\Order\Domain\PricedCart;
+use App\Order\Domain\PricedLine;
+use App\Order\Services\CartPricer;
+
+/**
+ * Checkout of the guest Mini App. The server decides everything that costs
+ * money: prices come from the live Poster menu, the discount from the
+ * guest's Poster card, the delivery fee and zone from the quote service.
+ * The browser only states intent.
+ *
+ * Order of writes: reserve our order number (it is the payment reference),
+ * write the Poster incoming order, mark ours placed. If Poster fails, ours
+ * is marked failed and the guest sees a clear error — no half orders.
+ */
+final class OrderPlacementService
+{
+    public function __construct(
+        private readonly GuestAccountService           $accounts,
+        private readonly GuestMenuService              $menu,
+        private readonly CartPricer                    $pricer,
+        private readonly DeliveryQuoteService          $quotes,
+        private readonly IncomingOrderWriterInterface  $poster,
+        private readonly GuestOrderRepositoryInterface $orders,
+        private readonly StageNotifier                 $notifier,
+        private readonly OrderAppConfig                $config,
+        private readonly ?PosterOrderFeedInterface     $feed = null,
+    ) {}
+
+    /** First line of the Poster comment; also how a lost create is found again. */
+    public static function marker(int $id): string
+    {
+        return 'TELEGRAM MINI APP · заказ №' . $id;
+    }
+
+    private function recover(int $id): ?int
+    {
+        if ($this->feed === null) return null;
+        try {
+            return $this->feed->findIncomingByMarker(self::marker($id));
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    public function place(TelegramUser $user, PlaceOrderRequest $req, \DateTimeImmutable $now): GuestOrder
+    {
+        $profile = $this->accounts->profile($user) ?? throw new OrderAppError('login_required', 401);
+
+        if ($req->mode === GuestOrder::MODE_PICKUP && !$this->config->pickupEnabled()) {
+            throw new OrderAppError('pickup_disabled');
+        }
+        if ($req->payMethod === GuestOrder::PAY_CASH && !$this->config->cashEnabled()) {
+            throw new OrderAppError('cash_disabled');
+        }
+        if ($req->payMethod === GuestOrder::PAY_QR && !$this->config->shop->isPaymentConfigured()) {
+            throw new OrderAppError('qr_unavailable');
+        }
+        $window = $now->modify('-' . $this->config->throttleWindowMin() . ' minutes');
+        if ($this->orders->countSince($user->id, $window) >= $this->config->throttleMax()) {
+            throw new OrderAppError('throttled', 429);
+        }
+
+        try {
+            $scheduledAt = $req->scheduledAt($now, $this->config->minLeadMin());
+        } catch (\InvalidArgumentException $e) {
+            throw new OrderAppError($e->getMessage());
+        }
+
+        // ── Prices from the live menu ───────────────────────────────
+        try {
+            $priced = $this->pricer->price($req->lines, $this->menu->liveCatalog());
+        } catch (\InvalidArgumentException $e) {
+            throw new OrderAppError('menu_changed', 409, $e);
+        } catch (\Throwable $e) {
+            throw new OrderAppError('poster_unavailable', 502, $e);
+        }
+        $min = $this->config->shop->minOrderVnd();
+        if ($min > 0 && $priced->totalVnd() < $min) {
+            throw new OrderAppError('min_order');
+        }
+        $discountPct = $profile->discountPct();
+        $amount = $priced->totalAfterDiscountVnd($discountPct);
+
+        // ── Where it goes ───────────────────────────────────────────
+        $address = null; $feeVnd = 0; $travelMin = 0;
+        if ($req->mode === GuestOrder::MODE_DELIVERY) {
+            $address = $this->resolveAddress($profile, $req);
+            $q = $this->quotes->quoteFor($address);
+            $quote = $q['quote'];
+            if (!$quote->available && $quote->reason === 'out_of_zone') {
+                throw new OrderAppError('out_of_zone');
+            }
+            if ($q['point'] !== null && $address->point === null) {
+                $address = new DeliveryAddress($address->text, $q['point'], $address->apartment, $address->note);
+            }
+            $feeVnd    = $quote->available ? $quote->feeVnd : 0;
+            $travelMin = $quote->etaMinutes
+                ?? ($quote->distanceKm !== null ? (int)round($quote->distanceKm * 3.2 + 4) : 20);
+        }
+
+        // ── Write ───────────────────────────────────────────────────
+        $lines = array_map(fn(PricedLine $l) => $this->snapshot($l), $priced->lines);
+        $id = $this->orders->reserve(
+            $user->id, $profile->clientId, $req->mode, $req->payMethod, $amount, $discountPct, $feeVnd,
+            $address?->fullText() ?? '', $travelMin, $lines, $scheduledAt, $now,
+        );
+
+        // The order is attached to the card by client_id; the name on the
+        // incoming order is only what the cashier reads, so it goes whole.
+        $guestName = $profile->displayName() !== '' ? $profile->displayName() : $user->displayName();
+        try {
+            $incomingId = $this->poster->write(new IncomingOrderDraft(
+                phone:            $profile->phone,
+                firstName:        $guestName,
+                lastName:         '',
+                serviceMode:      $req->mode === GuestOrder::MODE_DELIVERY ? IncomingOrderDraft::MODE_DELIVERY : IncomingOrderDraft::MODE_PICKUP,
+                lines:            $priced->cartLines(),
+                comment:          $this->comment($id, $req, $priced, $profile, $amount, $feeVnd, $scheduledAt),
+                address:          $address,
+                deliveryPriceVnd: $feeVnd,
+                clientId:         $profile->clientId,
+                deliveryTime:     $scheduledAt,
+            ));
+        } catch (\Throwable $e) {
+            // A timeout may hide an order Poster did create: look for our
+            // marker before giving up, so a retry doesn't make a duplicate.
+            $incomingId = $this->recover($id);
+            if ($incomingId === null) {
+                $this->orders->markFailed($id);
+                $this->log('poster write failed', ['order' => $id, 'err' => $e->getMessage()]);
+                throw new OrderAppError('poster_unavailable', 502, $e);
+            }
+            $this->log('poster write answered with an error but the order exists', ['order' => $id, 'incoming' => $incomingId]);
+        }
+        $this->orders->markPlaced($id, $incomingId);
+
+        $order = $this->orders->find($id) ?? throw new OrderAppError('internal', 500);
+        try {
+            $this->notifier->placed($order, $profile->displayName() ?: $user->displayName(), $this->labels($priced));
+        } catch (\Throwable $e) {
+            $this->log('notify failed', ['order' => $id, 'err' => $e->getMessage()]);
+        }
+        return $order;
+    }
+
+    private function resolveAddress(GuestProfile $profile, PlaceOrderRequest $req): DeliveryAddress
+    {
+        if ($req->addressId !== null) {
+            $saved = $profile->address($req->addressId) ?? throw new OrderAppError('address_unknown');
+            return $saved->toDeliveryAddress();
+        }
+        return $req->newAddress ?? throw new OrderAppError('address_required');
+    }
+
+    private function snapshot(PricedLine $l): OrderLine
+    {
+        [$prep, $tracked] = $this->menu->prepFor($l->item);
+        return new OrderLine(
+            productId: $l->item->id,
+            name:      $l->label,
+            qty:       $l->line->count,
+            sumVnd:    $l->sumVnd,
+            prepMin:   $prep,
+            cooked:    $tracked,
+            photo:     $l->item->photoUrl,
+        );
+    }
+
+    /** @return string[] "Борщ × 2" for humans */
+    private function labels(PricedCart $priced): array
+    {
+        return array_map(static function (PricedLine $l): string {
+            $q = $l->line->count;
+            $qty = $q == (int)$q ? (string)(int)$q : (string)$q;
+            return $l->label . ' × ' . $qty . ($l->line->comment !== '' ? ' (' . $l->line->comment . ')' : '');
+        }, $priced->lines);
+    }
+
+    /** The comment the manager and the kitchen read in Poster. */
+    private function comment(int $id, PlaceOrderRequest $req, PricedCart $priced, GuestProfile $p, int $amount, int $fee, ?\DateTimeImmutable $at): string
+    {
+        $money = static fn(int $v) => number_format($v, 0, '.', ' ') . ' ₫';
+        $parts = [self::marker($id)];
+        $parts[] = $req->payMethod === GuestOrder::PAY_QR
+            ? 'Оплата: QR-перевод ' . $money($amount) . ', назначение ' . PaymentReference::for($id) . ' (сверка автоматически, бот сообщит)'
+            : 'Оплата: ' . ($req->mode === GuestOrder::MODE_DELIVERY ? 'наличными курьеру ' : 'на кассе ') . $money($amount);
+        if ($p->discountPct() > 0) {
+            $parts[] = sprintf('Скидка гостя %s%% (%s) уже учтена в сумме: %s → %s',
+                rtrim(rtrim(number_format($p->discountPct(), 2, '.', ''), '0'), '.'),
+                $p->groupName !== '' && $p->groupDiscount >= $p->personalDiscount ? 'группа ' . $p->groupName : 'личная',
+                $money($priced->totalVnd()), $money($amount));
+        }
+        if ($req->mode === GuestOrder::MODE_DELIVERY) {
+            $parts[] = 'Доставка: ' . ($fee > 0 ? $money($fee) . ' — гость платит курьеру' : 'стоимость уточнить с гостем');
+        } else {
+            $parts[] = 'САМОВЫВОЗ';
+        }
+        if ($at !== null) $parts[] = 'КО ВРЕМЕНИ: ' . $at->format('d.m H:i');
+        if ($req->comment !== '') $parts[] = 'Гость: ' . $req->comment;
+        foreach ($priced->lines as $l) {
+            if ($l->line->comment !== '') $parts[] = $l->label . ': ' . $l->line->comment;
+        }
+        return implode("\n", $parts);
+    }
+
+    private function log(string $msg, array $ctx): void
+    {
+        try { Logger::get()->error('[tma/order] ' . $msg, $ctx); }
+        catch (\Throwable) { error_log('[tma/order] ' . $msg . ' ' . json_encode($ctx, JSON_UNESCAPED_UNICODE)); }
+    }
+}

@@ -1,0 +1,131 @@
+// App state: session, menu, cart and checkout choices. The cart and the
+// checkout choices survive a closed Mini App (Telegram CloudStorage, or
+// localStorage outside Telegram); nothing personal is stored.
+
+'use strict';
+
+import { tg } from './tg.js';
+import * as cart from './cart.js';
+import { dishName } from './format.js';
+import { lang } from './i18n.js';
+
+const SAVE_KEY = 'order_v1';
+
+const defaultCheckout = () => ({
+    mode: 'delivery',      // delivery | pickup
+    addressId: null,       // saved Poster address id
+    newAddress: null,      // {address, apartment, note}
+    time: 'asap',          // asap | "HH:MM"
+    pay: 'qr',             // qr | cash
+    comment: '',
+});
+
+export const store = {
+    session: null,   // {user, profile, settings}
+    menu: null,      // {categories, products, popular, byId: Map}
+    cart: [],
+    checkout: defaultCheckout(),
+    quote: null,     // {key, loading, available, fee_vnd, reason}
+
+    get profile()  { return this.session?.profile || null; },
+    get settings() { return this.session?.settings || window.__ORDER__?.settings || {}; },
+    discountPct()  { return Number(this.profile?.discount_pct) || 0; },
+    product(id)    { return this.menu?.byId.get(Number(id)) || null; },
+    totals()       { return cart.totals(this.cart, this.menu?.byId || new Map(), this.discountPct()); },
+
+    async restore() {
+        try {
+            const raw = await tg.get(SAVE_KEY);
+            const data = raw ? JSON.parse(raw) : null;
+            if (data && Array.isArray(data.cart)) this.cart = data.cart.slice(0, 40);
+            if (data && data.checkout) this.checkout = { ...defaultCheckout(), ...data.checkout };
+        } catch (_) { /* corrupted save: start clean */ }
+    },
+
+    save() {
+        tg.set(SAVE_KEY, JSON.stringify({ cart: this.cart, checkout: this.checkout }));
+    },
+
+    setSession(data) {
+        this.session = data;
+        const s = this.settings;
+        if (this.checkout.mode === 'pickup' && !s.pickup) this.checkout.mode = 'delivery';
+        if (this.checkout.pay === 'cash' && !s.cash) this.checkout.pay = 'qr';
+        if (this.checkout.pay === 'qr' && !s.qr && s.cash) this.checkout.pay = 'cash';
+        // A saved address id from another account (or deleted in Poster) is dropped.
+        const ids = new Set((this.profile?.addresses || []).map((a) => a.id));
+        if (this.checkout.addressId && !ids.has(this.checkout.addressId)) this.checkout.addressId = null;
+        if (!this.checkout.addressId && !this.checkout.newAddress && ids.size) {
+            this.checkout.addressId = this.profile.addresses[0].id;
+        }
+    },
+
+    setMenu(data) {
+        for (const p of data.products || []) p.display = dishName(p.name, lang());
+        const byId = new Map((data.products || []).map((p) => [Number(p.id), p]));
+        this.menu = { ...data, byId };
+        const before = this.cart.length;
+        this.cart = cart.pruneMissing(this.cart, byId);
+        if (this.cart.length !== before) this.save();
+        return before - this.cart.length;
+    },
+
+    /** Re-derive display names after a language switch. */
+    relabelMenu() {
+        for (const p of this.menu?.products || []) p.display = dishName(p.name, lang());
+    },
+
+    add(line) {
+        this.cart = cart.addLine(this.cart, line);
+        this.save();
+    },
+
+    change(index, delta) {
+        this.cart = cart.changeCount(this.cart, index, delta);
+        this.save();
+    },
+
+    countOf(productId) {
+        return this.cart
+            .filter((l) => Number(l.product_id) === Number(productId))
+            .reduce((a, l) => a + (Number(l.count) || 0), 0);
+    },
+
+    clearCart() {
+        this.cart = [];
+        this.checkout.comment = '';
+        this.save();
+    },
+
+    /** What the server needs to place the order. */
+    orderPayload() {
+        const c = this.checkout;
+        const p = {
+            items: this.cart.map((l) => ({
+                product_id: Number(l.product_id),
+                count: Number(l.count),
+                modificator_id: Number(l.modificator_id) || 0,
+                modifications: (l.modifications || []).map((m) => ({ id: Number(m.id), count: Number(m.count) || 1 })),
+                comment: (l.comment || '').trim(),
+            })),
+            mode: c.mode,
+            pay: c.pay,
+            time: c.time || 'asap',
+            comment: (c.comment || '').trim(),
+        };
+        if (c.mode === 'delivery') {
+            if (c.addressId) p.address_id = c.addressId;
+            else if (c.newAddress) p.address = c.newAddress;
+        }
+        return p;
+    },
+
+    /** Key of the address the current quote belongs to. */
+    addressKey() {
+        const c = this.checkout;
+        if (c.mode !== 'delivery') return '';
+        if (c.addressId) return 'id:' + c.addressId;
+        if (c.newAddress) return 'new:' + JSON.stringify(c.newAddress);
+        return '';
+    },
+};
