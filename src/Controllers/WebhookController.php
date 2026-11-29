@@ -138,11 +138,19 @@ class WebhookController
                 $response->getBody()->write('ok');
                 return $response;
             }
+            // Mini App login fallback: «send my number» from the bot chat.
+            if (preg_match('/^\/start(?:@\w+)?\s+phone$/i', $text)) {
+                $this->bot->withChatId($chatId)->sendContactRequest(
+                    'Нажмите кнопку ниже: Telegram отправит ваш номер, и мы найдём вашу карту гостя Veranda.',
+                    '📱 Отправить мой номер'
+                );
+                $response->getBody()->write('ok');
+                return $response;
+            }
             $this->bot->withChatId($chatId)->sendMessageWithKeyboard(
-                'Выбери действие:',
-                [[['text' => 'Заказать доставку или самовывоз', 'web_app' => ['url' => Config::baseUrl() . '/order/']]],
-                 [['text' => 'Посмотреть меню', 'web_app' => ['url' => Config::baseUrl() . '/links/menu.php']]],
-                 [['text' => 'Как добраться', 'url' => 'https://maps.app.goo.gl/wM9MMAGJjxUppDgR9']]]
+                "Veranda · доставка и самовывоз\nМеню, оплата по QR и статус заказа — в одном окне.",
+                [[['text' => '🍽 Открыть меню и заказать', 'web_app' => ['url' => Config::baseUrl() . '/order/']]],
+                 [['text' => '📍 Как добраться', 'url' => 'https://maps.app.goo.gl/wM9MMAGJjxUppDgR9']]]
             );
         } elseif (in_array($cmd, ['/start', '/menu'], true) && $chatId !== '' && ($chat['type'] ?? '') !== 'private') {
             $this->bot->withChatId($chatId)->sendMessage('Напиши мне в личку: @VerandamyBot');

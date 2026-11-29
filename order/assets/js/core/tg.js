@@ -46,6 +46,10 @@ export const tg = {
         else window.open(url, '_blank', 'noopener');
     },
 
+    close() {
+        try { if (W && W.close) W.close(); } catch (_) { /* ignore */ }
+    },
+
     openTelegramLink(url) {
         if (W && W.openTelegramLink) W.openTelegramLink(url);
         else window.open(url, '_blank', 'noopener');
@@ -59,13 +63,20 @@ export const tg = {
     requestContact() {
         return new Promise((resolve) => {
             if (!W || !W.requestContact) { resolve({ shared: false, signed: null, unsupported: true }); return; }
+            let done = false;
+            const finish = (shared, signed) => {
+                if (done) return;
+                done = true;
+                try { W.offEvent('contactRequested', onEvent); } catch (_) { /* older SDK */ }
+                resolve({ shared: !!shared, signed: typeof signed === 'string' && signed !== '' ? signed : null });
+            };
+            // Some clients answer only with the raw event, not the callback.
+            const onEvent = (e) => finish(e && e.status === 'sent', e && e.response);
+            try { W.onEvent('contactRequested', onEvent); } catch (_) { /* older SDK */ }
             try {
-                W.requestContact((shared, res) => {
-                    const signed = res && typeof res.response === 'string' ? res.response : null;
-                    resolve({ shared: !!shared, signed });
-                });
+                W.requestContact((shared, res) => finish(shared, res && res.response));
             } catch (_) {
-                resolve({ shared: false, signed: null, unsupported: true });
+                finish(false, null);
             }
         });
     },

@@ -24,8 +24,19 @@ final class SystemMetaPaymentAccountSource implements PaymentAccountSourceInterf
     private const K_AT   = 'pay_qr_updated_at';
 
     private ?array $row = null;
+    private ?Database $conn = null;
 
-    public function __construct(private readonly Database $db) {}
+    /**
+     * @param Database|\Closure():Database $db a closure defers the connection:
+     *        Database connects eagerly, and a dead DB must still leave the
+     *        checkout on the .env account instead of failing to build.
+     */
+    public function __construct(private readonly Database|\Closure $db) {}
+
+    private function db(): Database
+    {
+        return $this->conn ??= ($this->db instanceof \Closure ? ($this->db)() : $this->db);
+    }
 
     public function current(): PaymentAccount
     {
@@ -58,10 +69,10 @@ final class SystemMetaPaymentAccountSource implements PaymentAccountSourceInterf
             self::K_BY   => mb_substr($by, 0, 120),
             self::K_AT   => date('Y-m-d H:i:s'),
         ];
-        $this->db->transaction(function () use ($values): void {
+        $this->db()->transaction(function () use ($values): void {
             foreach ($values as $k => $v) {
-                $this->db->query(
-                    "INSERT INTO {$this->db->t('system_meta')} (meta_key, meta_value) VALUES (?, ?)
+                $this->db()->query(
+                    "INSERT INTO {$this->db()->t('system_meta')} (meta_key, meta_value) VALUES (?, ?)
                      ON DUPLICATE KEY UPDATE meta_value = VALUES(meta_value)",
                     [$k, $v]
                 );
@@ -75,8 +86,8 @@ final class SystemMetaPaymentAccountSource implements PaymentAccountSourceInterf
         if ($this->row !== null) return $this->row;
         try {
             $keys = [self::K_BIN, self::K_ACC, self::K_NAME, self::K_BY, self::K_AT];
-            $rows = $this->db->query(
-                "SELECT meta_key, meta_value FROM {$this->db->t('system_meta')} WHERE meta_key IN (?, ?, ?, ?, ?)",
+            $rows = $this->db()->query(
+                "SELECT meta_key, meta_value FROM {$this->db()->t('system_meta')} WHERE meta_key IN (?, ?, ?, ?, ?)",
                 $keys
             )->fetchAll();
             $out = [];

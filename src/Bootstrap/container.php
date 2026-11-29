@@ -497,7 +497,7 @@ return [
     // ARE the provider factories — OnlineOrderConfig decides which
     // implementation backs each interface, swap via .env, zero code.
     \App\OnlineOrder\Contracts\PaymentAccountSourceInterface::class => fn($c) =>
-        new \App\OnlineOrder\Infrastructure\SystemMetaPaymentAccountSource($c->get(Database::class)),
+        new \App\OnlineOrder\Infrastructure\SystemMetaPaymentAccountSource(fn() => $c->get(Database::class)),
 
     \App\OnlineOrder\Infrastructure\OnlineOrderConfig::class => fn($c) =>
         new \App\OnlineOrder\Infrastructure\OnlineOrderConfig(
