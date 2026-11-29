@@ -121,6 +121,7 @@ crontab -l   # проверка
 2. Cron: строка `* * * * * … cron/tma_orders.php` из [`cron/crontab.txt`](cron/crontab.txt). Без активных заказов скрипт ничего не делает.
 3. Кнопка в боте: @BotFather → `/mybots` → @VerandamyBot → Bot Settings → Menu Button → URL `https://veranda.my/order/` (со слэшем: без него Apache отвечает 301 на http), текст «Заказать». Кнопка «Заказать доставку или самовывоз» в ответе на `/start` уже ведёт туда.
 4. Проверка: открыть бота с телефона → «Заказать»; в обычном браузере `/order` показывает экран «Откройте в Telegram» — так и должно быть.
+   Клиенты: Telegram на Android/iOS и Telegram Web (web.telegram.org/k) — рабочие маршруты. Telegram Desktop на Linux (7.4.x) открывает Mini App только при установленном WebKitGTK (6.0/4.1/4.0) — это зависимость клиента, не сайта; для проверки с Linux используйте Telegram Web.
 
 Таблицы `tma_links` и `tma_orders` создаются сами при первом запросе. Персональных данных гостей в них нет: имя, телефон, адреса и история — только в Poster.
 

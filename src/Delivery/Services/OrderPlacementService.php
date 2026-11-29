@@ -110,9 +110,17 @@ final class OrderPlacementService
             $address = $this->resolveAddress($profile, $req);
             $q = $this->quotes->quoteFor($address);
             $quote = $q['quote'];
+            // Nobody knows where this is: refuse before any write. The guest
+            // fixes the address (pin, link) and tries again.
+            if ($q['point'] === null) {
+                throw new OrderAppError('address_unresolved');
+            }
             if (!$quote->available && $quote->reason === 'out_of_zone') {
                 throw new OrderAppError('out_of_zone');
             }
+            // A known point the provider couldn't price (not configured, API
+            // down): the order goes with the fee left to the manager, shown as
+            // such everywhere (delivery_fee_known=false), never as «free».
             if ($q['point'] !== null && $address->point === null) {
                 $address = new DeliveryAddress($address->text, $q['point'], $address->apartment, $address->note);
             }

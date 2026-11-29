@@ -40,7 +40,8 @@ final class LocationService
             $url = $this->links->expand($url) ?? throw new OrderAppError('link_unrecognized');
         }
         $c = MapsLink::coordinates($url);
-        if ($c !== null) return new Located($this->named($c[0], $c[1]), true);
+        // Map centre only (@lat,lng without a pin): approximate, the guest adds the house.
+        if ($c !== null) return new Located($this->named($c[0], $c[1]), MapsLink::pinned($url));
 
         // Shared places («Veranda - bar, Trần Khát Chân, Nha Trang») carry no
         // numbers: geocode the name, then the street part without the business.

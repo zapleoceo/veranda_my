@@ -58,6 +58,7 @@ export function renderCheckout(root, ctx) {
         : !q || q.loading ? `<div class="between muted"><span>${esc(t('deliveryFee'))}</span><span>${esc(t('calculating'))}</span></div>`
         : q.available ? `<div class="between"><span>${esc(t('deliveryFee'))}</span><span class="num">${vnd(q.fee_vnd)} · ${esc(t('toCourier'))}</span></div>`
         : q.reason === 'out_of_zone' ? `<div class="between bad"><span>${esc(t('deliveryFee'))}</span><span>${esc(t('outOfZone'))}</span></div>`
+        : q.reason === 'geocode_failed' ? `<div class="between bad"><span>${esc(t('deliveryFee'))}</span><span>${esc(t('addressNotFound'))}</span></div>`
         : `<div class="between muted"><span>${esc(t('deliveryFee'))}</span><span>${esc(t('feeByManager'))}</span></div>`;
 
     const rows = [
@@ -92,6 +93,9 @@ export function renderCheckout(root, ctx) {
     else if (c.mode === 'delivery' && !addr && !newAddr) tg.mainButton(t('addAddress'), () => openMode(ctx, () => ctx.rerender()));
     else if (belowMin) tg.mainButton(t('minOrderShort', { sum: vnd(min) }), () => {}, { active: false });
     else if (q && !q.loading && !q.available && q.reason === 'out_of_zone') tg.mainButton(t('outOfZone'), () => openMode(ctx, () => ctx.rerender()), { active: true });
+    // No pay button until the new address is checked, and none for an address nobody can find.
+    else if (c.mode === 'delivery' && (!q || q.loading)) tg.mainButton(t('calculating'), () => {}, { active: false, progress: true });
+    else if (c.mode === 'delivery' && q && !q.available && q.reason === 'geocode_failed') tg.mainButton(t('fixAddress'), () => openMode(ctx, () => ctx.rerender()), { active: true });
     else tg.mainButton(`${c.pay === 'qr' ? t('pay') : t('placeOrder')} · ${vnd(tot.total)}`, () => submit(ctx));
 }
 
@@ -193,21 +197,52 @@ function openNewAddress(ctx, after) {
             <input id="naNote" value="${esc(prev.note || '')}" maxlength="120" placeholder="${esc(t('howToFindHint'))}"></div>
         <p class="muted small">${esc(t('addressSavedNote'))}</p>
         <button class="btn primary block" type="button" id="naSave">${esc(t('saveAddress'))}</button>`, { onClose: after });
+    // The checkout's «Pay» button must not stay live under this form with
+    // the old address and sum; the checkout puts it back when the sheet closes.
+    tg.mainButton(null);
     const line = sheet.querySelector('#naLine');
     const pinNote = sheet.querySelector('#naPin');
+    // The pin belongs to the street text it came with: if the guest rewrites
+    // the street, the old coordinates would send the courier elsewhere.
+    let pinnedText = pin ? line.value.trim() : null;
+    const dropPin = () => {
+        if (!pin) return;
+        pin = null; pinnedText = null;
+        pinNote.textContent = t('locPinDropped');
+        pinNote.hidden = false;
+    };
     const setPin = (loc) => {
         pin = { lat: loc.lat, lng: loc.lng };
         line.value = loc.address || line.value;
+        pinnedText = line.value.trim();
         pinNote.textContent = t(loc.exact === false ? 'locApprox' : 'locPinned');
         pinNote.hidden = false;
         if (loc.exact === false) sheet.querySelector('#naApt').focus();
         tg.haptic('success');
     };
+    // Only the latest lookup may land, and not over what the guest typed
+    // meanwhile; the same request twice (paste + change) runs once.
+    let seq = 0;
+    let inflight = '';
     const locate = async (btn, payload) => {
+        const key = JSON.stringify(payload);
+        if (key === inflight) return false;
+        const mine = ++seq;
+        inflight = key;
+        const typedBefore = line.value;
         btn.disabled = true; btn.classList.add('loading');
-        try { setPin((await api.locate(payload)).location); return true; }
-        catch (e) { ctx.toast(errorText(e.code || 'internal'), 'error'); return false; }
-        finally { btn.disabled = false; btn.classList.remove('loading'); }
+        try {
+            const r = await api.locate(payload);
+            if (mine !== seq || line.value !== typedBefore) return false; // stale, or the guest kept typing
+            setPin(r.location);
+            return true;
+        } catch (e) {
+            if (mine === seq) ctx.toast(errorText(e.code || 'internal'), 'error');
+            return false;
+        } finally {
+            if (mine === seq) inflight = '';
+            btn.disabled = false; btn.classList.remove('loading');
+        }
     };
     sheet.querySelector('#naHere').addEventListener('click', async (e) => {
         const btn = e.currentTarget;
@@ -252,7 +287,9 @@ function openNewAddress(ctx, after) {
     line.addEventListener('input', (e) => {
         // Only whole insertions (clipboard strip, autofill), not a URL being typed letter by letter.
         const bulk = e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText' || (e.data && e.data.length > 8);
-        if (bulk && isMapsLink(line.value)) linkInLine();
+        if (bulk && isMapsLink(line.value)) { linkInLine(); return; }
+        // A different street than the pin was found for: the pin no longer applies.
+        if (pinnedText !== null && line.value.trim() !== pinnedText) dropPin();
     });
 
     sheet.querySelector('#naSave').addEventListener('click', async () => {

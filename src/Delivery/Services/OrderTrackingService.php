@@ -107,6 +107,8 @@ final class OrderTrackingService
             'amount_vnd'       => $o->amountVnd,
             'discount_pct'     => $o->discountPct,
             'delivery_fee_vnd' => $o->deliveryFeeVnd,
+            // 0 on a delivery = no tariff for this point: the manager agrees it.
+            'delivery_fee_known' => $o->mode !== GuestOrder::MODE_DELIVERY || $o->deliveryFeeVnd > 0,
             'address'          => $o->addressText,
             'created_at'       => $o->createdAt->format(DATE_ATOM),
             'scheduled_at'     => $o->scheduledAt?->format(DATE_ATOM),

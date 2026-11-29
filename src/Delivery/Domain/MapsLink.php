@@ -58,23 +58,41 @@ final class MapsLink
      */
     public static function coordinates(string $url): ?array
     {
+        $f = self::find($url);
+        return $f === null ? null : [$f[0], $f[1]];
+    }
+
+    /**
+     * True when the link names a spot (a dropped pin, a place marker, an
+     * explicit query); false when the only numbers are where the map was
+     * centred (@lat,lng / center= / sll=) — that is not where anyone lives.
+     */
+    public static function pinned(string $url): bool
+    {
+        return (self::find($url)[2] ?? false) === true;
+    }
+
+    /** @return ?array{0: float, 1: float, 2: bool} lat, lng, is a real pin */
+    private static function find(string $url): ?array
+    {
         $url = self::unwrapConsent($url);
         $u = rawurldecode(str_replace('+', ' ', $url));
+        $hit = static fn(?array $p, bool $pin) => $p === null ? null : [$p[0], $p[1], $pin];
 
-        if (preg_match('~!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)~', $u, $m)) return self::pair($m[1], $m[2]);
+        if (preg_match('~!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)~', $u, $m)) return $hit(self::pair($m[1], $m[2]), true);
 
         parse_str((string)parse_url($url, PHP_URL_QUERY), $q);
-        foreach (['q', 'query', 'll', 'destination', 'daddr', 'center', 'sll'] as $k) {
-            if (is_string($q[$k] ?? null) && ($p = self::pairIn($q[$k])) !== null) return $p;
+        foreach (['q' => true, 'query' => true, 'll' => true, 'destination' => true, 'daddr' => true, 'center' => false, 'sll' => false] as $k => $pin) {
+            if (is_string($q[$k] ?? null) && ($p = self::pairIn($q[$k])) !== null) return $hit($p, $pin);
         }
 
         $path = rawurldecode(str_replace('+', ' ', (string)parse_url($url, PHP_URL_PATH)));
         if (preg_match('~/(?:search|place|dir)/([^/@]+)~', $path, $m)) {
-            if (($p = self::pairIn($m[1])) !== null) return $p;
-            if (($p = self::dms($m[1])) !== null) return $p;
+            if (($p = self::pairIn($m[1])) !== null) return $hit($p, true);
+            if (($p = self::dms($m[1])) !== null) return $hit($p, true);
         }
 
-        if (preg_match('~@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)~', $u, $m)) return self::pair($m[1], $m[2]);
+        if (preg_match('~@(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)~', $u, $m)) return $hit(self::pair($m[1], $m[2]), false);
         return null;
     }
 
