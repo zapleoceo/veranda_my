@@ -12,7 +12,7 @@ import { initLang, setLang, lang, t, errorText } from './core/i18n.js';
 import { renderMenu, onMenuClick, onMenuKey } from './views/menu.js';
 import { renderCheckout, onCheckoutClick } from './views/checkout.js';
 import { renderPay, onPayClick } from './views/pay.js';
-import { renderTrack } from './views/track.js';
+import { renderTrack, onTrackClick } from './views/track.js';
 import { renderOrders, onOrdersClick, resetOrdersCache } from './views/orders.js';
 import { renderProfile, onProfileClick } from './views/profile.js';
 import { openLogin } from './views/login.js';
@@ -23,7 +23,7 @@ const SCREENS = {
     profile:  { render: renderProfile,  click: onProfileClick,  tab: 'profile' },
     checkout: { render: renderCheckout, click: onCheckoutClick },
     pay:      { render: renderPay,      click: onPayClick },
-    track:    { render: renderTrack },
+    track:    { render: renderTrack, click: onTrackClick },
 };
 
 const root = document.getElementById('screen');

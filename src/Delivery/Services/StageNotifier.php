@@ -27,7 +27,7 @@ final class StageNotifier
         $money = self::money($o->amountVnd);
         $what  = implode("\n", array_map(static fn(string $l) => '• ' . self::esc($l), $labels));
         $how = $o->mode === GuestOrder::MODE_DELIVERY
-            ? '🛵 Доставка: ' . self::esc($o->addressText)
+            ? '🛵 Доставка: ' . self::esc($o->addressText) . self::pointLine($o)
             : '🏃 Самовывоз';
         $when = $o->scheduledAt !== null ? "\n⏰ Ко времени: " . $o->scheduledAt->format('d.m H:i') : '';
         $prepaid = $o->payMethod === GuestOrder::PAY_QR;
@@ -128,6 +128,15 @@ final class StageNotifier
             ? ($o->mode === GuestOrder::MODE_DELIVERY ? ' Привезём примерно к ' : ' Будет готово примерно к ') . $eta->format('H:i') . '.'
             : '';
         return "👨‍🍳 Заказ <b>№{$o->id}</b> на кухне." . $when;
+    }
+
+    /** For the courier: open the exact pin (HTTPS works in any Telegram client) and the raw numbers. */
+    private static function pointLine(GuestOrder $o): string
+    {
+        $m = $o->mapPoint();
+        if ($m === null) return '';
+        return "\n📍 <a href=\"" . self::esc($m['google']) . "\">Google Maps</a> · <a href=\""
+            . self::esc($m['apple']) . "\">Apple Maps</a> · <code>" . $m['text'] . '</code>';
     }
 
     private static function money(int $vnd): string

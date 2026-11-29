@@ -16,6 +16,7 @@ import { t, errorText } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 import { lineSum, lineLabel } from '../core/cart.js';
 import { openLogin } from './login.js';
+import { mountPicker, openOnMap } from '../core/map.js';
 
 let submitting = false;
 
@@ -49,9 +50,9 @@ export function renderCheckout(root, ctx) {
     const whereHtml = c.mode === 'pickup'
         ? `<b>${esc(s.restaurant || 'Veranda')}</b><span>${esc(t('pickupHint'))}</span>`
         : addr
-            ? `<b>${esc(isMapsLink(addr.line) ? t('mapPinAddress') : addr.line)}</b><span>${esc([addr.details, addr.comment].filter(Boolean).join(' · ') || t('savedAddress'))}</span>`
+            ? `<b>${esc(addr.label || (isMapsLink(addr.line) ? t('mapPinAddress') : addr.line))}</b><span>${esc([addr.label ? (isMapsLink(addr.line) ? t('mapPinAddress') : addr.line) : '', addr.details, addr.comment].filter(Boolean).join(' · ') || t('savedAddress'))}</span>`
             : newAddr
-                ? `<b>${esc(newAddr.address)}</b><span>${esc([newAddr.apartment, newAddr.note].filter(Boolean).join(' · ') || t('newAddress'))}</span>`
+                ? `<b>${esc(newAddr.label || newAddr.address)}</b><span>${esc([newAddr.label ? newAddr.address : '', newAddr.apartment, newAddr.note].filter(Boolean).join(' · ') || t('newAddress'))}</span>`
                 : `<b class="accent">${esc(t('addAddress'))}</b>`;
 
     const quoteLine = c.mode !== 'delivery' || (!addr && !newAddr) ? ''
@@ -149,7 +150,7 @@ export function openMode(ctx, after) {
         <div id="shDel" ${c.mode === 'delivery' ? '' : 'hidden'}>
             ${saved.length ? `<div class="eyebrow">${esc(t('savedAddresses'))}</div>${saved.map((a) => `
                 <label class="opt"><input type="radio" name="addr" value="${a.id}" ${a.id === c.addressId ? 'checked' : ''}>
-                <span class="grow">${esc(isMapsLink(a.line) ? t('mapPinAddress') : a.line)}<small>${esc([a.details, a.comment].filter(Boolean).join(' · '))}</small></span></label>`).join('')}` : ''}
+                <span class="grow">${esc(a.label || (isMapsLink(a.line) ? t('mapPinAddress') : a.line))}<small>${esc([a.label ? (isMapsLink(a.line) ? t('mapPinAddress') : a.line) : '', a.details, a.comment].filter(Boolean).join(' · '))}</small></span></label>`).join('')}` : ''}
             ${c.newAddress && !c.addressId ? `<label class="opt"><input type="radio" name="addr" value="new" checked>
                 <span class="grow">${esc(c.newAddress.address)}<small>${esc(t('newAddress'))}</small></span></label>` : ''}
             <button class="btn ghost block" type="button" id="shNew">${icon.pin} ${esc(t('newAddressBtn'))}</button>
@@ -178,125 +179,188 @@ export function openMode(ctx, after) {
 
 function openNewAddress(ctx, after) {
     const prev = store.checkout.newAddress || {};
-    // A map point (from GPS or a Google Maps link) is what the courier and
-    // the delivery fee use; the text line stays editable for people.
+    const s = store.settings;
+    const start = prev.lat != null && prev.lng != null
+        ? { lat: prev.lat, lng: prev.lng }
+        : { lat: s.map_center?.lat ?? 12.2388, lng: s.map_center?.lng ?? 109.1967 };
+    // The confirmed map centre is THE delivery point: zone, fee, courier and
+    // navigation all use it. GPS and links only move the map.
     let pin = prev.lat != null && prev.lng != null ? { lat: prev.lat, lng: prev.lng } : null;
+    const labels = [t('labelHome'), t('labelWork'), t('labelHotel')];
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('newAddress'))}</h2>
+        <div class="map-wrap"><div id="naMap" class="map"></div>
+            <div class="map-pin" aria-hidden="true">${icon.pin || ''}</div>
+            <div class="map-hint" id="naHint">${esc(t('mapHint'))}</div></div>
         <div class="loc-row">
-            <button class="btn primary" type="button" id="naHere">${icon.pin || ''}<span>${esc(t('locHere'))}</span></button>
+            <button class="btn ghost" type="button" id="naHere">${icon.pin || ''}<span>${esc(t('locHere'))}</span></button>
             <button class="btn ghost" type="button" id="naLink">${esc(t('locLink'))}</button>
         </div>
         <div class="field" id="naLinkBox" hidden><label for="naLinkIn">${esc(t('locLinkLabel'))}</label>
             <input id="naLinkIn" inputmode="url" autocomplete="off" placeholder="https://maps.app.goo.gl/…"></div>
-        <p class="muted small" id="naPin" ${pin ? '' : 'hidden'}>${esc(t('locPinned'))}</p>
-        <div class="field"><label for="naLine">${esc(t('street'))}</label>
+        <button class="btn primary block" type="button" id="naConfirm">${esc(t('confirmPoint'))}</button>
+        <p class="muted small" id="naPin" ${pin ? '' : 'hidden'}>${esc(t('pointConfirmed'))} <span class="num" id="naPinNum">${pin ? `${pin.lat.toFixed(6)}, ${pin.lng.toFixed(6)}` : ''}</span></p>
+        <div class="field"><label for="naLine">${esc(t('streetOrLandmark'))}</label>
             <input id="naLine" value="${esc(prev.address || '')}" autocomplete="street-address" maxlength="160" placeholder="Tran Phu 86, Nha Trang"></div>
         <div class="field"><label for="naApt">${esc(t('apartment'))}</label>
             <input id="naApt" value="${esc(prev.apartment || '')}" maxlength="80" placeholder="${esc(t('apartmentHint'))}"></div>
         <div class="field"><label for="naNote">${esc(t('howToFind'))}</label>
             <input id="naNote" value="${esc(prev.note || '')}" maxlength="120" placeholder="${esc(t('howToFindHint'))}"></div>
+        <div class="field"><label for="naLabel">${esc(t('addressLabel'))}</label>
+            <div class="chips" id="naChips">${labels.map((l) => `<button type="button" class="chip${prev.label === l ? ' on' : ''}" data-label="${esc(l)}">${esc(l)}</button>`).join('')}</div>
+            <input id="naLabel" value="${esc(prev.label || '')}" maxlength="30" placeholder="${esc(t('addressLabelHint'))}"></div>
         <p class="muted small">${esc(t('addressSavedNote'))}</p>
-        <button class="btn primary block" type="button" id="naSave">${esc(t('saveAddress'))}</button>`, { onClose: after });
-    // The checkout's «Pay» button must not stay live under this form with
-    // the old address and sum; the checkout puts it back when the sheet closes.
+        <button class="btn primary block" type="button" id="naSave">${esc(t('saveAddress'))}</button>`, { onClose: () => { picker?.destroy(); after?.(); } });
+
+    // The checkout's «Pay» button must not stay live under this form.
     tg.mainButton(null);
     const line = sheet.querySelector('#naLine');
     const pinNote = sheet.querySelector('#naPin');
-    // The pin belongs to the street text it came with: if the guest rewrites
-    // the street, the old coordinates would send the courier elsewhere.
-    let pinnedText = pin ? line.value.trim() : null;
-    const dropPin = () => {
-        if (!pin) return;
-        pin = null; pinnedText = null;
-        pinNote.textContent = t('locPinDropped');
-        pinNote.hidden = false;
+    const pinNum = sheet.querySelector('#naPinNum');
+    const confirmBtn = sheet.querySelector('#naConfirm');
+    const hint = sheet.querySelector('#naHint');
+    let picker = null;
+    // Street text filled from the geocoder may be replaced by the next
+    // lookup; text the guest typed never is.
+    let autoText = false;
+
+    const showConfirmed = () => {
+        pinNote.hidden = !pin;
+        if (pin) pinNum.textContent = `${pin.lat.toFixed(6)}, ${pin.lng.toFixed(6)}`;
+        confirmBtn.classList.toggle('ghost', !!pin);
+        confirmBtn.classList.toggle('primary', !pin);
+        confirmBtn.textContent = t(pin ? 'pointConfirmedMove' : 'confirmPoint');
     };
-    const setPin = (loc) => {
-        pin = { lat: loc.lat, lng: loc.lng };
-        line.value = loc.address || line.value;
-        pinnedText = line.value.trim();
-        pinNote.textContent = t(loc.exact === false ? 'locApprox' : 'locPinned');
-        pinNote.hidden = false;
-        if (loc.exact === false) sheet.querySelector('#naApt').focus();
-        tg.haptic('success');
+    const suggestText = (address) => {
+        if (!address) return;
+        if (line.value.trim() === '' || autoText) { line.value = address; autoText = true; }
     };
-    // Only the latest lookup may land, and not over what the guest typed
-    // meanwhile; the same request twice (paste + change) runs once.
+
+    mountPicker(sheet.querySelector('#naMap'), { lat: start.lat, lng: start.lng, zoom: pin ? 17 : 15 })
+        .then((p) => {
+            picker = p;
+            if (!sheet.isConnected) { p.destroy(); return; }
+            // Moving the map away from the confirmed spot asks for a new confirmation.
+            p.onMove((phase) => {
+                if (phase !== 'end' || !pin) return;
+                const c = p.center();
+                if (Math.abs(c.lat - pin.lat) > 0.000005 || Math.abs(c.lng - pin.lng) > 0.000005) {
+                    pin = null;
+                    showConfirmed();
+                    hint.textContent = t('mapMoved');
+                }
+            });
+        })
+        .catch(() => { hint.textContent = t('mapUnavailable'); sheet.querySelector('.map-wrap').classList.add('broken'); });
+
+    // Only the latest lookup may land; the same request twice runs once.
     let seq = 0;
     let inflight = '';
-    const locate = async (btn, payload) => {
+    const lookup = async (btn, payload) => {
         const key = JSON.stringify(payload);
-        if (key === inflight) return false;
+        if (key === inflight) return null;
         const mine = ++seq;
         inflight = key;
-        const typedBefore = line.value;
         btn.disabled = true; btn.classList.add('loading');
         try {
             const r = await api.locate(payload);
-            if (mine !== seq || line.value !== typedBefore) return false; // stale, or the guest kept typing
-            setPin(r.location);
-            return true;
+            return mine === seq ? r.location : null;
         } catch (e) {
             if (mine === seq) ctx.toast(errorText(e.code || 'internal'), 'error');
-            return false;
+            return null;
         } finally {
             if (mine === seq) inflight = '';
             btn.disabled = false; btn.classList.remove('loading');
         }
     };
+    const centreOn = (loc, why) => {
+        picker?.setView(loc.lat, loc.lng, 17);
+        pin = null;
+        showConfirmed();
+        hint.textContent = t(why === 'approx' ? 'mapCheckApprox' : 'mapCheck');
+    };
+
     sheet.querySelector('#naHere').addEventListener('click', async (e) => {
         const btn = e.currentTarget;
         btn.disabled = true; btn.classList.add('loading');
         const here = await tg.location();
         btn.disabled = false; btn.classList.remove('loading');
         if (here.error) {
+            // No GPS: the guest still finds the spot by moving the map.
             ctx.toast(t(here.error === 'denied' ? 'locDenied' : 'locUnavailable'), 'error');
             if (here.settings) tg.openLocationSettings();
             return;
         }
-        locate(btn, { lat: here.lat, lng: here.lng });
+        centreOn({ lat: here.lat, lng: here.lng }, 'gps');
     });
+
     const linkBox = sheet.querySelector('#naLinkBox');
     const linkIn = sheet.querySelector('#naLinkIn');
+    const tryLink = async (text) => {
+        if (!/https?:\/\//i.test(text)) return false;
+        const loc = await lookup(linkIn, { link: text });
+        if (!loc) return false;
+        linkBox.hidden = true; linkIn.value = '';
+        centreOn(loc, loc.exact === false ? 'approx' : 'link');
+        suggestText(loc.address);
+        return true;
+    };
     sheet.querySelector('#naLink').addEventListener('click', async () => {
         linkBox.hidden = false;
-        // One tap when the link is already copied (most guests come from the Maps share button).
         try {
             const clip = navigator.clipboard && await navigator.clipboard.readText();
-            if (clip && /https?:\/\/\S*(goo\.gl|google\.)/i.test(clip)) { linkIn.value = clip.trim(); }
+            if (clip && isMapsLink(clip)) linkIn.value = clip.trim();
         } catch (_) { /* clipboard not allowed: the guest pastes by hand */ }
         if (linkIn.value) linkIn.dispatchEvent(new Event('change')); else linkIn.focus();
     });
-    const tryLink = async (text) => {
-        if (!/https?:\/\//i.test(text)) return;
-        if (await locate(linkIn, { link: text })) { linkBox.hidden = true; linkIn.value = ''; }
-    };
     linkIn.addEventListener('change', () => tryLink(linkIn.value.trim()));
     linkIn.addEventListener('paste', () => setTimeout(() => tryLink(linkIn.value.trim()), 0));
-    // A link pasted straight into the street field works too.
-    // A link pasted straight into the street field works too. Android
-    // keyboards often insert from the clipboard strip without a «paste»
-    // event, so watch input as well.
+    // A Maps link pasted into the street field (Android keyboards insert
+    // without a «paste» event) is treated the same way.
     const linkInLine = () => {
         const m = line.value.match(/https?:\/\/\S+/i);
         if (!m || !isMapsLink(m[0])) return false;
         line.value = line.value.replace(m[0], '').trim();
-        return locate(line, { link: m[0] });
+        return tryLink(m[0]);
     };
     line.addEventListener('paste', () => setTimeout(linkInLine, 0));
     line.addEventListener('input', (e) => {
-        // Only whole insertions (clipboard strip, autofill), not a URL being typed letter by letter.
         const bulk = e.inputType === 'insertFromPaste' || e.inputType === 'insertReplacementText' || (e.data && e.data.length > 8);
         if (bulk && isMapsLink(line.value)) { linkInLine(); return; }
-        // A different street than the pin was found for: the pin no longer applies.
-        if (pinnedText !== null && line.value.trim() !== pinnedText) dropPin();
+        autoText = false; // the guest's own words from now on
     });
 
+    confirmBtn.addEventListener('click', async () => {
+        if (!picker) { ctx.toast(t('mapUnavailable'), 'error'); return; }
+        pin = picker.center();
+        showConfirmed();
+        hint.textContent = t('mapHint');
+        tg.haptic('success');
+        // Street for people: only a suggestion, and only if the geocoder knows one.
+        const at = { ...pin };
+        const loc = await lookup(confirmBtn, { lat: at.lat, lng: at.lng });
+        if (loc && pin && pin.lat === at.lat && pin.lng === at.lng) suggestText(loc.address);
+        if (!line.value.trim()) line.focus();
+    });
+
+    const labelIn = sheet.querySelector('#naLabel');
+    sheet.querySelector('#naChips').addEventListener('click', (e) => {
+        const c = e.target.closest('[data-label]');
+        if (!c) return;
+        labelIn.value = c.dataset.label;
+        sheet.querySelectorAll('#naChips .chip').forEach((x) => x.classList.toggle('on', x === c));
+    });
+    labelIn.addEventListener('input', () => sheet.querySelectorAll('#naChips .chip').forEach((x) => x.classList.toggle('on', x.dataset.label === labelIn.value)));
+
     sheet.querySelector('#naSave').addEventListener('click', async () => {
-        if (isMapsLink(line.value) && !(await linkInLine())) return;
-        const address = sheet.querySelector('#naLine').value.trim();
-        if (address.length < 4) {
-            sheet.querySelector('#naLine').focus();
+        if (isMapsLink(line.value)) { await linkInLine(); return; }
+        if (!pin) {
+            confirmBtn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            ctx.toast(t('confirmPointFirst'), 'error');
+            return;
+        }
+        const address = line.value.trim();
+        if (address.length < 3) {
+            line.focus();
             ctx.toast(t('addressTooShort'), 'error');
             return;
         }
@@ -304,7 +368,9 @@ function openNewAddress(ctx, after) {
             address,
             apartment: sheet.querySelector('#naApt').value.trim(),
             note: sheet.querySelector('#naNote').value.trim(),
-            ...(pin ? { lat: pin.lat, lng: pin.lng } : {}),
+            label: labelIn.value.trim(),
+            lat: pin.lat,
+            lng: pin.lng,
         };
         store.checkout.addressId = null;
         store.checkout.mode = 'delivery';

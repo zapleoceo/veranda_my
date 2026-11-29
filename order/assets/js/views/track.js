@@ -10,9 +10,17 @@ import { esc, vnd, hhmm, pct, qty as fmtQty, dishName } from '../core/format.js'
 import { thumb, icon } from '../core/ui.js';
 import { t, errorText, lang } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
+import { openOnMap } from '../core/map.js';
 
 const POLL_MS = 8000;
 const FINAL = new Set(['done', 'canceled', 'failed']);
+
+/** «Open on map»: the order's own point, the same pair the courier gets. */
+export function onTrackClick(e, root, ctx, params) {
+    if (!e.target.closest('[data-act="map"]')) return false;
+    if (params.order?.point) openOnMap(params.order.point, { title: t('deliveryPoint') });
+    return true;
+}
 
 export function renderTrack(root, ctx, params) {
     let order = params.order || null;
@@ -119,7 +127,8 @@ function html(o) {
         <div class="group steps">${steps.map((name, i) => `<div class="step ${i < current ? 'done' : i === current ? 'now' : ''}">
             <div class="rail"><b></b><span></span></div><div class="txt"><b>${esc(name)}</b></div></div>`).join('')}</div>
         <div class="group">
-            <div class="rowbtn static"><span class="k">${esc(o.mode === 'delivery' ? t('where') : t('pickup'))}</span><span class="v"><b>${esc(o.mode === 'delivery' ? o.address : t('atRestaurant'))}</b></span></div>
+            <div class="rowbtn static"><span class="k">${esc(o.mode === 'delivery' ? t('where') : t('pickup'))}</span><span class="v"><b>${esc(o.mode === 'delivery' ? o.address : t('atRestaurant'))}</b>${o.point ? `<span class="num">${esc(o.point.text)}</span>` : ''}</span></div>
+            ${o.point ? `<button class="rowbtn" type="button" data-act="map"><span class="v"><b>${icon.pin} ${esc(t('openOnMap'))}</b></span></button>` : ''}
             ${o.scheduled_at ? `<div class="rowbtn static"><span class="k">${esc(t('when'))}</span><span class="v"><b>${esc(t('atTime', { time: hhmm(o.scheduled_at) }))}</b></span></div>` : ''}
             <div class="rowbtn static"><span class="k">${esc(t('payment'))}</span><span class="v"><b class="num">${vnd(o.amount_vnd)}</b>
                 <span class="wrap">${esc(o.pay_method === 'qr' ? (o.paid ? t('paidByTransfer') : t('waitingTransfer')) : (o.mode === 'delivery' ? t('payCashCourier') : t('payCashTill')))}${o.discount_pct > 0 ? ' · ' + esc(t('withDiscount', { pct: pct(o.discount_pct) })) : ''}${o.delivery_fee_vnd > 0 ? ' · ' + esc(t('plusDelivery', { fee: vnd(o.delivery_fee_vnd) })) : (o.mode === 'delivery' && o.delivery_fee_known === false ? ' · ' + esc(t('deliveryFee')) + ': ' + esc(t('feeByManager')) : '')}</span></span></div>

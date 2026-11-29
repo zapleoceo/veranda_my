@@ -17,7 +17,7 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
 {
     private const COLUMNS = 'id, tg_user_id, client_id, state, mode, pay_method, amount_vnd, discount_pct,
         delivery_fee_vnd, address_text, travel_min, lines_json, created_at, scheduled_at, incoming_order_id,
-        paid_at, incoming_status, transaction_id, transaction_status, kitchen_json, synced_at, notified_stage';
+        paid_at, incoming_status, transaction_id, transaction_status, kitchen_json, synced_at, notified_stage, dest_lat, dest_lng';
 
     private static bool $schemaReady = false;
 
@@ -30,11 +30,12 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
         int $tgUserId, int $clientId, string $mode, string $payMethod, int $amountVnd, float $discountPct,
         int $deliveryFeeVnd, string $addressText, int $travelMin, array $lines, ?\DateTimeImmutable $scheduledAt,
         \DateTimeImmutable $now, string $state = GuestOrder::STATE_CREATING, ?array $draft = null,
+        ?float $destLat = null, ?float $destLng = null,
     ): int {
         $this->db->query(
             "INSERT INTO {$this->t()} (tg_user_id, client_id, state, mode, pay_method, amount_vnd, discount_pct,
-                delivery_fee_vnd, address_text, travel_min, lines_json, created_at, scheduled_at, draft_json)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                delivery_fee_vnd, address_text, travel_min, lines_json, created_at, scheduled_at, draft_json, dest_lat, dest_lng)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 $tgUserId, $clientId, $state, $mode, $payMethod, $amountVnd, $discountPct, $deliveryFeeVnd,
                 mb_substr($addressText, 0, 500), $travelMin,
@@ -42,6 +43,8 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
                 $now->format('Y-m-d H:i:s'),
                 $scheduledAt?->format('Y-m-d H:i:s'),
                 $draft !== null ? json_encode($draft, JSON_UNESCAPED_UNICODE) : null,
+                $destLat !== null ? round($destLat, 6) : null,
+                $destLng !== null ? round($destLng, 6) : null,
             ]
         );
         return (int)$this->db->lastInsertId();
@@ -217,6 +220,8 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
             kitchen:           is_array($kitchen) ? $kitchen : [],
             syncedAt:          $dt($r['synced_at'] ?? null),
             notifiedStage:     (string)($r['notified_stage'] ?? ''),
+            destLat:           isset($r['dest_lat']) ? (float)$r['dest_lat'] : null,
+            destLng:           isset($r['dest_lng']) ? (float)$r['dest_lng'] : null,
         );
     }
 
@@ -249,16 +254,19 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
                 synced_at          DATETIME NULL,
                 notified_stage     VARCHAR(16) NOT NULL DEFAULT '',
                 draft_json         TEXT NULL,
+                dest_lat           DECIMAL(9,6) NULL,
+                dest_lng           DECIMAL(9,6) NULL,
                 UNIQUE KEY uq_tma_orders_incoming (incoming_order_id),
                 UNIQUE KEY uq_tma_orders_sepay (sepay_id),
                 KEY idx_tma_orders_user (tg_user_id, id),
                 KEY idx_tma_orders_pending (state, pay_method, paid_at, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 AUTO_INCREMENT=1001"
         );
-        // Tables created before the prepaid flow lack draft_json.
-        $cols = $this->db->query("SHOW COLUMNS FROM {$this->t()} LIKE 'draft_json'")->fetchAll();
-        if (!$cols) {
-            $this->db->getPdo()->exec("ALTER TABLE {$this->t()} ADD COLUMN draft_json TEXT NULL");
+        // Columns added after the table first went live.
+        foreach (['draft_json' => 'TEXT NULL', 'dest_lat' => 'DECIMAL(9,6) NULL', 'dest_lng' => 'DECIMAL(9,6) NULL'] as $col => $type) {
+            if (!$this->db->query("SHOW COLUMNS FROM {$this->t()} LIKE '{$col}'")->fetchAll()) {
+                $this->db->getPdo()->exec("ALTER TABLE {$this->t()} ADD COLUMN {$col} {$type}");
+            }
         }
         self::$schemaReady = true;
     }

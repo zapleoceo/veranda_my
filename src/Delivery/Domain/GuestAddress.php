@@ -21,7 +21,19 @@ final class GuestAddress
         public readonly string $comment = '',
         public readonly ?float $lat = null,
         public readonly ?float $lng = null,
+        /** The guest's own name for it («Дом»…); empty for old addresses, shown by the street then. */
+        public readonly string $label = '',
     ) {}
+
+    public function withLabel(string $label): self
+    {
+        return new self($this->id, $this->line1, $this->line2, $this->comment, $this->lat, $this->lng, $label);
+    }
+
+    public function hasPin(): bool
+    {
+        return $this->lat !== null && $this->lng !== null;
+    }
 
     public static function fromPoster(array $r): ?self
     {
@@ -69,7 +81,10 @@ final class GuestAddress
             'line'    => $this->line1,
             'details' => $this->line2,
             'comment' => $this->comment,
-            'has_pin' => $this->lat !== null && $this->lng !== null,
+            'has_pin' => $this->hasPin(),
+            'label'   => $this->label,
+            // The guest's own address: the app opens it on a map from these numbers.
+            'point'   => $this->hasPin() ? MapLinks::for((float)$this->lat, (float)$this->lng) : null,
         ];
     }
 }

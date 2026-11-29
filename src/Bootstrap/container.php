@@ -742,7 +742,10 @@ return [
             $c->get(\App\Delivery\Contracts\GuestLinkRepositoryInterface::class),
             $c->get(\App\Delivery\Infrastructure\InitDataValidator::class),
             $c->get(\App\Delivery\Contracts\HiddenAddressRepositoryInterface::class),
+            $c->get(\App\Delivery\Contracts\AddressLabelRepositoryInterface::class),
         ),
+    \App\Delivery\Contracts\AddressLabelRepositoryInterface::class => fn($c) =>
+        new \App\Delivery\Repositories\MysqlAddressLabelRepository($c->get(Database::class)),
     \App\Delivery\Contracts\HiddenAddressRepositoryInterface::class => fn($c) =>
         new \App\Delivery\Repositories\MysqlHiddenAddressRepository($c->get(Database::class)),
     \App\Delivery\Services\LocationService::class => fn($c) =>

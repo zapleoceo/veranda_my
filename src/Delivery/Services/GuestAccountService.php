@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Delivery\Services;
 
+use App\Delivery\Contracts\AddressLabelRepositoryInterface;
 use App\Delivery\Contracts\GuestDirectoryInterface;
 use App\Delivery\Contracts\GuestLinkRepositoryInterface;
 use App\Delivery\Contracts\HiddenAddressRepositoryInterface;
@@ -28,7 +29,15 @@ final class GuestAccountService
         private readonly GuestLinkRepositoryInterface $links,
         private readonly InitDataValidator            $validator,
         private readonly ?HiddenAddressRepositoryInterface $hidden = null,
+        private readonly ?AddressLabelRepositoryInterface $labels = null,
     ) {}
+
+    /** Remember the guest's name for a point («Дом»…); never fails an order. */
+    public function rememberLabel(int $clientId, ?float $lat, ?float $lng, string $label): void
+    {
+        if ($this->labels === null || $label === '' || $lat === null || $lng === null) return;
+        try { $this->labels->save($clientId, $lat, $lng, $label); } catch (\Throwable) {}
+    }
 
     public function profile(TelegramUser $user): ?GuestProfile
     {
@@ -62,9 +71,14 @@ final class GuestAccountService
 
     private function visible(GuestProfile $p): GuestProfile
     {
-        if ($this->hidden === null) return $p;
-        try { return $p->withoutAddresses($this->hidden->hiddenFor($p->clientId)); }
-        catch (\Throwable) { return $p; }
+        if ($this->hidden !== null) {
+            try { $p = $p->withoutAddresses($this->hidden->hiddenFor($p->clientId)); } catch (\Throwable) {}
+        }
+        if ($this->labels !== null) {
+            $repo = $this->labels;
+            try { $p = $p->withAddressLabels($repo->labelsFor($p->clientId), [$repo, 'key']); } catch (\Throwable) {}
+        }
+        return $p;
     }
 
     /** Login from the Mini App with a signed requestContact() result. */

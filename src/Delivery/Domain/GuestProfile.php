@@ -91,6 +91,19 @@ final class GuestProfile
         return trim($this->lastName . ' ' . $this->firstName);
     }
 
+    /** @param array<string,string> $labels AddressLabelRepositoryInterface::key() => label */
+    public function withAddressLabels(array $labels, callable $key): self
+    {
+        if ($labels === []) return $this;
+        $addrs = array_map(static fn(GuestAddress $a) => $a->hasPin() && isset($labels[$key((float)$a->lat, (float)$a->lng)])
+            ? $a->withLabel($labels[$key((float)$a->lat, (float)$a->lng)]) : $a, $this->addresses);
+        return new self(
+            $this->clientId, $this->firstName, $this->lastName, $this->phone, $this->email, $this->birthday,
+            $this->personalDiscount, $this->groupId, $this->groupName, $this->groupDiscount, $this->spentVnd,
+            $addrs, $this->loyaltyType,
+        );
+    }
+
     /** The same card without the addresses the guest removed in the app. */
     public function withoutAddresses(array $hiddenIds): self
     {

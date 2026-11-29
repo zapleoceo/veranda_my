@@ -110,6 +110,8 @@ final class OrderTrackingService
             // 0 on a delivery = no tariff for this point: the manager agrees it.
             'delivery_fee_known' => $o->mode !== GuestOrder::MODE_DELIVERY || $o->deliveryFeeVnd > 0,
             'address'          => $o->addressText,
+            // The confirmed point with ready-made map links (same pair for guest and courier).
+            'point'            => $o->mapPoint(),
             'created_at'       => $o->createdAt->format(DATE_ATOM),
             'scheduled_at'     => $o->scheduledAt?->format(DATE_ATOM),
             'paid_at'          => $o->paidAt?->format(DATE_ATOM),

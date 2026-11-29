@@ -28,6 +28,8 @@ final class PlaceOrderRequest
         public readonly ?int             $addressId,
         public readonly ?DeliveryAddress $newAddress,
         public readonly ?string          $time,
+        /** The guest's own name for a new address («Дом», «Работа»…); not part of the address text. */
+        public readonly string           $label = '',
     ) {}
 
     /** @throws \InvalidArgumentException with an error code */
@@ -63,7 +65,7 @@ final class PlaceOrderRequest
             $comment = mb_substr($comment, 0, self::MAX_COMMENT);
         }
 
-        $addressId = null; $newAddress = null;
+        $addressId = null; $newAddress = null; $label = '';
         if ($mode === GuestOrder::MODE_DELIVERY) {
             $id = (int)($b['address_id'] ?? 0);
             if ($id > 0) {
@@ -73,6 +75,7 @@ final class PlaceOrderRequest
                 if (!$a->isValid()) throw new \InvalidArgumentException('address_invalid');
                 if (mb_strlen($a->fullText()) > 300) throw new \InvalidArgumentException('address_too_long');
                 $newAddress = $a;
+                $label = mb_substr(trim(preg_replace('/\s+/u', ' ', (string)($b['address']['label'] ?? '')) ?? ''), 0, 30);
             } else {
                 throw new \InvalidArgumentException('address_required');
             }
@@ -85,7 +88,7 @@ final class PlaceOrderRequest
             throw new \InvalidArgumentException('time_invalid');
         }
 
-        return new self($lines, $mode, $pay, $comment, $addressId, $newAddress, $time);
+        return new self($lines, $mode, $pay, $comment, $addressId, $newAddress, $time, $label);
     }
 
     /**
