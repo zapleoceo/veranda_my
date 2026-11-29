@@ -96,8 +96,11 @@ final class FakeDirectory implements GuestDirectoryInterface
     {
         return isset($this->clients[$clientId]) ? GuestProfile::fromPoster($this->clients[$clientId]) : null;
     }
+    public ?\Throwable $failCreate = null;
+
     public function create(string $firstName, string $lastName, string $phone): int
     {
+        if ($this->failCreate !== null) throw $this->failCreate;
         $id = $this->nextId++;
         $this->created[] = [$firstName, $lastName, $phone];
         $this->clients[$id] = Fakes::posterClient($id, preg_replace('/\D+/', '', $phone), [

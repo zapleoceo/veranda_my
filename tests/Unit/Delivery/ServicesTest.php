@@ -156,6 +156,25 @@ final class ServicesTest extends TestCase
         $this->assertSame($p->clientId, $this->links->clientIdFor(5));
     }
 
+    public function test_poster_rejecting_the_phone_is_a_guest_facing_error(): void
+    {
+        $this->dir->failCreate = new \RuntimeException('Poster API Error: 37: Double-check the phone number you have written');
+        try {
+            $this->accounts()->linkWithSignedContact($this->user, $this->contact(5, '+94 76 605 6242'));
+            $this->fail('expected phone_rejected');
+        } catch (\App\Delivery\Domain\OrderAppError $e) {
+            $this->assertSame('phone_rejected', $e->errorCode);
+        }
+        $this->assertNull($this->links->clientIdFor(5), 'nothing linked');
+    }
+
+    public function test_poster_gets_numbers_in_international_form(): void
+    {
+        $this->assertSame('+94766056242', \App\Delivery\Services\PosterGuestDirectory::international('94766056242'));
+        $this->assertSame('+84935550122', \App\Delivery\Services\PosterGuestDirectory::international('+84 93 555 01 22'));
+        $this->assertSame('', \App\Delivery\Services\PosterGuestDirectory::international(''));
+    }
+
     public function test_bot_contact_only_links_own_number(): void
     {
         $from = ['id' => 5, 'first_name' => 'Дима'];

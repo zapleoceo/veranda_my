@@ -102,11 +102,17 @@ final class GuestAccountService
     {
         $profile = $this->directory->findByPhone($phone);
         if ($profile === null) {
-            $id = $this->directory->create(
-                $first !== '' ? $first : $user->firstName,
-                $first !== '' ? $last : $user->lastName,
-                $phone,
-            );
+            try {
+                $id = $this->directory->create(
+                    $first !== '' ? $first : $user->firstName,
+                    $first !== '' ? $last : $user->lastName,
+                    $phone,
+                );
+            } catch (\Throwable $e) {
+                // Poster «37: Double-check the phone number»: tell the guest, not «internal».
+                if (str_contains($e->getMessage(), 'Error: 37')) throw new OrderAppError('phone_rejected', 422, $e);
+                throw $e;
+            }
             $profile = $this->directory->get($id)
                 ?? throw new OrderAppError('poster_unavailable', 502);
         }

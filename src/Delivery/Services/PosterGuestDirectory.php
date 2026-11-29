@@ -56,7 +56,7 @@ final class PosterGuestDirectory implements GuestDirectoryInterface
         $resp = $this->poster->client()->request('clients.createClient', [
             'client_name'             => $name !== '' ? $name : 'Гость Telegram',
             'client_groups_id_client' => $this->newClientGroupId,
-            'phone'                   => self::digits($phone),
+            'phone'                   => self::international($phone),
         ], 'POST');
         $id = is_array($resp) ? (int)($resp[0] ?? $resp['client_id'] ?? 0) : (int)$resp;
         if ($id <= 0) {
@@ -119,6 +119,18 @@ final class PosterGuestDirectory implements GuestDirectoryInterface
         }
         usort($out, static fn(array $a, array $b) => strcmp($b['closed_at'], $a['closed_at']));
         return $out;
+    }
+
+    /**
+     * createClient wants the international form. Bare digits are read as a
+     * Vietnamese number, so «94766056242» (Sri Lanka) fails with error 37
+     * while «+94766056242» is stored as «+94 76 605 6242». Telegram always
+     * gives the full number with the country code.
+     */
+    public static function international(string $phone): string
+    {
+        $d = self::digits($phone);
+        return $d === '' ? '' : '+' . $d;
     }
 
     private static function digits(string $s): string
