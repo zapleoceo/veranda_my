@@ -44,6 +44,22 @@ final class LocationTest extends TestCase
         $this->assertEqualsWithDelta($lng, $c[1], 0.00001);
     }
 
+    public function test_map_centre_is_not_a_pin_but_a_marker_is(): void
+    {
+        $this->assertFalse(MapsLink::pinned('https://www.google.com/maps/@12.2451,109.1943,18z'));
+        $this->assertFalse(MapsLink::pinned('https://www.google.com/maps?center=12.24,109.19&zoom=15'));
+        $this->assertTrue(MapsLink::pinned('https://www.google.com/maps/place/X/@12.24,109.19,17z/data=!3d12.2388!4d109.1967'));
+        $this->assertTrue(MapsLink::pinned('https://maps.google.com/?q=12.238791,109.196749'));
+        $this->assertTrue(MapsLink::pinned("https://www.google.com/maps/place/12%C2%B014'19.7%22N+109%C2%B011'48.3%22E/@12.2387,109.1967,17z"));
+    }
+
+    public function test_link_with_only_the_map_centre_is_approximate(): void
+    {
+        $p = $this->service()->fromLink('https://www.google.com/maps/@12.2451,109.1943,18z');
+        $this->assertFalse($p->exact);
+        $this->assertTrue($this->service()->fromLink('https://maps.google.com/?q=12.238791,109.196749')->exact);
+    }
+
     public function test_named_place_without_numbers_gives_a_name_to_geocode(): void
     {
         $url = 'https://www.google.com/maps/place/Muong+Thanh+Luxury+Nha+Trang/data=!4m2!3m1!1s0x31706';

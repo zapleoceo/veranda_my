@@ -312,6 +312,41 @@ final class ServicesTest extends TestCase
         $this->place(['address_id' => 0, 'address' => ['address' => 'Cam Ranh airport']]);
     }
 
+    public function test_address_nobody_can_find_is_refused_without_any_write(): void
+    {
+        $this->links->link(5, 1043);
+        $this->geocoded = null; // geocoder found nothing, no pin
+        try {
+            $this->place(['address_id' => 0, 'address' => ['address' => 'улица где-то']]);
+            $this->fail('expected address_unresolved');
+        } catch (OrderAppError $e) {
+            $this->assertSame('address_unresolved', $e->errorCode);
+        }
+        $this->assertSame([], $this->orders->rows, 'nothing reserved');
+        $this->assertSame([], $this->writer->drafts, 'nothing in Poster');
+        $this->assertSame([], $this->bot->staff);
+        $this->assertSame([], $this->bot->guest);
+    }
+
+    public function test_pickup_does_not_care_about_geocoding(): void
+    {
+        $this->links->link(5, 1043);
+        $this->geocoded = null;
+        $o = $this->place(['mode' => 'pickup', 'address_id' => 0]);
+        $this->assertSame(GuestOrder::MODE_PICKUP, $o->mode);
+    }
+
+    public function test_known_point_without_a_tariff_goes_with_the_fee_left_to_the_manager(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([], DeliveryQuote::unavailable('grab', 'not_configured'));
+        $this->assertSame(0, $o->deliveryFeeVnd);
+        $this->orders->markPaid($o->id, 1, $this->now);
+        $this->placement()->submitPaid($this->orders->find($o->id));
+        $this->assertStringContainsString('стоимость уточнить с гостем', $this->writer->drafts[0]->comment);
+        $this->assertStringContainsString('стоимость согласовать с гостем', $this->bot->staff[0]);
+    }
+
     public function test_poster_failure_after_payment_is_retried_not_lost(): void
     {
         $this->links->link(5, 1043);

@@ -122,7 +122,7 @@ function html(o) {
             <div class="rowbtn static"><span class="k">${esc(o.mode === 'delivery' ? t('where') : t('pickup'))}</span><span class="v"><b>${esc(o.mode === 'delivery' ? o.address : t('atRestaurant'))}</b></span></div>
             ${o.scheduled_at ? `<div class="rowbtn static"><span class="k">${esc(t('when'))}</span><span class="v"><b>${esc(t('atTime', { time: hhmm(o.scheduled_at) }))}</b></span></div>` : ''}
             <div class="rowbtn static"><span class="k">${esc(t('payment'))}</span><span class="v"><b class="num">${vnd(o.amount_vnd)}</b>
-                <span class="wrap">${esc(o.pay_method === 'qr' ? (o.paid ? t('paidByTransfer') : t('waitingTransfer')) : (o.mode === 'delivery' ? t('payCashCourier') : t('payCashTill')))}${o.discount_pct > 0 ? ' · ' + esc(t('withDiscount', { pct: pct(o.discount_pct) })) : ''}${o.delivery_fee_vnd > 0 ? ' · ' + esc(t('plusDelivery', { fee: vnd(o.delivery_fee_vnd) })) : ''}</span></span></div>
+                <span class="wrap">${esc(o.pay_method === 'qr' ? (o.paid ? t('paidByTransfer') : t('waitingTransfer')) : (o.mode === 'delivery' ? t('payCashCourier') : t('payCashTill')))}${o.discount_pct > 0 ? ' · ' + esc(t('withDiscount', { pct: pct(o.discount_pct) })) : ''}${o.delivery_fee_vnd > 0 ? ' · ' + esc(t('plusDelivery', { fee: vnd(o.delivery_fee_vnd) })) : (o.mode === 'delivery' && o.delivery_fee_known === false ? ' · ' + esc(t('deliveryFee')) + ': ' + esc(t('feeByManager')) : '')}</span></span></div>
         </div>
         <p class="note">${esc(t('trackNote'))}</p>`;
 }

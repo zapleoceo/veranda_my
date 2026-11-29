@@ -39,7 +39,9 @@ final class StageNotifier
             "📱 <b>Mini App: заказ №{$o->id}</b> (Poster #{$o->incomingOrderId})\n"
             . '👤 ' . self::esc($guestName) . ($o->discountPct > 0 ? ' · скидка ' . self::pct($o->discountPct) : '') . "\n"
             . $how . $when . "\n\n" . $what . "\n\n"
-            . "💰 <b>{$money}</b>" . ($o->deliveryFeeVnd > 0 ? ' + доставка ' . self::money($o->deliveryFeeVnd) : '') . "\n"
+            . "💰 <b>{$money}</b>" . ($o->deliveryFeeVnd > 0
+                ? ' + доставка ' . self::money($o->deliveryFeeVnd)
+                : ($o->mode === GuestOrder::MODE_DELIVERY ? ' + доставка: <b>стоимость согласовать с гостем</b>' : '')) . "\n"
             . $pay
         );
 
