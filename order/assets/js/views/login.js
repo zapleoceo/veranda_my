@@ -41,6 +41,7 @@ export function openLogin(ctx, { then = null, auto = false } = {}) {
             <p class="muted small center">${esc(t('loginViaBotText'))}</p>
             <button class="btn ghost block" type="button" id="lgBot">${esc(t('loginViaBot'))}</button>
         </div>
+        <button class="btn ghost block" type="button" id="lgLater">${esc(t(auto ? 'loginLaterBrowse' : 'loginLater'))}</button>
         <p class="muted small center">${esc(t('loginPrivacy'))}</p>`, { label: t('loginTitle') });
 
     const btn = sheet.querySelector('#lgShare');
@@ -55,7 +56,13 @@ export function openLogin(ctx, { then = null, auto = false } = {}) {
         btn.classList.add('loading');
         try {
             const profile = await shareAndLink();
-            if (!profile) { idle(); return; }
+            if (!profile) {
+                idle();
+                // Declined the first-launch popup: let them look at the menu;
+                // login comes back at checkout and in the profile tab.
+                if (auto) { closeSheet(); ctx.toast(t('loginLaterHint')); }
+                return;
+            }
             store.session = { ...store.session, profile };
             store.setSession(store.session);
             tg.haptic('success');
@@ -71,6 +78,7 @@ export function openLogin(ctx, { then = null, auto = false } = {}) {
     };
 
     btn.addEventListener('click', run);
+    sheet.querySelector('#lgLater').addEventListener('click', () => { closeSheet(); if (auto) ctx.toast(t('loginLaterHint')); });
     sheet.querySelector('#lgBot').addEventListener('click', () => {
         // The bot answers with a «Send my number» keyboard; once the contact
         // arrives it links the account and sends a button back into the app.
