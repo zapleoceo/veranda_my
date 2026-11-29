@@ -78,6 +78,14 @@ export const tg = {
         try { W.LocationManager.openSettings(); } catch (_) { /* ignore */ }
     },
 
+    /** Native confirm in Telegram (no browser dialogs there), window.confirm elsewhere. */
+    confirm(text) {
+        return new Promise((resolve) => {
+            if (native && W.showConfirm) { try { W.showConfirm(text, (ok) => resolve(!!ok)); return; } catch (_) { /* fall through */ } }
+            resolve(window.confirm(text));
+        });
+    },
+
     close() {
         try { if (W && W.close) W.close(); } catch (_) { /* ignore */ }
     },

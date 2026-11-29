@@ -56,7 +56,8 @@ final class GuestProfile
             // Names of 3+ words spill into patronymic («Українці / на / Шрі-Ланці admin»).
             firstName:        trim(trim((string)($r['firstname'] ?? '')) . ' ' . trim((string)($r['patronymic'] ?? ''))),
             lastName:         trim((string)($r['lastname'] ?? '')),
-            phone:            $digits !== '' ? '+' . $digits : '',
+            // Poster shows a wiped phone as «0»: no number, not «+0».
+            phone:            strlen($digits) >= 6 ? '+' . $digits : '',
             email:            trim((string)($r['email'] ?? '')),
             birthday:         $birthday,
             personalDiscount: max(0.0, (float)($r['discount_per'] ?? 0)),
@@ -88,6 +89,18 @@ final class GuestProfile
     public function displayName(): string
     {
         return trim($this->lastName . ' ' . $this->firstName);
+    }
+
+    /** The same card without the addresses the guest removed in the app. */
+    public function withoutAddresses(array $hiddenIds): self
+    {
+        if ($hiddenIds === []) return $this;
+        $keep = array_values(array_filter($this->addresses, static fn(GuestAddress $a) => !in_array($a->id, $hiddenIds, true)));
+        return new self(
+            $this->clientId, $this->firstName, $this->lastName, $this->phone, $this->email, $this->birthday,
+            $this->personalDiscount, $this->groupId, $this->groupName, $this->groupDiscount, $this->spentVnd,
+            $keep, $this->loyaltyType,
+        );
     }
 
     public function address(int $id): ?GuestAddress

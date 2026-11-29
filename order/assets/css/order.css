@@ -305,3 +305,8 @@ p { margin: 0; }
 .loc-row .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 10px; font-size: 14px; }
 .loc-row .btn svg { flex: none; }
 #naPin { color: var(--ok, #34c759); margin: -4px 0 10px; }
+
+/* Saved address with a remove button */
+.addr-row { display: flex; align-items: center; gap: 10px; }
+.addr-row .v { flex: 1; min-width: 0; }
+.addr-row .icon-btn { width: 36px; height: 36px; border-radius: 10px; color: var(--muted); }

@@ -6,6 +6,7 @@ namespace App\Delivery\Services;
 
 use App\Delivery\Contracts\GuestDirectoryInterface;
 use App\Delivery\Contracts\GuestLinkRepositoryInterface;
+use App\Delivery\Contracts\HiddenAddressRepositoryInterface;
 use App\Delivery\Domain\GuestProfile;
 use App\Delivery\Domain\OrderAppError;
 use App\Delivery\Domain\TelegramUser;
@@ -26,6 +27,7 @@ final class GuestAccountService
         private readonly GuestDirectoryInterface      $directory,
         private readonly GuestLinkRepositoryInterface $links,
         private readonly InitDataValidator            $validator,
+        private readonly ?HiddenAddressRepositoryInterface $hidden = null,
     ) {}
 
     public function profile(TelegramUser $user): ?GuestProfile
@@ -36,8 +38,26 @@ final class GuestAccountService
         if ($profile === null) {
             // The card was deleted in Poster: forget the link, the guest logs in again.
             $this->links->unlink($user->id);
+            return null;
         }
-        return $profile;
+        return $this->visible($profile);
+    }
+
+    /** Removes a saved address from the guest's list (Poster keeps it; we hide it). */
+    public function removeAddress(TelegramUser $user, int $addressId): GuestProfile
+    {
+        $profile = $this->profile($user) ?? throw new OrderAppError('login_required', 401);
+        if ($this->hidden === null) throw new OrderAppError('unavailable', 503);
+        if ($profile->address($addressId) === null) throw new OrderAppError('address_unknown', 404);
+        $this->hidden->hide($profile->clientId, $addressId);
+        return $profile->withoutAddresses([$addressId]);
+    }
+
+    private function visible(GuestProfile $p): GuestProfile
+    {
+        if ($this->hidden === null) return $p;
+        try { return $p->withoutAddresses($this->hidden->hiddenFor($p->clientId)); }
+        catch (\Throwable) { return $p; }
     }
 
     /** Login from the Mini App with a signed requestContact() result. */
@@ -95,7 +115,7 @@ final class GuestAccountService
         if (!$fields) return $profile;
 
         $this->directory->update($profile->clientId, $fields);
-        return $this->directory->get($profile->clientId) ?? $profile;
+        return $this->visible($this->directory->get($profile->clientId) ?? $profile);
     }
 
     private function linkPhone(TelegramUser $user, string $phone, string $first, string $last): GuestProfile
@@ -117,7 +137,7 @@ final class GuestAccountService
                 ?? throw new OrderAppError('poster_unavailable', 502);
         }
         $this->links->link($user->id, $profile->clientId);
-        return $profile;
+        return $this->visible($profile);
     }
 
     /** '' clears the date; otherwise a real past date after 1900 in Y-m-d. */

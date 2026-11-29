@@ -50,4 +50,5 @@ export const api = {
     order:    (id)       => request('GET',  '/orders/' + Number(id)),
     place:    (payload)  => request('POST', '/orders', payload),
     profile:  (fields)   => request('POST', '/profile', fields),
+    removeAddress: (id)  => request('DELETE', '/addresses/' + Number(id)),
 };

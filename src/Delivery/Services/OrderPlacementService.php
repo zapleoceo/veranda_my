@@ -45,6 +45,7 @@ final class OrderPlacementService
         private readonly StageNotifier                 $notifier,
         private readonly OrderAppConfig                $config,
         private readonly ?PosterOrderFeedInterface     $feed = null,
+        private readonly ?LocationService              $locations = null,
     ) {}
 
     /** First line of the Poster comment; also how a lost create is found again. */
@@ -168,9 +169,11 @@ final class OrderPlacementService
     {
         if ($req->addressId !== null) {
             $saved = $profile->address($req->addressId) ?? throw new OrderAppError('address_unknown');
-            return $saved->toDeliveryAddress();
+            $a = $saved->toDeliveryAddress();
+        } else {
+            $a = $req->newAddress ?? throw new OrderAppError('address_required');
         }
-        return $req->newAddress ?? throw new OrderAppError('address_required');
+        return $this->locations?->enrich($a) ?? $a;
     }
 
     private function snapshot(PricedLine $l): OrderLine

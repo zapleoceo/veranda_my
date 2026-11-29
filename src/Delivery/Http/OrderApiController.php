@@ -96,8 +96,17 @@ final class OrderApiController
                 $address = DeliveryAddress::fromInput(is_array($b['address'] ?? null) ? $b['address'] : []);
                 if (!$address->isValid()) throw new OrderAppError('address_invalid');
             }
+            $address = $this->locations?->enrich($address) ?? $address;
             $q = $this->quotes->quoteFor($address);
             return ['quote' => $q['quote']->toJson(), 'point' => $q['point']?->toArray()];
+        });
+    }
+
+    /** DELETE /order/api/addresses/{id} — hide a saved address from the guest's list. */
+    public function removeAddress(Request $request, ResponseInterface $response, array $args): ResponseInterface
+    {
+        return Api::run($response, function () use ($request, $args) {
+            return ['profile' => $this->accounts->removeAddress(Api::user($request), (int)($args['id'] ?? 0))->toJson()];
         });
     }
 
