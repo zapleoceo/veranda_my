@@ -15,6 +15,7 @@ import { renderPay, onPayClick } from './views/pay.js';
 import { renderTrack } from './views/track.js';
 import { renderOrders, onOrdersClick, resetOrdersCache } from './views/orders.js';
 import { renderProfile, onProfileClick } from './views/profile.js';
+import { openLogin } from './views/login.js';
 
 const SCREENS = {
     menu:     { render: renderMenu,     click: onMenuClick,     tab: 'menu' },
@@ -125,6 +126,12 @@ async function boot() {
         const m = start.match(/^order_?(\d+)$/);
         if (m) ctx.go('track', { id: Number(m[1]) });
         else show(true);
+        // We're inside Telegram: ask for the number right away (one native
+        // popup) instead of at checkout. Once per account if declined.
+        if (!session.profile && !m && !(await tg.get('phone_asked'))) {
+            tg.set('phone_asked', '1');
+            openLogin(ctx, { auto: true });
+        }
         if (dropped > 0) toast(t('menuChanged'));
     } catch (e) {
         if (e.code === 'auth_required') fatal(t('openInTelegram'), t('openInTelegramText'), false);
@@ -133,6 +140,13 @@ async function boot() {
 }
 
 (async function start() {
+    // A bare /order is answered by the web server with a redirect to plain
+    // http. Telegram ignores Mini App calls (phone, buttons) from such a
+    // page, so hop back to https keeping the launch data in the hash.
+    if (location.protocol === 'http:' && !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+        location.replace('https://' + location.host + location.pathname + location.search + location.hash);
+        return;
+    }
     document.documentElement.dataset.theme = tg.colorScheme;
     setLang(initLang(await tg.get('lang'), tg.user?.language_code));
     tg.ready(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0e1016');

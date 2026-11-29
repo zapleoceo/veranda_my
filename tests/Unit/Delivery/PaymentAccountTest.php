@@ -139,6 +139,14 @@ final class PaymentAccountTest extends TestCase
         $this->assertSame('OLDACC', $src->current()->accountNo);
     }
 
+    public function test_unreachable_database_at_connect_time_falls_back_to_env(): void
+    {
+        $this->env('970436', 'OLDACC');
+        $src = new SystemMetaPaymentAccountSource(fn() => throw new \RuntimeException('Database connection failed'));
+        $this->assertSame('OLDACC', (new OnlineOrderConfig($src))->vietQrAccountNo());
+        $this->assertSame('env', $src->origin());
+    }
+
     public function test_nothing_configured(): void
     {
         $src = new SystemMetaPaymentAccountSource($this->db([]));

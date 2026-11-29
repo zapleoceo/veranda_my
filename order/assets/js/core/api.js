@@ -45,6 +45,7 @@ export const api = {
     contact:  (contact)  => request('POST', '/contact', { contact }),
     menu:     ()         => request('GET',  '/menu'),
     quote:    (payload)  => request('POST', '/quote', payload),
+    locate:   (payload)  => request('POST', '/locate', payload),
     orders:   ()         => request('GET',  '/orders'),
     order:    (id)       => request('GET',  '/orders/' + Number(id)),
     place:    (payload)  => request('POST', '/orders', payload),

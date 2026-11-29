@@ -36,6 +36,7 @@ final class OrderApiController
         private readonly GuestOrderRepositoryInterface $orders,
         private readonly OrderAppConfig                $config,
         private readonly ?\App\Delivery\Infrastructure\FileRateLimiter $limiter = null,
+        private readonly ?\App\Delivery\Services\LocationService $locations = null,
     ) {}
 
     /** GET /order/api/session — who am I, my guest card, page settings. */
@@ -97,6 +98,29 @@ final class OrderApiController
             }
             $q = $this->quotes->quoteFor($address);
             return ['quote' => $q['quote']->toJson(), 'point' => $q['point']?->toArray()];
+        });
+    }
+
+    /**
+     * POST /order/api/locate {lat, lng} | {link} — a delivery point from the
+     * guest's current location or a pasted Google Maps link, with an address.
+     */
+    public function locate(Request $request, ResponseInterface $response): ResponseInterface
+    {
+        return Api::run($response, function () use ($request) {
+            // Reverse geocoding and link expansion hit Google: 20 per 10 min per guest.
+            if ($this->limiter !== null && !$this->limiter->hit('locate:' . Api::user($request)->id, 20, 600)) {
+                throw new OrderAppError('throttled', 429);
+            }
+            $locations = $this->locations ?? throw new OrderAppError('unavailable', 503);
+            $b = Api::body($request);
+            $link = trim((string)($b['link'] ?? ''));
+            $found = $link !== ''
+                ? $locations->fromLink(mb_substr($link, 0, 2000))
+                : (is_numeric($b['lat'] ?? null) && is_numeric($b['lng'] ?? null)
+                    ? $locations->fromCoordinates((float)$b['lat'], (float)$b['lng'])
+                    : throw new OrderAppError('location_invalid'));
+            return ['location' => $found->toJson()];
         });
     }
 

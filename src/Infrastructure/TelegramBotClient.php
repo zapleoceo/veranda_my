@@ -60,6 +60,19 @@ class TelegramBotClient
             : null;
     }
 
+    /** A one-tap «share my phone» reply keyboard (private chats only). */
+    public function sendContactRequest(string $text, string $buttonText): bool
+    {
+        $params = $this->_msgParams($text, null);
+        $params['reply_markup'] = json_encode([
+            'keyboard'          => [[['text' => $buttonText, 'request_contact' => true]]],
+            'resize_keyboard'   => true,
+            'one_time_keyboard' => true,
+        ], JSON_UNESCAPED_UNICODE);
+        $result = $this->_call('sendMessage', $params);
+        return (bool) ($result['ok'] ?? false);
+    }
+
     public function editMessageText(int $messageId, string $text, array|null $keyboard = null): bool
     {
         return $this->tryEditMessageText($messageId, $text, $keyboard) === true;

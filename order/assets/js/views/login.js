@@ -1,8 +1,12 @@
 // Login: the guest shares their phone through Telegram (no SMS, no
 // passwords). The signed contact goes to the server, which finds the
 // Poster guest card (discount, addresses, history) or creates one.
-// Older Telegram clients only send the contact to the bot chat; then we
-// wait for the bot webhook to link the account and poll the session.
+//
+// Telegram clients differ: most answer requestContact() with a signed
+// contact, some only drop the contact into the bot chat (the webhook then
+// links the account), and a few never answer at all. So while the native
+// popup is up we also watch the session, and after a while offer to send
+// the number straight from the bot chat instead of spinning forever.
 
 'use strict';
 
@@ -15,7 +19,15 @@ import { tg } from '../core/tg.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function openLogin(ctx, { then = null } = {}) {
+/** How long to wait for the number before offering the bot-chat route. */
+export const CONTACT_WAIT_MS = 25000;
+const POLL_EVERY_MS = 2500;
+
+/**
+ * @param {{then?: Function|null, auto?: boolean}} opts auto: ask at once,
+ *        without waiting for a tap (first launch).
+ */
+export function openLogin(ctx, { then = null, auto = false } = {}) {
     const sheet = openSheet(`<div class="grab"></div>
         <h2>${esc(t('loginTitle'))}</h2>
         <p class="muted">${esc(t('loginText'))}</p>
@@ -25,15 +37,25 @@ export function openLogin(ctx, { then = null } = {}) {
             <li>${esc(t('perkAddresses'))}</li>
         </ul>
         <button class="btn primary block" type="button" id="lgShare">${esc(t('sharePhone'))}</button>
+        <div id="lgHelp" hidden>
+            <p class="muted small center">${esc(t('loginViaBotText'))}</p>
+            <button class="btn ghost block" type="button" id="lgBot">${esc(t('loginViaBot'))}</button>
+        </div>
         <p class="muted small center">${esc(t('loginPrivacy'))}</p>`, { label: t('loginTitle') });
 
     const btn = sheet.querySelector('#lgShare');
-    btn.addEventListener('click', async () => {
+    const help = sheet.querySelector('#lgHelp');
+    let busy = false;
+    const idle = () => { busy = false; btn.disabled = false; btn.classList.remove('loading'); };
+
+    const run = async () => {
+        if (busy) return;
+        busy = true;
         btn.disabled = true;
         btn.classList.add('loading');
         try {
             const profile = await shareAndLink();
-            if (!profile) { btn.disabled = false; btn.classList.remove('loading'); return; }
+            if (!profile) { idle(); return; }
             store.session = { ...store.session, profile };
             store.setSession(store.session);
             tg.haptic('success');
@@ -42,29 +64,49 @@ export function openLogin(ctx, { then = null } = {}) {
             tg.requestWriteAccess();
             if (then) then(); else ctx.rerender();
         } catch (e) {
-            btn.disabled = false;
-            btn.classList.remove('loading');
+            idle();
+            if (e.code === 'contact_timeout' && store.settings.bot) { help.hidden = false; return; }
             ctx.toast(errorText(e.code || 'internal'), 'error');
         }
+    };
+
+    btn.addEventListener('click', run);
+    sheet.querySelector('#lgBot').addEventListener('click', () => {
+        // The bot answers with a «Send my number» keyboard; once the contact
+        // arrives it links the account and sends a button back into the app.
+        tg.openTelegramLink(`https://t.me/${store.settings.bot}?start=phone`);
+        tg.close();
     });
+    if (auto) run();
 }
 
-/** @returns profile, or null when the guest declined */
-async function shareAndLink() {
-    const res = await tg.requestContact();
-    if (res.unsupported) {
-        const e = new Error('unsupported'); e.code = 'telegram_required'; throw e;
-    }
-    if (!res.shared) return null;
-    if (res.signed) {
-        const r = await api.contact(res.signed);
-        return r.profile;
-    }
-    // Contact went to the bot chat only: the webhook links it in a moment.
-    for (let i = 0; i < 8; i++) {
-        await sleep(1200);
-        const s = await api.session();
-        if (s.profile) return s.profile;
+/**
+ * @returns profile, or null when the guest declined
+ * @param {object} deps injectable for tests
+ */
+export async function shareAndLink(deps = {}) {
+    const { request = () => tg.requestContact(), contact = (s) => api.contact(s), session = () => api.session(),
+        wait = sleep, now = () => Date.now(), timeoutMs = CONTACT_WAIT_MS } = deps;
+
+    let answer = null;
+    request().then((r) => { answer = r; }, () => { answer = { shared: false, signed: null }; });
+
+    const deadline = now() + timeoutMs;
+    while (now() < deadline) {
+        if (answer) {
+            if (answer.unsupported) { const e = new Error('unsupported'); e.code = 'telegram_required'; throw e; }
+            if (!answer.shared) return null;
+            if (answer.signed) return (await contact(answer.signed)).profile;
+            // Shared, but the contact went to the bot chat only: keep polling.
+        }
+        await wait(POLL_EVERY_MS);
+        // While the popup is open nothing to look up yet; once shared (or if
+        // the client never answers) the webhook may already have linked us.
+        if (!answer || answer.shared) {
+            let s = null;
+            try { s = await session(); } catch (_) { /* transient: next tick */ }
+            if (s && s.profile) return s.profile;
+        }
     }
     const e = new Error('timeout'); e.code = 'contact_timeout'; throw e;
 }

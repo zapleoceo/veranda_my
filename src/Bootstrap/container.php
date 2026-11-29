@@ -497,7 +497,7 @@ return [
     // ARE the provider factories — OnlineOrderConfig decides which
     // implementation backs each interface, swap via .env, zero code.
     \App\OnlineOrder\Contracts\PaymentAccountSourceInterface::class => fn($c) =>
-        new \App\OnlineOrder\Infrastructure\SystemMetaPaymentAccountSource($c->get(Database::class)),
+        new \App\OnlineOrder\Infrastructure\SystemMetaPaymentAccountSource(fn() => $c->get(Database::class)),
 
     \App\OnlineOrder\Infrastructure\OnlineOrderConfig::class => fn($c) =>
         new \App\OnlineOrder\Infrastructure\OnlineOrderConfig(
@@ -790,6 +790,10 @@ return [
             $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
             new \App\Delivery\Infrastructure\FileRateLimiter(Config::privateDir('cache')),
+            new \App\Delivery\Services\LocationService(
+                $c->get(\App\OnlineOrder\Contracts\GeocoderInterface::class),
+                new \App\Delivery\Infrastructure\GoogleLinkExpander(),
+            ),
         ),
     \App\Delivery\Http\OrderPageController::class => fn($c) =>
         new \App\Delivery\Http\OrderPageController(

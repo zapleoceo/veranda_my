@@ -46,6 +46,42 @@ export const tg = {
         else window.open(url, '_blank', 'noopener');
     },
 
+    /**
+     * Current position: Telegram's LocationManager (Bot API 8.0+), else the
+     * webview's geolocation. Resolves {lat, lng} or {error:'denied'|'unavailable'}.
+     */
+    location() {
+        const viaBrowser = () => new Promise((resolve) => {
+            if (!navigator.geolocation) { resolve({ error: 'unavailable' }); return; }
+            navigator.geolocation.getCurrentPosition(
+                (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+                (e) => resolve({ error: e && e.code === 1 ? 'denied' : 'unavailable' }),
+                { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+            );
+        });
+        const LM = W && W.LocationManager;
+        if (!native || !LM || !W.isVersionAtLeast || !W.isVersionAtLeast('8.0')) return viaBrowser();
+        return new Promise((resolve) => {
+            const ask = () => {
+                if (!LM.isLocationAvailable) { viaBrowser().then(resolve); return; }
+                LM.getLocation((d) => {
+                    if (d && typeof d.latitude === 'number') resolve({ lat: d.latitude, lng: d.longitude });
+                    else resolve({ error: 'denied', settings: !!LM.isAccessRequested && !LM.isAccessGranted });
+                });
+            };
+            try { if (LM.isInited) ask(); else LM.init(ask); } catch (_) { viaBrowser().then(resolve); }
+        });
+    },
+
+    /** Telegram's own location settings for this bot (after a refusal). */
+    openLocationSettings() {
+        try { W.LocationManager.openSettings(); } catch (_) { /* ignore */ }
+    },
+
+    close() {
+        try { if (W && W.close) W.close(); } catch (_) { /* ignore */ }
+    },
+
     openTelegramLink(url) {
         if (W && W.openTelegramLink) W.openTelegramLink(url);
         else window.open(url, '_blank', 'noopener');
@@ -59,13 +95,20 @@ export const tg = {
     requestContact() {
         return new Promise((resolve) => {
             if (!W || !W.requestContact) { resolve({ shared: false, signed: null, unsupported: true }); return; }
+            let done = false;
+            const finish = (shared, signed) => {
+                if (done) return;
+                done = true;
+                try { W.offEvent('contactRequested', onEvent); } catch (_) { /* older SDK */ }
+                resolve({ shared: !!shared, signed: typeof signed === 'string' && signed !== '' ? signed : null });
+            };
+            // Some clients answer only with the raw event, not the callback.
+            const onEvent = (e) => finish(e && e.status === 'sent', e && e.response);
+            try { W.onEvent('contactRequested', onEvent); } catch (_) { /* older SDK */ }
             try {
-                W.requestContact((shared, res) => {
-                    const signed = res && typeof res.response === 'string' ? res.response : null;
-                    resolve({ shared: !!shared, signed });
-                });
+                W.requestContact((shared, res) => finish(shared, res && res.response));
             } catch (_) {
-                resolve({ shared: false, signed: null, unsupported: true });
+                finish(false, null);
             }
         });
     },
