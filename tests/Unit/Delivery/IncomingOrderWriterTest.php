@@ -66,6 +66,20 @@ final class IncomingOrderWriterTest extends TestCase
         $this->assertArrayNotHasKey('client_id', $p);
     }
 
+    public function test_prepaid_order_carries_poster_payment_block(): void
+    {
+        $p = PosterIncomingOrderWriter::params(new IncomingOrderDraft(
+            phone: '', firstName: 'GZ Dima', lastName: '', serviceMode: 2, lines: $this->lines(), comment: 'x',
+            clientId: 6, prepaidVnd: 85500,
+        ), 1);
+        $this->assertSame(['type' => 1, 'sum' => 8550000, 'currency' => 'VND'], $p['payment']);
+        $this->assertArrayNotHasKey('phone', $p, 'card attached by client_id; foreign phones never sent');
+        $this->assertSame(6, $p['client_id']);
+
+        $cash = PosterIncomingOrderWriter::params(new IncomingOrderDraft('', 'A', '', 2, $this->lines(), 'x', clientId: 6), 1);
+        $this->assertArrayNotHasKey('payment', $cash, 'Poster: no prepayment → no payment block');
+    }
+
     public function test_draft_refuses_inconsistent_orders(): void
     {
         foreach ([

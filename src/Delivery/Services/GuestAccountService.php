@@ -43,6 +43,13 @@ final class GuestAccountService
         return $this->visible($profile);
     }
 
+    /** The Poster card behind an order (name for the cashier); null if gone. */
+    public function card(int $clientId): ?GuestProfile
+    {
+        try { return $this->directory->get($clientId); }
+        catch (\Throwable) { return null; }
+    }
+
     /** Removes a saved address from the guest's list (Poster keeps it; we hide it). */
     public function removeAddress(TelegramUser $user, int $addressId): GuestProfile
     {

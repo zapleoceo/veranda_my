@@ -37,6 +37,7 @@ final class OrderApiController
         private readonly OrderAppConfig                $config,
         private readonly ?\App\Delivery\Infrastructure\FileRateLimiter $limiter = null,
         private readonly ?\App\Delivery\Services\LocationService $locations = null,
+        private readonly ?\App\Delivery\Services\PaymentConfirmationService $confirmations = null,
     ) {}
 
     /** GET /order/api/session — who am I, my guest card, page settings. */
@@ -149,7 +150,25 @@ final class OrderApiController
     {
         return Api::run($response, function () use ($request, $args) {
             $order = $this->ownOrder($request, (int)($args['id'] ?? 0));
-            return ['order' => $this->tracking->track($order, Api::now())];
+            $now = Api::now();
+            if ($this->confirmations !== null) $order = $this->confirmations->confirm($order, $now, false);
+            return ['order' => $this->tracking->track($order, $now)];
+        });
+    }
+
+    /**
+     * POST /order/api/orders/{id}/check-payment — the guest says «I paid»:
+     * fetch fresh transfers from SePay now instead of waiting for the cron.
+     */
+    public function checkPayment(Request $request, ResponseInterface $response, array $args): ResponseInterface
+    {
+        return Api::run($response, function () use ($request, $args) {
+            $order = $this->ownOrder($request, (int)($args['id'] ?? 0));
+            $now = Api::now();
+            // The SePay pull is shared by everyone: at most one per 15 s per guest.
+            $pull = $this->limiter === null || $this->limiter->hit('paycheck:' . Api::user($request)->id, 1, 15);
+            if ($this->confirmations !== null) $order = $this->confirmations->confirm($order, $now, $pull);
+            return ['order' => $this->tracking->track($order, $now)];
         });
     }
 
@@ -177,7 +196,8 @@ final class OrderApiController
     {
         $order = $id > 0 ? $this->orders->find($id) : null;
         // Someone else's order answers exactly like a missing one.
-        if ($order === null || $order->tgUserId !== Api::user($request)->id || $order->state !== GuestOrder::STATE_PLACED) {
+        $visible = [GuestOrder::STATE_PLACED, GuestOrder::STATE_AWAITING, GuestOrder::STATE_EXPIRED];
+        if ($order === null || $order->tgUserId !== Api::user($request)->id || !in_array($order->state, $visible, true)) {
             throw new OrderAppError('not_found', 404);
         }
         return $order;

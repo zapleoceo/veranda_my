@@ -721,8 +721,10 @@ return [
         new \App\Delivery\Services\PosterOrderFeed($c->get(PosterApiProviderInterface::class)),
     \App\Delivery\Contracts\GuestNotifierInterface::class => function ($c) {
         $cfg = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class);
-        return new \App\Delivery\Services\TelegramGuestNotifier($cfg->botToken(), $cfg->staffChatId(), $cfg->staffThreadId());
+        return new \App\Delivery\Services\TelegramGuestNotifier($cfg->botToken(), $c->get(\App\Delivery\Infrastructure\StaffNotifySettings::class));
     },
+    \App\Delivery\Infrastructure\StaffNotifySettings::class => fn($c) =>
+        new \App\Delivery\Infrastructure\StaffNotifySettings(fn() => $c->get(Database::class)),
     \App\Delivery\Services\GuestMenuService::class => fn($c) =>
         new \App\Delivery\Services\GuestMenuService(
             new \App\Order\Services\CachingMenuProvider(
@@ -800,6 +802,21 @@ return [
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
             new \App\Delivery\Infrastructure\FileRateLimiter(Config::privateDir('cache')),
             $c->get(\App\Delivery\Services\LocationService::class),
+            $c->get(\App\Delivery\Services\PaymentConfirmationService::class),
+        ),
+    \App\Delivery\Services\PaymentConfirmationService::class => fn($c) =>
+        new \App\Delivery\Services\PaymentConfirmationService(
+            $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
+            $c->get(\App\Delivery\Services\GuestPaymentService::class),
+            $c->get(\App\Delivery\Services\OrderPlacementService::class),
+            $c->get(\App\Delivery\Services\StageNotifier::class),
+            // Pull fresh transfers (yesterday + today) into sepay_transactions.
+            trim(Config::get('SEPAY_API_TOKEN')) === '' ? null : static function () use ($c): void {
+                $now = new \DateTimeImmutable('now');
+                $c->get(\App\Payday3\Contracts\SepaySyncServiceInterface::class)->sync(
+                    \App\Payday3\Domain\DateRange::of($now->modify('-1 day')->format('Y-m-d'), $now->format('Y-m-d'))
+                );
+            },
         ),
     \App\Delivery\Http\OrderPageController::class => fn($c) =>
         new \App\Delivery\Http\OrderPageController(

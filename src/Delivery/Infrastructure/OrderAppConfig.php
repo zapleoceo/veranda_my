@@ -15,7 +15,7 @@ use App\OnlineOrder\Infrastructure\OnlineOrderConfig;
  *   TMA_INITDATA_MAX_AGE     seconds a Telegram launch stays valid (86400)
  *   TMA_NEW_CLIENT_GROUP_ID  Poster client group for new guests (1 = «Анонимы»)
  *   TMA_PICKUP               allow pickup (true)
- *   TMA_CASH                 allow paying cash to the courier / at the till (true)
+ *   TMA_CASH                 allow paying cash to the courier / at the till (false: prepay by QR only)
  *   TMA_BANK_CODE            VietQR deeplink bank code; derived from the bank set in /admin/payments when empty
  *   TMA_DEFAULT_PREP_MIN     prep minutes for dishes without kitchen history (15)
  */
@@ -27,7 +27,7 @@ final class OrderAppConfig
     public function initDataMaxAge(): int    { return max(300, Config::int('TMA_INITDATA_MAX_AGE', 86400)); }
     public function newClientGroupId(): int  { return max(1, Config::int('TMA_NEW_CLIENT_GROUP_ID', 1)); }
     public function pickupEnabled(): bool    { return Config::bool('TMA_PICKUP', true); }
-    public function cashEnabled(): bool      { return Config::bool('TMA_CASH', true); }
+    public function cashEnabled(): bool      { return Config::bool('TMA_CASH', false); }
     public function defaultPrepMin(): int    { return max(1, Config::int('TMA_DEFAULT_PREP_MIN', 15)); }
 
     /** Scheduled orders must be at least this far ahead. */

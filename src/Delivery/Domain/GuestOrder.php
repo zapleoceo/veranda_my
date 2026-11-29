@@ -13,6 +13,10 @@ namespace App\Delivery\Domain;
 final class GuestOrder
 {
     public const STATE_CREATING = 'creating';
+    /** Prepaid flow: ours only, waiting for the transfer; Poster knows nothing yet. */
+    public const STATE_AWAITING = 'awaiting';
+    /** Not paid in time; never reached Poster. A late transfer still revives it. */
+    public const STATE_EXPIRED  = 'expired';
     public const STATE_PLACED   = 'placed';
     public const STATE_FAILED   = 'failed';
 
@@ -57,6 +61,12 @@ final class GuestOrder
     public function isPaid(): bool
     {
         return $this->paidAt !== null;
+    }
+
+    /** Paid, but not yet written to Poster (or the write failed and is retried). */
+    public function isReadyToSubmit(): bool
+    {
+        return in_array($this->state, [self::STATE_AWAITING, self::STATE_EXPIRED], true) && $this->paidAt !== null;
     }
 
     public function needsPayment(): bool

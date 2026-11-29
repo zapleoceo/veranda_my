@@ -19,6 +19,7 @@ use App\OnlineOrder\Contracts\IncomingOrderWriterInterface;
 use App\OnlineOrder\Domain\DeliveryAddress;
 use App\OnlineOrder\Domain\IncomingOrderDraft;
 use App\OnlineOrder\Services\DeliveryQuoteService;
+use App\Order\Domain\CartLine;
 use App\Order\Domain\PricedCart;
 use App\Order\Domain\PricedLine;
 use App\Order\Services\CartPricer;
@@ -120,49 +121,133 @@ final class OrderPlacementService
                 ?? ($quote->distanceKm !== null ? (int)round($quote->distanceKm * 3.2 + 4) : 20);
         }
 
-        // ── Write ───────────────────────────────────────────────────
         $lines = array_map(fn(PricedLine $l) => $this->snapshot($l), $priced->lines);
+        $serviceMode = $req->mode === GuestOrder::MODE_DELIVERY ? IncomingOrderDraft::MODE_DELIVERY : IncomingOrderDraft::MODE_PICKUP;
+        $tail = $this->commentTail($req, $priced, $profile, $amount, $feeVnd, $scheduledAt);
+        // The order is attached to the card by client_id; the name on the
+        // incoming order is only what the cashier reads, so it goes whole.
+        $guestName = $profile->displayName() !== '' ? $profile->displayName() : $user->displayName();
+
+        // ── Prepaid (QR): ours only until the transfer arrives ──────
+        // Nothing reaches Poster, the kitchen or staff before the money is
+        // on the account; submitPaid() writes it then.
+        if ($req->payMethod === GuestOrder::PAY_QR) {
+            $id = $this->orders->reserve(
+                $user->id, $profile->clientId, $req->mode, $req->payMethod, $amount, $discountPct, $feeVnd,
+                $address?->fullText() ?? '', $travelMin, $lines, $scheduledAt, $now,
+                GuestOrder::STATE_AWAITING,
+                [
+                    'service_mode' => $serviceMode,
+                    'cart'         => array_map(static fn(CartLine $l) => [
+                        'product_id' => $l->productId, 'count' => $l->count, 'modificator_id' => $l->modificatorId,
+                        'modifications' => $l->modifications, 'comment' => $l->comment,
+                    ], $priced->cartLines()),
+                    'comment_tail' => $tail,
+                    'address'      => $address === null ? null : [
+                        'address' => $address->text, 'apartment' => $address->apartment, 'note' => $address->note,
+                        'lat' => $address->point?->lat, 'lng' => $address->point?->lng,
+                    ],
+                    'labels'       => $this->labels($priced),
+                ],
+            );
+            $order = $this->orders->find($id) ?? throw new OrderAppError('internal', 500);
+            try {
+                $this->notifier->awaitingPayment($order);
+            } catch (\Throwable $e) {
+                $this->log('notify failed', ['order' => $id, 'err' => $e->getMessage()]);
+            }
+            return $order;
+        }
+
+        // ── Pay at the till / courier: straight to Poster ───────────
         $id = $this->orders->reserve(
             $user->id, $profile->clientId, $req->mode, $req->payMethod, $amount, $discountPct, $feeVnd,
             $address?->fullText() ?? '', $travelMin, $lines, $scheduledAt, $now,
         );
-
-        // The order is attached to the card by client_id; the name on the
-        // incoming order is only what the cashier reads, so it goes whole.
-        $guestName = $profile->displayName() !== '' ? $profile->displayName() : $user->displayName();
-        try {
-            $incomingId = $this->poster->write(new IncomingOrderDraft(
-                phone:            $profile->phone,
-                firstName:        $guestName,
-                lastName:         '',
-                serviceMode:      $req->mode === GuestOrder::MODE_DELIVERY ? IncomingOrderDraft::MODE_DELIVERY : IncomingOrderDraft::MODE_PICKUP,
-                lines:            $priced->cartLines(),
-                comment:          $this->comment($id, $req, $priced, $profile, $amount, $feeVnd, $scheduledAt),
-                address:          $address,
-                deliveryPriceVnd: $feeVnd,
-                clientId:         $profile->clientId,
-                deliveryTime:     $scheduledAt,
-            ));
-        } catch (\Throwable $e) {
-            // A timeout may hide an order Poster did create: look for our
-            // marker before giving up, so a retry doesn't make a duplicate.
-            $incomingId = $this->recover($id);
-            if ($incomingId === null) {
-                $this->orders->markFailed($id);
-                $this->log('poster write failed', ['order' => $id, 'err' => $e->getMessage()]);
-                throw new OrderAppError('poster_unavailable', 502, $e);
-            }
-            $this->log('poster write answered with an error but the order exists', ['order' => $id, 'incoming' => $incomingId]);
-        }
-        $this->orders->markPlaced($id, $incomingId);
+        $incomingId = $this->writeToPoster($id, new IncomingOrderDraft(
+            phone:            '',
+            firstName:        $guestName,
+            lastName:         '',
+            serviceMode:      $serviceMode,
+            lines:            $priced->cartLines(),
+            comment:          self::marker($id) . "\n" . $this->payLine($req->mode, $req->payMethod, $amount, $id) . "\n" . $tail,
+            address:          $address,
+            deliveryPriceVnd: $feeVnd,
+            clientId:         $profile->clientId,
+            deliveryTime:     $scheduledAt,
+        ), true);
+        $this->orders->markPlaced($id, (int)$incomingId);
 
         $order = $this->orders->find($id) ?? throw new OrderAppError('internal', 500);
         try {
-            $this->notifier->placed($order, $profile->displayName() ?: $user->displayName(), $this->labels($priced));
+            $this->notifier->placed($order, $guestName, $this->labels($priced));
         } catch (\Throwable $e) {
             $this->log('notify failed', ['order' => $id, 'err' => $e->getMessage()]);
         }
         return $order;
+    }
+
+    /**
+     * The transfer for a prepaid order arrived: write it to Poster as
+     * prepaid and tell everyone. Safe to call again: a failed write stays
+     * «paid, not submitted» and the cron retries; a lost answer is found
+     * again by the marker, so nothing is created twice.
+     */
+    public function submitPaid(GuestOrder $o): ?GuestOrder
+    {
+        if (!$o->isReadyToSubmit()) return null;
+        $d = $this->orders->draft($o->id);
+        if ($d === null) {
+            $this->log('prepaid order has no draft', ['order' => $o->id]);
+            return null;
+        }
+        $guestName = $this->accounts->card($o->clientId)?->displayName() ?? '';
+        $address = is_array($d['address'] ?? null) ? DeliveryAddress::fromInput($d['address']) : null;
+
+        $incomingId = $this->writeToPoster($o->id, new IncomingOrderDraft(
+            phone:            '',
+            firstName:        $guestName !== '' ? $guestName : 'Гость Telegram',
+            lastName:         '',
+            serviceMode:      (int)($d['service_mode'] ?? IncomingOrderDraft::MODE_PICKUP),
+            lines:            array_map([CartLine::class, 'fromInput'], (array)($d['cart'] ?? [])),
+            comment:          self::marker($o->id) . "\n" . $this->payLine($o->mode, GuestOrder::PAY_QR, $o->amountVnd, $o->id) . "\n" . (string)($d['comment_tail'] ?? ''),
+            address:          $address,
+            deliveryPriceVnd: $o->deliveryFeeVnd,
+            clientId:         $o->clientId,
+            deliveryTime:     $o->scheduledAt,
+            prepaidVnd:       $o->amountVnd,
+        ), false);
+        if ($incomingId === null) return null;
+
+        $this->orders->markPlaced($o->id, $incomingId);
+        $order = $this->orders->find($o->id);
+        if ($order === null) return null;
+        try {
+            $this->notifier->placed($order, $guestName, array_map('strval', (array)($d['labels'] ?? [])));
+        } catch (\Throwable $e) {
+            $this->log('notify failed', ['order' => $o->id, 'err' => $e->getMessage()]);
+        }
+        return $order;
+    }
+
+    /** @return ?int incoming order id; null (or OrderAppError when $fail) if Poster refused */
+    private function writeToPoster(int $id, IncomingOrderDraft $draft, bool $fail): ?int
+    {
+        try {
+            return $this->poster->write($draft);
+        } catch (\Throwable $e) {
+            // A timeout may hide an order Poster did create: look for our
+            // marker before giving up, so a retry doesn't make a duplicate.
+            $incomingId = $this->recover($id);
+            if ($incomingId !== null) {
+                $this->log('poster write answered with an error but the order exists', ['order' => $id, 'incoming' => $incomingId]);
+                return $incomingId;
+            }
+            $this->log('poster write failed', ['order' => $id, 'err' => $e->getMessage()]);
+            if (!$fail) return null;
+            $this->orders->markFailed($id);
+            throw new OrderAppError('poster_unavailable', 502, $e);
+        }
     }
 
     private function resolveAddress(GuestProfile $profile, PlaceOrderRequest $req): DeliveryAddress
@@ -200,14 +285,21 @@ final class OrderPlacementService
         }, $priced->lines);
     }
 
-    /** The comment the manager and the kitchen read in Poster. */
-    private function comment(int $id, PlaceOrderRequest $req, PricedCart $priced, GuestProfile $p, int $amount, int $fee, ?\DateTimeImmutable $at): string
+    /** Second line of the Poster comment: how it is paid. */
+    private function payLine(string $mode, string $payMethod, int $amount, int $id): string
+    {
+        $money = number_format($amount, 0, '.', ' ') . ' ₫';
+        if ($payMethod === GuestOrder::PAY_QR) {
+            return 'ОПЛАЧЕНО ЗАРАНЕЕ: QR-перевод ' . $money . ', назначение ' . PaymentReference::for($id) . ' (подтверждено SePay)';
+        }
+        return 'Оплата: ' . ($mode === GuestOrder::MODE_DELIVERY ? 'наличными курьеру ' : 'на кассе ') . $money;
+    }
+
+    /** The rest of the comment the manager and the kitchen read in Poster. */
+    private function commentTail(PlaceOrderRequest $req, PricedCart $priced, GuestProfile $p, int $amount, int $fee, ?\DateTimeImmutable $at): string
     {
         $money = static fn(int $v) => number_format($v, 0, '.', ' ') . ' ₫';
-        $parts = [self::marker($id)];
-        $parts[] = $req->payMethod === GuestOrder::PAY_QR
-            ? 'Оплата: QR-перевод ' . $money($amount) . ', назначение ' . PaymentReference::for($id) . ' (сверка автоматически, бот сообщит)'
-            : 'Оплата: ' . ($req->mode === GuestOrder::MODE_DELIVERY ? 'наличными курьеру ' : 'на кассе ') . $money($amount);
+        $parts = [];
         if ($p->discountPct() > 0) {
             $parts[] = sprintf('Скидка гостя %s%% (%s) уже учтена в сумме: %s → %s',
                 rtrim(rtrim(number_format($p->discountPct(), 2, '.', ''), '0'), '.'),

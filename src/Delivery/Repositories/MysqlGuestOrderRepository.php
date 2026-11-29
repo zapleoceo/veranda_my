@@ -29,27 +29,63 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
     public function reserve(
         int $tgUserId, int $clientId, string $mode, string $payMethod, int $amountVnd, float $discountPct,
         int $deliveryFeeVnd, string $addressText, int $travelMin, array $lines, ?\DateTimeImmutable $scheduledAt,
-        \DateTimeImmutable $now,
+        \DateTimeImmutable $now, string $state = GuestOrder::STATE_CREATING, ?array $draft = null,
     ): int {
         $this->db->query(
             "INSERT INTO {$this->t()} (tg_user_id, client_id, state, mode, pay_method, amount_vnd, discount_pct,
-                delivery_fee_vnd, address_text, travel_min, lines_json, created_at, scheduled_at)
-             VALUES (?, ?, 'creating', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                delivery_fee_vnd, address_text, travel_min, lines_json, created_at, scheduled_at, draft_json)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
-                $tgUserId, $clientId, $mode, $payMethod, $amountVnd, $discountPct, $deliveryFeeVnd,
+                $tgUserId, $clientId, $state, $mode, $payMethod, $amountVnd, $discountPct, $deliveryFeeVnd,
                 mb_substr($addressText, 0, 500), $travelMin,
                 json_encode(array_map(static fn(OrderLine $l) => $l->toArray(), $lines), JSON_UNESCAPED_UNICODE),
                 $now->format('Y-m-d H:i:s'),
                 $scheduledAt?->format('Y-m-d H:i:s'),
+                $draft !== null ? json_encode($draft, JSON_UNESCAPED_UNICODE) : null,
             ]
         );
         return (int)$this->db->lastInsertId();
     }
 
+    public function draft(int $id): ?array
+    {
+        $row = $this->db->query("SELECT draft_json FROM {$this->t()} WHERE id = ?", [$id])->fetch();
+        $d = is_array($row) ? json_decode((string)($row['draft_json'] ?? ''), true) : null;
+        return is_array($d) ? $d : null;
+    }
+
+    public function markExpired(int $id): bool
+    {
+        return $this->db->query(
+            "UPDATE {$this->t()} SET state = 'expired' WHERE id = ? AND state = 'awaiting' AND paid_at IS NULL",
+            [$id]
+        )->rowCount() === 1;
+    }
+
+    public function unpaidAwaiting(\DateTimeImmutable $before): array
+    {
+        $rows = $this->db->query(
+            'SELECT ' . self::COLUMNS . " FROM {$this->t()}
+             WHERE state = 'awaiting' AND paid_at IS NULL AND created_at < ? ORDER BY id",
+            [$before->format('Y-m-d H:i:s')]
+        )->fetchAll();
+        return array_map([self::class, 'hydrate'], $rows);
+    }
+
+    public function readyToSubmit(\DateTimeImmutable $since): array
+    {
+        $rows = $this->db->query(
+            'SELECT ' . self::COLUMNS . " FROM {$this->t()}
+             WHERE state IN ('awaiting', 'expired') AND paid_at IS NOT NULL AND created_at >= ? ORDER BY id",
+            [$since->format('Y-m-d H:i:s')]
+        )->fetchAll();
+        return array_map([self::class, 'hydrate'], $rows);
+    }
+
     public function markPlaced(int $id, int $incomingOrderId): void
     {
         $this->db->query(
-            "UPDATE {$this->t()} SET state = 'placed', incoming_order_id = ?, incoming_status = 0 WHERE id = ?",
+            "UPDATE {$this->t()} SET state = 'placed', incoming_order_id = ?, incoming_status = 0 WHERE id = ? AND state IN ('creating', 'awaiting', 'expired')",
             [$incomingOrderId, $id]
         );
     }
@@ -70,7 +106,7 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
         $limit = max(1, min(100, $limit));
         $rows = $this->db->query(
             'SELECT ' . self::COLUMNS . " FROM {$this->t()}
-             WHERE tg_user_id = ? AND state = 'placed' ORDER BY id DESC LIMIT {$limit}",
+             WHERE tg_user_id = ? AND state IN ('placed', 'awaiting', 'expired') ORDER BY id DESC LIMIT {$limit}",
             [$tgUserId]
         )->fetchAll();
         return array_map([self::class, 'hydrate'], $rows);
@@ -89,8 +125,8 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
     {
         $rows = $this->db->query(
             'SELECT ' . self::COLUMNS . " FROM {$this->t()}
-             WHERE state = 'placed' AND pay_method = 'qr' AND paid_at IS NULL AND created_at >= ?
-               AND COALESCE(incoming_status, 0) <> 7
+             WHERE pay_method = 'qr' AND paid_at IS NULL AND created_at >= ?
+               AND (state IN ('awaiting', 'expired') OR (state = 'placed' AND COALESCE(incoming_status, 0) <> 7))
              ORDER BY id",
             [$since->format('Y-m-d H:i:s')]
         )->fetchAll();
@@ -212,12 +248,18 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
                 kitchen_json       TEXT NULL,
                 synced_at          DATETIME NULL,
                 notified_stage     VARCHAR(16) NOT NULL DEFAULT '',
+                draft_json         TEXT NULL,
                 UNIQUE KEY uq_tma_orders_incoming (incoming_order_id),
                 UNIQUE KEY uq_tma_orders_sepay (sepay_id),
                 KEY idx_tma_orders_user (tg_user_id, id),
                 KEY idx_tma_orders_pending (state, pay_method, paid_at, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 AUTO_INCREMENT=1001"
         );
+        // Tables created before the prepaid flow lack draft_json.
+        $cols = $this->db->query("SHOW COLUMNS FROM {$this->t()} LIKE 'draft_json'")->fetchAll();
+        if (!$cols) {
+            $this->db->getPdo()->exec("ALTER TABLE {$this->t()} ADD COLUMN draft_json TEXT NULL");
+        }
         self::$schemaReady = true;
     }
 }
