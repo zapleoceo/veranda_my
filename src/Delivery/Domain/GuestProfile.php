@@ -53,7 +53,8 @@ final class GuestProfile
 
         return new self(
             clientId:         (int)($r['client_id'] ?? 0),
-            firstName:        trim((string)($r['firstname'] ?? '')),
+            // Names of 3+ words spill into patronymic («Українці / на / Шрі-Ланці admin»).
+            firstName:        trim(trim((string)($r['firstname'] ?? '')) . ' ' . trim((string)($r['patronymic'] ?? ''))),
             lastName:         trim((string)($r['lastname'] ?? '')),
             phone:            $digits !== '' ? '+' . $digits : '',
             email:            trim((string)($r['email'] ?? '')),
@@ -79,8 +80,9 @@ final class GuestProfile
     }
 
     /**
-     * Poster splits client_name into lastname (first word) and firstname
-     * (the rest), so lastname + firstname gives back the name exactly as
+     * Poster splits client_name into lastname (first word), firstname
+     * (second) and patronymic (the rest); firstName above already carries
+     * the patronymic, so lastname + firstname gives back the name exactly as
      * it was written — by the guest in the Mini App or by staff at the till.
      */
     public function displayName(): string

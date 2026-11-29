@@ -75,6 +75,15 @@ final class DomainTest extends TestCase
         $this->assertNotNull($a->toDeliveryAddress()->point);
     }
 
+    public function test_long_poster_name_keeps_the_patronymic_part(): void
+    {
+        $p = \App\Delivery\Domain\GuestProfile::fromPoster([
+            'client_id' => 469, 'lastname' => 'Українці', 'firstname' => 'на', 'patronymic' => 'Шрі-Ланці admin', 'phone_number' => '94766056242',
+        ]);
+        $this->assertSame('Українці на Шрі-Ланці admin', $p->displayName());
+        $this->assertSame('+94766056242', $p->phone);
+    }
+
     // ── TelegramUser ─────────────────────────────────────────────
 
     public function test_telegram_user_needs_an_id(): void
