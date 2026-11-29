@@ -64,9 +64,21 @@ final class GuestOrder
         return $this->payMethod === self::PAY_QR && $this->paidAt === null;
     }
 
+    /**
+     * The manager took the order. Poster opens a check for an incoming order
+     * the moment it arrives (seen on prod: status 0 «new» with a check, shift
+     * closed), so a check alone proves nothing. Accepted = incoming status 1,
+     * or the kitchen has already got something from it.
+     */
     public function isAccepted(): bool
     {
-        return $this->transactionId !== null && $this->transactionId > 0;
+        if ($this->incomingStatus === OrderStage::INCOMING_ACCEPTED) return true;
+        foreach ($this->kitchen as $portions) {
+            foreach ((array)$portions as $p) {
+                if (is_array($p) && !empty($p['sent'])) return true;
+            }
+        }
+        return false;
     }
 
     public function itemsCount(): float

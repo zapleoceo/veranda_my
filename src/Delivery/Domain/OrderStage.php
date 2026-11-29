@@ -23,6 +23,7 @@ final class OrderStage
     public const DONE          = 'done';
     public const CANCELED      = 'canceled';
 
+    public const INCOMING_ACCEPTED = 1;
     public const INCOMING_REJECTED = 7;
     public const CHECK_CLOSED      = 2;
     public const CHECK_DELETED     = 3;

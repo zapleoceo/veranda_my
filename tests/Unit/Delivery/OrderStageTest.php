@@ -52,6 +52,22 @@ final class OrderStageTest extends TestCase
         ];
     }
 
+    public function test_check_opened_by_poster_on_arrival_is_not_acceptance(): void
+    {
+        // Prod, shift closed: incoming status 0 «new», yet Poster already opened check 34001.
+        $o = $this->order(['incoming' => 0, 'tx' => 34001, 'txStatus' => 0, 'pay' => GuestOrder::PAY_CASH]);
+        $this->assertFalse($o->isAccepted());
+        $k = KitchenProgress::compute($this->lines(), [], $o->isAccepted(), $this->now);
+        $this->assertSame(OrderStage::CONFIRMING, OrderStage::resolve($o, $k));
+    }
+
+    public function test_kitchen_activity_counts_as_accepted_even_if_status_lags(): void
+    {
+        $o = $this->order(['incoming' => 0, 'kitchen' => $this->kitchen()]);
+        $this->assertTrue($o->isAccepted());
+        $this->assertTrue($this->order(['incoming' => 1, 'kitchen' => []])->isAccepted());
+    }
+
     public function test_dish_progress_from_kitchen_events(): void
     {
         $k = KitchenProgress::compute($this->lines(), $this->kitchen(), true, $this->now);
