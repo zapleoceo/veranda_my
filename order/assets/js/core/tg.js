@@ -46,6 +46,38 @@ export const tg = {
         else window.open(url, '_blank', 'noopener');
     },
 
+    /**
+     * Current position: Telegram's LocationManager (Bot API 8.0+), else the
+     * webview's geolocation. Resolves {lat, lng} or {error:'denied'|'unavailable'}.
+     */
+    location() {
+        const viaBrowser = () => new Promise((resolve) => {
+            if (!navigator.geolocation) { resolve({ error: 'unavailable' }); return; }
+            navigator.geolocation.getCurrentPosition(
+                (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+                (e) => resolve({ error: e && e.code === 1 ? 'denied' : 'unavailable' }),
+                { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 },
+            );
+        });
+        const LM = W && W.LocationManager;
+        if (!native || !LM || !W.isVersionAtLeast || !W.isVersionAtLeast('8.0')) return viaBrowser();
+        return new Promise((resolve) => {
+            const ask = () => {
+                if (!LM.isLocationAvailable) { viaBrowser().then(resolve); return; }
+                LM.getLocation((d) => {
+                    if (d && typeof d.latitude === 'number') resolve({ lat: d.latitude, lng: d.longitude });
+                    else resolve({ error: 'denied', settings: !!LM.isAccessRequested && !LM.isAccessGranted });
+                });
+            };
+            try { if (LM.isInited) ask(); else LM.init(ask); } catch (_) { viaBrowser().then(resolve); }
+        });
+    },
+
+    /** Telegram's own location settings for this bot (after a refusal). */
+    openLocationSettings() {
+        try { W.LocationManager.openSettings(); } catch (_) { /* ignore */ }
+    },
+
     close() {
         try { if (W && W.close) W.close(); } catch (_) { /* ignore */ }
     },

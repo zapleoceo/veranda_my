@@ -174,7 +174,17 @@ export function openMode(ctx, after) {
 
 function openNewAddress(ctx, after) {
     const prev = store.checkout.newAddress || {};
+    // A map point (from GPS or a Google Maps link) is what the courier and
+    // the delivery fee use; the text line stays editable for people.
+    let pin = prev.lat != null && prev.lng != null ? { lat: prev.lat, lng: prev.lng } : null;
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('newAddress'))}</h2>
+        <div class="loc-row">
+            <button class="btn primary" type="button" id="naHere">${icon.pin || ''}<span>${esc(t('locHere'))}</span></button>
+            <button class="btn ghost" type="button" id="naLink">${esc(t('locLink'))}</button>
+        </div>
+        <div class="field" id="naLinkBox" hidden><label for="naLinkIn">${esc(t('locLinkLabel'))}</label>
+            <input id="naLinkIn" inputmode="url" autocomplete="off" placeholder="https://maps.app.goo.gl/…"></div>
+        <p class="muted small" id="naPin" ${pin ? '' : 'hidden'}>${esc(t('locPinned'))}</p>
         <div class="field"><label for="naLine">${esc(t('street'))}</label>
             <input id="naLine" value="${esc(prev.address || '')}" autocomplete="street-address" maxlength="160" placeholder="Tran Phu 86, Nha Trang"></div>
         <div class="field"><label for="naApt">${esc(t('apartment'))}</label>
@@ -183,6 +193,56 @@ function openNewAddress(ctx, after) {
             <input id="naNote" value="${esc(prev.note || '')}" maxlength="120" placeholder="${esc(t('howToFindHint'))}"></div>
         <p class="muted small">${esc(t('addressSavedNote'))}</p>
         <button class="btn primary block" type="button" id="naSave">${esc(t('saveAddress'))}</button>`, { onClose: after });
+    const line = sheet.querySelector('#naLine');
+    const pinNote = sheet.querySelector('#naPin');
+    const setPin = (loc) => {
+        pin = { lat: loc.lat, lng: loc.lng };
+        line.value = loc.address || line.value;
+        pinNote.textContent = t(loc.exact === false ? 'locApprox' : 'locPinned');
+        pinNote.hidden = false;
+        if (loc.exact === false) sheet.querySelector('#naApt').focus();
+        tg.haptic('success');
+    };
+    const locate = async (btn, payload) => {
+        btn.disabled = true; btn.classList.add('loading');
+        try { setPin((await api.locate(payload)).location); return true; }
+        catch (e) { ctx.toast(errorText(e.code || 'internal'), 'error'); return false; }
+        finally { btn.disabled = false; btn.classList.remove('loading'); }
+    };
+    sheet.querySelector('#naHere').addEventListener('click', async (e) => {
+        const btn = e.currentTarget;
+        btn.disabled = true; btn.classList.add('loading');
+        const here = await tg.location();
+        btn.disabled = false; btn.classList.remove('loading');
+        if (here.error) {
+            ctx.toast(t(here.error === 'denied' ? 'locDenied' : 'locUnavailable'), 'error');
+            if (here.settings) tg.openLocationSettings();
+            return;
+        }
+        locate(btn, { lat: here.lat, lng: here.lng });
+    });
+    const linkBox = sheet.querySelector('#naLinkBox');
+    const linkIn = sheet.querySelector('#naLinkIn');
+    sheet.querySelector('#naLink').addEventListener('click', async () => {
+        linkBox.hidden = false;
+        // One tap when the link is already copied (most guests come from the Maps share button).
+        try {
+            const clip = navigator.clipboard && await navigator.clipboard.readText();
+            if (clip && /https?:\/\/\S*(goo\.gl|google\.)/i.test(clip)) { linkIn.value = clip.trim(); }
+        } catch (_) { /* clipboard not allowed: the guest pastes by hand */ }
+        if (linkIn.value) linkIn.dispatchEvent(new Event('change')); else linkIn.focus();
+    });
+    const tryLink = async (text) => {
+        if (!/https?:\/\//i.test(text)) return;
+        if (await locate(linkIn, { link: text })) { linkBox.hidden = true; linkIn.value = ''; }
+    };
+    linkIn.addEventListener('change', () => tryLink(linkIn.value.trim()));
+    linkIn.addEventListener('paste', () => setTimeout(() => tryLink(linkIn.value.trim()), 0));
+    // A link pasted straight into the street field works too.
+    line.addEventListener('paste', () => setTimeout(() => {
+        if (/https?:\/\/\S*(goo\.gl|google\.)/i.test(line.value)) { const v = line.value.trim(); line.value = ''; locate(line, { link: v }); }
+    }, 0));
+
     sheet.querySelector('#naSave').addEventListener('click', () => {
         const address = sheet.querySelector('#naLine').value.trim();
         if (address.length < 4) {
@@ -194,6 +254,7 @@ function openNewAddress(ctx, after) {
             address,
             apartment: sheet.querySelector('#naApt').value.trim(),
             note: sheet.querySelector('#naNote').value.trim(),
+            ...(pin ? { lat: pin.lat, lng: pin.lng } : {}),
         };
         store.checkout.addressId = null;
         store.checkout.mode = 'delivery';

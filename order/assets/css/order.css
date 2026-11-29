@@ -299,3 +299,9 @@ p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
     .scrim, .sheet, .toast, .dot, .sk::after, .btn.loading::after { animation: none; }
 }
+
+/* New address: location from GPS or a Google Maps link */
+.loc-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0 12px; }
+.loc-row .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 10px; font-size: 14px; }
+.loc-row .btn svg { flex: none; }
+#naPin { color: var(--ok, #34c759); margin: -4px 0 10px; }

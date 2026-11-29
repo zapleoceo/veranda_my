@@ -380,6 +380,7 @@ $app->group('/order/api', function (RouteCollectorProxy $api) {
     $api->post('/contact',           [\App\Delivery\Http\OrderApiController::class, 'contact']);
     $api->get('/menu',               [\App\Delivery\Http\OrderApiController::class, 'menu']);
     $api->post('/quote',             [\App\Delivery\Http\OrderApiController::class, 'quote']);
+    $api->post('/locate',            [\App\Delivery\Http\OrderApiController::class, 'locate']);
     $api->get('/orders',             [\App\Delivery\Http\OrderApiController::class, 'index']);
     $api->post('/orders',            [\App\Delivery\Http\OrderApiController::class, 'create']);
     $api->get('/orders/{id:[0-9]+}', [\App\Delivery\Http\OrderApiController::class, 'show']);

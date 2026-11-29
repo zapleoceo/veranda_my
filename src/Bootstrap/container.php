@@ -790,6 +790,10 @@ return [
             $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
             new \App\Delivery\Infrastructure\FileRateLimiter(Config::privateDir('cache')),
+            new \App\Delivery\Services\LocationService(
+                $c->get(\App\OnlineOrder\Contracts\GeocoderInterface::class),
+                new \App\Delivery\Infrastructure\GoogleLinkExpander(),
+            ),
         ),
     \App\Delivery\Http\OrderPageController::class => fn($c) =>
         new \App\Delivery\Http\OrderPageController(
