@@ -694,6 +694,7 @@ return [
     \App\Delivery\Infrastructure\OrderAppConfig::class => fn($c) =>
         new \App\Delivery\Infrastructure\OrderAppConfig(
             $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class),
+            $c->get(\App\Delivery\Infrastructure\DeliveryRules::class),
         ),
     \App\Delivery\Infrastructure\InitDataValidator::class => function ($c) {
         $cfg = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class);
@@ -781,18 +782,29 @@ return [
             $c->get(\App\Delivery\Services\GuestPaymentService::class),
             $c->get(\App\Delivery\Services\StageNotifier::class),
         ),
+    // Mini App delivery: the owner's zone, flat fee and cash limit (/admin/payments).
+    \App\Delivery\Infrastructure\DeliveryRules::class => fn($c) =>
+        new \App\Delivery\Infrastructure\DeliveryRules(fn() => $c->get(Database::class)),
+    'tma.quotes' => fn($c) =>
+        new \App\OnlineOrder\Services\DeliveryQuoteService(
+            $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class),
+            $c->get(\App\OnlineOrder\Contracts\GeocoderInterface::class),
+            $c->get(\App\OnlineOrder\Contracts\DeliveryQuoteProviderInterface::class),
+            $c->get(\App\Delivery\Infrastructure\DeliveryRules::class),
+        ),
     \App\Delivery\Services\OrderPlacementService::class => fn($c) =>
         new \App\Delivery\Services\OrderPlacementService(
             $c->get(\App\Delivery\Services\GuestAccountService::class),
             $c->get(\App\Delivery\Services\GuestMenuService::class),
             new \App\Order\Services\CartPricer(),
-            $c->get(\App\OnlineOrder\Services\DeliveryQuoteService::class),
+            $c->get('tma.quotes'),
             $c->get(\App\OnlineOrder\Contracts\IncomingOrderWriterInterface::class),
             $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
             $c->get(\App\Delivery\Services\StageNotifier::class),
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
             $c->get(\App\Delivery\Contracts\PosterOrderFeedInterface::class),
             $c->get(\App\Delivery\Services\LocationService::class),
+            $c->get(\App\Delivery\Infrastructure\DeliveryRules::class),
         ),
     \App\Delivery\Services\OrderHistoryService::class => fn($c) =>
         new \App\Delivery\Services\OrderHistoryService(
@@ -805,7 +817,7 @@ return [
         new \App\Delivery\Http\OrderApiController(
             $c->get(\App\Delivery\Services\GuestAccountService::class),
             $c->get(\App\Delivery\Services\GuestMenuService::class),
-            $c->get(\App\OnlineOrder\Services\DeliveryQuoteService::class),
+            $c->get('tma.quotes'),
             $c->get(\App\Delivery\Services\OrderPlacementService::class),
             $c->get(\App\Delivery\Services\OrderTrackingService::class),
             $c->get(\App\Delivery\Services\OrderHistoryService::class),

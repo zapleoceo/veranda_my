@@ -47,6 +47,8 @@ final class OrderPlacementService
         private readonly OrderAppConfig                $config,
         private readonly ?PosterOrderFeedInterface     $feed = null,
         private readonly ?LocationService              $locations = null,
+        /** Owner's rules (/admin/payments): flat fee, free threshold, cash limit. */
+        private readonly ?\App\Delivery\Infrastructure\DeliveryRules $rules = null,
     ) {}
 
     /** First line of the Poster comment; also how a lost create is found again. */
@@ -72,7 +74,7 @@ final class OrderPlacementService
         if ($req->mode === GuestOrder::MODE_PICKUP && !$this->config->pickupEnabled()) {
             throw new OrderAppError('pickup_disabled');
         }
-        if ($req->payMethod === GuestOrder::PAY_CASH && !$this->config->cashEnabled()) {
+        if ($req->payMethod === GuestOrder::PAY_CASH && $this->rules === null && !$this->config->cashEnabled()) {
             throw new OrderAppError('cash_disabled');
         }
         if ($req->payMethod === GuestOrder::PAY_QR && !$this->config->shop->isPaymentConfigured()) {
@@ -104,17 +106,6 @@ final class OrderPlacementService
         $discountPct = $profile->discountPct();
         $amount = $priced->totalAfterDiscountVnd($discountPct);
 
-        // ── Deposit: the balance on the Poster card, minus deposit orders
-        // the cashier hasn't closed yet (Poster debits only at closing).
-        // Nothing is debited here: the cashier closes the check with the
-        // deposit, so the write-off is tied to the check as at the till.
-        $depositLeft = 0;
-        if ($req->payMethod === GuestOrder::PAY_DEPOSIT) {
-            if (!$this->config->depositEnabled()) throw new OrderAppError('deposit_disabled');
-            $depositLeft = max(0, $profile->depositVnd) - $this->orders->depositInFlight($profile->clientId, $now->modify('-2 days'));
-            if ($amount > $depositLeft) throw new OrderAppError('deposit_insufficient');
-        }
-
         // ── Where it goes ───────────────────────────────────────────
         $address = null; $feeVnd = 0; $travelMin = 0;
         if ($req->mode === GuestOrder::MODE_DELIVERY) {
@@ -135,10 +126,31 @@ final class OrderPlacementService
             if ($q['point'] !== null && $address->point === null) {
                 $address = new DeliveryAddress($address->text, $q['point'], $address->apartment, $address->note);
             }
-            $feeVnd    = $quote->available ? $quote->feeVnd : 0;
+            // Owner's flat fee, free from the threshold (food after discount).
+            $feeVnd    = $quote->available ? ($this->rules?->feeFor($amount) ?? $quote->feeVnd) : 0;
             $travelMin = $quote->etaMinutes
                 ?? ($quote->distanceKm !== null ? (int)round($quote->distanceKm * 3.2 + 4) : 20);
         }
+
+        // What the guest pays: food + delivery.
+        $payable = $amount + $feeVnd;
+
+        // Cash only below the limit; from it the order is prepaid in full.
+        if ($req->payMethod === GuestOrder::PAY_CASH && $this->rules !== null && !$this->rules->cashAllowedFor($payable)) {
+            throw new OrderAppError($this->rules->cashEnabled() ? 'cash_limit' : 'cash_disabled');
+        }
+
+        // ── Deposit: the balance on the Poster card, minus deposit orders
+        // the cashier hasn't closed yet (Poster debits only at closing).
+        // Nothing is debited here: the cashier closes the check with the
+        // deposit, so the write-off is tied to the check as at the till.
+        $depositLeft = 0;
+        if ($req->payMethod === GuestOrder::PAY_DEPOSIT) {
+            if (!$this->config->depositEnabled()) throw new OrderAppError('deposit_disabled');
+            $depositLeft = max(0, $profile->depositVnd) - $this->orders->depositInFlight($profile->clientId, $now->modify('-2 days'));
+            if ($payable > $depositLeft) throw new OrderAppError('deposit_insufficient');
+        }
+
 
         $lines = array_map(fn(PricedLine $l) => $this->snapshot($l), $priced->lines);
         $serviceMode = $req->mode === GuestOrder::MODE_DELIVERY ? IncomingOrderDraft::MODE_DELIVERY : IncomingOrderDraft::MODE_PICKUP;
@@ -197,7 +209,7 @@ final class OrderPlacementService
             lastName:         '',
             serviceMode:      $serviceMode,
             lines:            $priced->cartLines(),
-            comment:          self::marker($id) . "\n" . $this->payLine($req->mode, $req->payMethod, $amount, $id, $depositLeft) . "\n" . $tail,
+            comment:          self::marker($id) . "\n" . $this->payLine($req->mode, $req->payMethod, $payable, $id, $depositLeft) . "\n" . $tail,
             address:          $address,
             deliveryPriceVnd: $feeVnd,
             clientId:         $profile->clientId,
@@ -237,12 +249,12 @@ final class OrderPlacementService
             lastName:         '',
             serviceMode:      (int)($d['service_mode'] ?? IncomingOrderDraft::MODE_PICKUP),
             lines:            array_map([CartLine::class, 'fromInput'], (array)($d['cart'] ?? [])),
-            comment:          self::marker($o->id) . "\n" . $this->payLine($o->mode, GuestOrder::PAY_QR, $o->amountVnd, $o->id) . "\n" . (string)($d['comment_tail'] ?? ''),
+            comment:          self::marker($o->id) . "\n" . $this->payLine($o->mode, GuestOrder::PAY_QR, $o->payableVnd(), $o->id) . "\n" . (string)($d['comment_tail'] ?? ''),
             address:          $address,
             deliveryPriceVnd: $o->deliveryFeeVnd,
             clientId:         $o->clientId,
             deliveryTime:     $o->scheduledAt,
-            prepaidVnd:       $o->amountVnd,
+            prepaidVnd:       $o->payableVnd(),
         ), false);
         if ($incomingId === null) return null;
 
@@ -338,7 +350,9 @@ final class OrderPlacementService
                 $money($priced->totalVnd()), $money($amount));
         }
         if ($req->mode === GuestOrder::MODE_DELIVERY) {
-            $parts[] = 'Доставка: ' . ($fee > 0 ? $money($fee) . ' — гость платит курьеру' : 'стоимость уточнить с гостем');
+            $parts[] = $this->rules !== null
+                ? 'Доставка: ' . ($fee > 0 ? $money($fee) . ' (в сумме заказа)' : 'бесплатно')
+                : 'Доставка: ' . ($fee > 0 ? $money($fee) . ' — гость платит курьеру' : 'стоимость уточнить с гостем');
             if ($point !== null) {
                 // The courier navigates by these numbers, not by the text.
                 $m = \App\Delivery\Domain\MapLinks::for($point->lat, $point->lng);

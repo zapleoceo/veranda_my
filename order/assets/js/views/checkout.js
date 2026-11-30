@@ -16,7 +16,7 @@ import { t, errorText } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 import { lineSum, lineLabel } from '../core/cart.js';
 import { openLogin } from './login.js';
-import { mountPicker, openOnMap } from '../core/map.js';
+import { mountPicker, openOnMap, inZone } from '../core/map.js';
 
 let submitting = false;
 
@@ -31,18 +31,20 @@ export function renderCheckout(root, ctx) {
     }
 
     const tot = store.totals();
-    // Deposit on the Poster card: the server checks it again (minus open deposit checks).
     const deposit = Number(store.profile?.deposit_vnd) || 0;
-    // A deposit choice remembered from an earlier order that this cart has
-    // outgrown: quietly back to QR (or cash) instead of a standing error.
-    if (c.pay === 'wallet' && tot.total > deposit) {
-        c.pay = s.qr || !s.cash ? 'qr' : 'cash';
-        store.save();
-    }
     const addr =(store.profile?.addresses || []).find((a) => a.id === c.addressId);
     const newAddr = !addr && c.newAddress ? c.newAddress : null;
     ensureQuote(ctx);
     const q = store.quote && store.quote.key === store.addressKey() ? store.quote : null;
+    // Owner's rules: flat fee, free from a threshold, all in one total.
+    const fee = deliveryFee(c, q, tot.total);
+    const payable = tot.total + (fee || 0);
+    // A remembered choice this order no longer fits (deposit too small, cash
+    // over the limit) quietly goes back to QR instead of a standing error.
+    if ((c.pay === 'wallet' && payable > deposit) || (c.pay === 'cash' && !cashFits(payable))) {
+        c.pay = s.qr || !s.cash ? 'qr' : 'cash';
+        store.save();
+    }
 
     const lines = store.cart.map((l, i) => {
         const p = store.product(l.product_id);
@@ -63,9 +65,12 @@ export function renderCheckout(root, ctx) {
                 ? `<b>${esc(newAddr.label || newAddr.address)}</b><span>${esc([newAddr.label ? newAddr.address : '', newAddr.apartment, newAddr.note].filter(Boolean).join(' · ') || t('newAddress'))}</span>`
                 : `<b class="accent">${esc(t('addAddress'))}</b>`;
 
+    const rules = s.delivery || null;
+    const toFree = rules && fee > 0 && rules.free_from_vnd > 0 ? rules.free_from_vnd - tot.total : 0;
     const quoteLine = c.mode !== 'delivery' || (!addr && !newAddr) ? ''
         : !q || q.loading ? `<div class="between muted"><span>${esc(t('deliveryFee'))}</span><span>${esc(t('calculating'))}</span></div>`
-        : q.available ? `<div class="between"><span>${esc(t('deliveryFee'))}</span><span class="num">${vnd(q.fee_vnd)} · ${esc(t('toCourier'))}</span></div>`
+        : q.available ? `<div class="between"><span>${esc(t('deliveryFee'))}</span><span class="num${fee === 0 ? ' ok' : ''}">${fee === 0 ? esc(t('free')) : vnd(fee)}</span></div>`
+            + (toFree > 0 ? `<div class="small muted free-hint">${esc(t('toFreeDelivery', { sum: vnd(toFree) }))}</div>` : '')
         : q.reason === 'out_of_zone' ? `<div class="between bad"><span>${esc(t('deliveryFee'))}</span><span>${esc(t('outOfZone'))}</span></div>`
         : q.reason === 'geocode_failed' ? `<div class="between bad"><span>${esc(t('deliveryFee'))}</span><span>${esc(t('addressNotFound'))}</span></div>`
         : `<div class="between muted"><span>${esc(t('deliveryFee'))}</span><span>${esc(t('feeByManager'))}</span></div>`;
@@ -74,13 +79,13 @@ export function renderCheckout(root, ctx) {
         ['mode', c.mode === 'pickup' ? t('pickup') : t('delivery'), whereHtml],
         ['time', t('when'), c.time === 'asap'
             ? `<b>${esc(t('asap'))}</b><span>${esc(t('asapHint'))}</span>`
-            : `<b>${esc(t('atTime', { time: c.time }))}</b><span>${esc(t('today'))}</span>`],
+            : `<b>${esc(t('atTime', { time: c.time }))}</b><span>${esc(t(isTomorrow(c.time) ? 'tomorrow' : 'today'))}</span>`],
         ['pay', t('payment'), c.pay === 'qr'
             ? `<b>${esc(t('payQr'))}</b><span>${esc(t('payQrHint'))}</span>`
             : c.pay === 'wallet'
                 ? `<b>${esc(t('payDeposit'))}</b><span>${esc(t('payDepositHint', { sum: vnd(deposit) }))}</span>`
                 : `<b>${esc(c.mode === 'delivery' ? t('payCashCourier') : t('payCashTill'))}</b><span>${esc(t('payCashHint'))}</span>`],
-        ['comment', t('wishes'), c.comment ? `<b class="normal">${esc(c.comment)}</b>` : `<span>${esc(t('wishesHint'))}</span>`],
+        ['comment', t('wishes'), c.comment ? `<b class="normal">${esc(c.comment)}</b>` : `<span>${esc(t(c.pay === 'cash' ? 'changeHint' : 'wishesHint'))}</span>`],
     ];
 
     const min = Number(s.min_order_vnd) || 0;
@@ -94,10 +99,9 @@ export function renderCheckout(root, ctx) {
             ${tot.discount > 0 ? `<div class="between ok"><span>${esc(t('guestDiscount', { pct: pct(store.discountPct()) }))}</span><span class="num">−${vnd(tot.discount)}</span></div>`
                 : store.profile ? '' : `<div class="between"><span class="muted">${esc(t('guestDiscountShort'))}</span><button class="link small" type="button" data-act="login">${esc(t('loginCheck'))}</button></div>`}
             ${quoteLine}
-            <div class="between grand"><span>${esc(c.mode === 'delivery' ? t('totalFood') : t('total'))}</span><span class="num">${vnd(tot.total)}</span></div>
+            <div class="between grand"><span>${esc(t('total'))}</span><span class="num">${vnd(payable)}</span></div>
         </div>
-        ${belowMin ? `<p class="note bad">${esc(t('minOrder', { sum: vnd(min) }))}</p>` : ''}
-        ${c.mode === 'delivery' ? `<p class="note">${esc(t('deliveryNote'))}</p>` : ''}`;
+        ${belowMin ? `<p class="note bad">${esc(t('minOrder', { sum: vnd(min) }))}</p>` : ''}`;
 
     if (submitting) tg.mainButton(t('sending'), () => {}, { active: false, progress: true });
     else if (!store.profile) tg.mainButton(t('loginContinue'), () => openLogin(ctx, { then: () => ctx.rerender() }));
@@ -107,7 +111,30 @@ export function renderCheckout(root, ctx) {
     // No pay button until the new address is checked, and none for an address nobody can find.
     else if (c.mode === 'delivery' && (!q || q.loading)) tg.mainButton(t('calculating'), () => {}, { active: false, progress: true });
     else if (c.mode === 'delivery' && q && !q.available && q.reason === 'geocode_failed') tg.mainButton(t('fixAddress'), () => openMode(ctx, () => ctx.rerender()), { active: true });
-    else tg.mainButton(`${c.pay === 'qr' ? t('pay') : t('placeOrder')} · ${vnd(tot.total)}`, () => submit(ctx));
+    else tg.mainButton(`${c.pay === 'qr' ? t('pay') : t('placeOrder')} · ${vnd(payable)}`, () => submit(ctx));
+}
+
+/** Delivery price by the owner's rules; null when unknown (pickup → 0). */
+function deliveryFee(c, q, foodVnd) {
+    if (c.mode !== 'delivery') return 0;
+    const r = store.settings.delivery;
+    if (!q || q.loading || !q.available) return null;
+    if (!r) return q.fee_vnd || 0;
+    return r.free_from_vnd > 0 && foodVnd >= r.free_from_vnd ? 0 : r.fee_vnd;
+}
+
+/** Cash at delivery / at the till only below the owner's limit. */
+function cashFits(payable) {
+    const r = store.settings.delivery;
+    return !r || !(r.cash_max_vnd > 0) || payable < r.cash_max_vnd;
+}
+
+/** What the guest will pay for the current checkout (food + delivery). */
+function currentPayable() {
+    const c = store.checkout;
+    const q = store.quote && store.quote.key === store.addressKey() ? store.quote : null;
+    const food = store.totals().total;
+    return food + (deliveryFee(c, q, food) || 0);
 }
 
 /** Fetch a delivery quote when the address changed (debounced by key). */
@@ -244,7 +271,8 @@ export function openNewAddress(ctx, after) {
         if (line.value.trim() === '' || autoText) { line.value = address; autoText = true; }
     };
 
-    mountPicker(sheet.querySelector('#naMap'), { lat: start.lat, lng: start.lng, zoom: pin ? 17 : 15 })
+    const zone = store.settings.delivery?.zone || null;
+    mountPicker(sheet.querySelector('#naMap'), { lat: start.lat, lng: start.lng, zoom: pin ? 17 : 15, zone, fit: !pin && prev.lat == null })
         .then((p) => {
             picker = p;
             if (!sheet.isConnected) { p.destroy(); return; }
@@ -351,7 +379,15 @@ export function openNewAddress(ctx, after) {
 
     confirmBtn.addEventListener('click', async () => {
         if (!picker) { ctx.toast(t('mapUnavailable'), 'error'); return; }
-        pin = picker.center();
+        const c = picker.center();
+        // Outside the drawn zone: say so right here, not at payment.
+        if (!inZone(zone, c.lat, c.lng)) {
+            hint.textContent = t('outOfZone') + ' — ' + t('zoneHint').toLowerCase();
+            tg.haptic('warning');
+            ctx.toast(t('outOfZone'), 'error');
+            return;
+        }
+        pin = c;
         showConfirmed();
         hint.textContent = t('mapHint');
         tg.haptic('success');
@@ -399,35 +435,61 @@ export function openNewAddress(ctx, after) {
     });
 }
 
+/** Now in Nha Trang as minutes since midnight. */
+function nowMinVn() {
+    const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));
+    return now.getHours() * 60 + now.getMinutes();
+}
+const isTomorrow = (time) => { const [h, m] = String(time).split(':').map(Number); return h * 60 + m <= nowMinVn(); };
+const hhmm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+/**
+ * «When»: as soon as possible, or a time the guest picks — not earlier than
+ * an hour from now (the server checks the same). A time already past today
+ * means tomorrow, and the sheet says so.
+ */
 function openTime(ctx) {
     const c = store.checkout;
-    const lead = Number(store.settings.min_lead_min) || 40;
-    const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Ho_Chi_Minh' }));
-    const first = Math.ceil((now.getHours() * 60 + now.getMinutes() + lead) / 30) * 30;
-    const slots = [];
-    for (let m = first; m < 23 * 60 && slots.length < 12; m += 30) {
-        slots.push(String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'));
-    }
+    const lead = Number(store.settings.min_lead_min) || 60;
+    const earliest = Math.ceil((nowMinVn() + lead) / 5) * 5;
+    const picked = c.time !== 'asap' ? c.time : hhmm(Math.ceil(earliest / 15) * 15);
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('when'))}</h2>
         <label class="opt"><input type="radio" name="t" value="asap" ${c.time === 'asap' ? 'checked' : ''}>
             <span class="grow">${esc(t('asap'))}<small>${esc(t('asapLong'))}</small></span></label>
-        ${slots.length ? `<div class="eyebrow">${esc(t('toTimeToday'))}</div>
-        <div class="slots">${slots.map((x) => `<button class="slot num" type="button" data-slot="${x}" aria-pressed="${c.time === x}">${x}</button>`).join('')}</div>` : ''}
+        <label class="opt"><input type="radio" name="t" value="at" ${c.time !== 'asap' ? 'checked' : ''}>
+            <span class="grow">${esc(t('atChosenTime'))}<small>${esc(t('earliestAt', { time: hhmm(earliest) }))}</small></span>
+            <input class="time-in num" type="time" id="tAt" value="${esc(picked)}" step="300" aria-label="${esc(t('atChosenTime'))}"></label>
+        <p class="small muted" id="tNote"></p>
         <button class="btn primary block" type="button" id="tDone">${esc(t('done'))}</button>`, { onClose: () => ctx.rerender() });
+    const at = sheet.querySelector('#tAt');
+    const note = sheet.querySelector('#tNote');
+    const check = () => {
+        const [h, m] = (at.value || '').split(':').map(Number);
+        if (Number.isNaN(h)) { note.textContent = ''; return false; }
+        const v = h * 60 + m;
+        // Earlier than now today = tomorrow; between now and the lead = too soon.
+        const now = nowMinVn();
+        const tomorrow = v <= now;
+        const soon = !tomorrow && v < earliest;
+        note.textContent = soon ? t('timeTooSoon', { time: hhmm(earliest) }) : tomorrow ? t('timeTomorrow', { time: at.value }) : '';
+        note.classList.toggle('bad', soon);
+        return !soon;
+    };
     sheet.addEventListener('change', (e) => {
-        if (e.target.name !== 't') return;
-        c.time = 'asap';
-        sheet.querySelectorAll('.slot').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+        if (e.target.name === 't' && e.target.value === 'asap') c.time = 'asap';
+        if (e.target.name === 't' && e.target.value === 'at') { at.focus(); at.showPicker?.(); }
     });
-    sheet.querySelector('.slots')?.addEventListener('click', (e) => {
-        const b = e.target.closest('.slot');
-        if (!b) return;
-        c.time = b.dataset.slot;
-        sheet.querySelectorAll('.slot').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
-        sheet.querySelector('input[name=t]').checked = false;
-        tg.haptic('select');
+    at.addEventListener('focus', () => { sheet.querySelector('input[name=t][value=at]').checked = true; });
+    at.addEventListener('input', check);
+    check();
+    sheet.querySelector('#tDone').addEventListener('click', () => {
+        if (sheet.querySelector('input[name=t][value=at]').checked) {
+            if (!check()) { tg.haptic('warning'); return; }
+            c.time = at.value;
+        } else c.time = 'asap';
+        store.save();
+        closeSheet();
     });
-    sheet.querySelector('#tDone').addEventListener('click', () => { store.save(); closeSheet(); });
 }
 
 function openPay(ctx) {
@@ -435,10 +497,16 @@ function openPay(ctx) {
     const s = store.settings;
     const opts = [];
     if (s.qr) opts.push(['qr', t('payQr'), t('payQrLong')]);
-    if (s.cash) opts.push(['cash', c.mode === 'delivery' ? t('payCashCourier') : t('payCashTill'), t('payCashHint')]);
+    const payable = currentPayable();
+    // Cash below the limit only; above it the option stays visible but greyed, with the reason.
+    if (s.cash) {
+        const fits = cashFits(payable);
+        const lim = s.delivery?.cash_max_vnd || 0;
+        opts.push(['cash', c.mode === 'delivery' ? t('payCashCourier') : t('payCashTill'), fits ? t('payCashHint') : t('cashOnlyUpTo', { sum: vnd(lim) }), !fits]);
+    }
     const deposit = Number(store.profile?.deposit_vnd) || 0;
     if (s.deposit && deposit > 0) {
-        const short = Math.max(0, store.totals().total - deposit);
+        const short = Math.max(0, payable - deposit);
         opts.push(['wallet', t('payDeposit'), short > 0
             ? `${t('payDepositHint', { sum: vnd(deposit) })} · ${t('payDepositLess')}`
             : `${t('payDepositHint', { sum: vnd(deposit) })} · ${t('depositNote')}`, short > 0]);
@@ -453,7 +521,7 @@ function openPay(ctx) {
 
 function openComment(ctx) {
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('wishesTitle'))}</h2>
-        <textarea id="cmt" rows="3" maxlength="400" placeholder="${esc(t('wishesHint'))}">${esc(store.checkout.comment)}</textarea>
+        <textarea id="cmt" rows="3" maxlength="400" placeholder="${esc(t(store.checkout.pay === 'cash' ? 'changeHint' : 'wishesHint'))}">${esc(store.checkout.comment)}</textarea>
         <button class="btn primary block" type="button" id="cDone">${esc(t('done'))}</button>`, { onClose: () => ctx.rerender() });
     sheet.querySelector('#cDone').addEventListener('click', () => {
         store.checkout.comment = sheet.querySelector('#cmt').value.trim();

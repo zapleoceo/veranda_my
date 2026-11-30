@@ -45,6 +45,8 @@ final class VietQrPaymentProvider implements PaymentQrProviderInterface
 
         return [
             'qr_url'       => $qrUrl,
+            // Bare code for the Mini App to frame in its own style.
+            'qr_plain_url' => preg_replace('#-[a-z0-9_]+\.png\?#', '-qr_only.png?', $qrUrl, 1),
             'account'      => $this->config->vietQrAccountNo(),
             'bank'         => $this->config->vietQrBankBin(),
             'account_name' => $this->config->vietQrAccountName(),

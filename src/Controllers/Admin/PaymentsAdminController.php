@@ -25,6 +25,7 @@ final class PaymentsAdminController
         private readonly PaymentAccountSourceInterface $accounts,
         private readonly StaffNotifySettings           $staff,
         private readonly OrderAppConfig                $config,
+        private readonly ?\App\Delivery\Infrastructure\DeliveryRules $rules = null,
     ) {}
 
     public function index(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -38,6 +39,8 @@ final class PaymentsAdminController
             $body = (array)($request->getParsedBody() ?? []);
             if (!Csrf::verify((string)($body['csrf_token'] ?? ''))) {
                 $flash['err'] = 'Сессия устарела — обновите страницу и сохраните ещё раз.';
+            } elseif (($body['form'] ?? '') === 'delivery') {
+                $this->saveDelivery($body, $flash);
             } elseif (($body['form'] ?? '') === 'staff') {
                 $staffForm = $this->saveStaff($body, $flash);
             } else {
@@ -58,6 +61,9 @@ final class PaymentsAdminController
             'title'   => $this->staff->chatTitle(),
             'input'   => $staffForm['input'] ?? self::targetText($this->staff->chatId(), $this->staff->threadId()),
         ];
+
+        $delivery = $this->rules?->frontend();
+        $deliveryCash = $this->rules?->cashEnabled() ?? false;
 
         ob_start();
         require __DIR__ . '/../../Views/admin/payments.php';
@@ -94,6 +100,29 @@ final class PaymentsAdminController
     }
 
     /** Checks the bot can see the group, saves, optionally sends a test message. */
+    /** Fee, free threshold, cash limit, the zone polygon and the restaurant point. */
+    private function saveDelivery(array $body, array &$flash): void
+    {
+        if ($this->rules === null) return;
+        $money = static fn($v) => max(0, (int)preg_replace('/\D+/', '', (string)$v));
+        $zone = \App\Delivery\Domain\DeliveryZone::fromArray(json_decode((string)($body['zone'] ?? ''), true));
+        if (($body['zone'] ?? '') !== '' && $zone === null) {
+            $flash['err'] = 'Зона не сохранена: нужно от 3 до 500 точек.';
+            return;
+        }
+        $rest = json_decode((string)($body['restaurant'] ?? ''), true);
+        $point = is_array($rest) && is_numeric($rest[0] ?? null) && is_numeric($rest[1] ?? null)
+            ? new \App\OnlineOrder\Domain\GeoPoint((float)$rest[0], (float)$rest[1]) : null;
+        try {
+            $this->rules->save($money($body['fee'] ?? 0), $money($body['free_from'] ?? 0), $money($body['cash_max'] ?? 0),
+                !empty($body['cash_enabled']), $zone, $point);
+            $flash['ok'] = 'Правила доставки сохранены.';
+        } catch (\Throwable $e) {
+            error_log('[admin/payments] delivery save failed: ' . $e->getMessage());
+            $flash['err'] = 'Не удалось сохранить правила доставки.';
+        }
+    }
+
     private function saveStaff(array $body, array &$flash): ?array
     {
         $input = trim((string)($body['target'] ?? ''));

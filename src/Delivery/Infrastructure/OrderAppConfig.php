@@ -22,18 +22,22 @@ use App\OnlineOrder\Infrastructure\OnlineOrderConfig;
  */
 final class OrderAppConfig
 {
-    public function __construct(public readonly OnlineOrderConfig $shop) {}
+    public function __construct(
+        public readonly OnlineOrderConfig $shop,
+        public readonly ?DeliveryRules    $rules = null,
+    ) {}
 
     public function botToken(): string       { return trim(Config::get('TELEGRAM_BOT_TOKEN', '') ?: Config::get('TG_BOT_TOKEN', '')); }
     public function initDataMaxAge(): int    { return max(300, Config::int('TMA_INITDATA_MAX_AGE', 86400)); }
     public function newClientGroupId(): int  { return max(1, Config::int('TMA_NEW_CLIENT_GROUP_ID', 1)); }
     public function pickupEnabled(): bool    { return Config::bool('TMA_PICKUP', true); }
-    public function cashEnabled(): bool      { return Config::bool('TMA_CASH', false); }
+    /** Cash at all (the amount limit is DeliveryRules::cashAllowedFor). */
+    public function cashEnabled(): bool      { return $this->rules?->cashEnabled() ?? Config::bool('TMA_CASH', false); }
     public function depositEnabled(): bool   { return Config::bool('TMA_DEPOSIT', true); }
     public function defaultPrepMin(): int    { return max(1, Config::int('TMA_DEFAULT_PREP_MIN', 15)); }
 
     /** Scheduled orders must be at least this far ahead. */
-    public function minLeadMin(): int        { return 40; }
+    public function minLeadMin(): int        { return 60; }
 
     /** Orders one Telegram account may place per window. */
     public function throttleMax(): int       { return 5; }
@@ -75,6 +79,8 @@ final class OrderAppConfig
             'pickup'          => $this->pickupEnabled(),
             'cash'            => $this->cashEnabled(),
             'deposit'         => $this->depositEnabled(),
+            // Fee, free threshold, cash limit and the zone polygon.
+            'delivery'        => $this->rules?->frontend(),
             'min_order_vnd'   => $this->shop->minOrderVnd(),
             'restaurant'      => $this->shop->restaurantAddress(),
             // Where the address map opens when the guest has no point yet.

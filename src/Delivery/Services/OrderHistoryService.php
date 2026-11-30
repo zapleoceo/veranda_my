@@ -40,7 +40,7 @@ final class OrderHistoryService
                 'id'         => $o->id,
                 'stage'      => $stage,
                 'mode'       => $o->mode,
-                'amount_vnd' => $o->amountVnd,
+                'amount_vnd' => $o->payableVnd(),
                 'created_at' => $o->createdAt->format(DATE_ATOM),
                 'eta'        => OrderStage::eta($o, $stage, $progress, $now, $load)?->format(DATE_ATOM),
                 'items'      => array_map(static fn(OrderLine $l) => [

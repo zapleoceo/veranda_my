@@ -104,7 +104,9 @@ final class OrderTrackingService
             'mode'             => $o->mode,
             'pay_method'       => $o->payMethod,
             'paid'             => $o->isPaid(),
-            'amount_vnd'       => $o->amountVnd,
+            // What the guest pays (food + delivery); food alone in food_vnd.
+            'amount_vnd'       => $o->payableVnd(),
+            'food_vnd'         => $o->amountVnd,
             'discount_pct'     => $o->discountPct,
             'delivery_fee_vnd' => $o->deliveryFeeVnd,
             // 0 on a delivery = no tariff for this point: the manager agrees it.

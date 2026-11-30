@@ -43,7 +43,10 @@ export function renderPay(root, ctx, params) {
             <div class="copyrow"><div class="v"><small>${esc(t('amount'))}</small><b class="num">${vnd(order.amount_vnd)}</b></div><button class="copy" type="button" data-copy="${order.amount_vnd}">${icon.copy} ${esc(t('copy'))}</button></div>
         </div></div>
         <details class="pay-qr"><summary>${esc(t('qrOtherPhone'))}</summary>
-            <div class="qr-wrap"><img src="${esc(p.qr_url)}" alt="${esc(t('qrAlt'))}" width="220" height="220" loading="lazy"><small>${esc(t('qrHint'))}</small></div>
+            <div class="qr-card">
+                <div class="qr-frame"><img src="${esc(p.qr_plain_url || p.qr_url)}" alt="${esc(t('qrAlt'))}" width="200" height="200" loading="lazy"><span class="qr-logo" aria-hidden="true">V</span></div>
+                <div class="qr-meta"><b class="num">${vnd(order.amount_vnd)}</b><span class="num">${esc(p.reference)} · ${esc(p.account_name || '')}</span><span class="vietqr">VietQR · NAPAS 247</span></div>
+                <small>${esc(t('qrHint'))}</small></div>
             <button class="btn ghost block" type="button" data-act="saveqr">${esc(t('saveQr'))}</button></details>`
         : `<p class="note">${esc(t('qrNotConfigured'))}</p>
         <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b></div></div>`}
