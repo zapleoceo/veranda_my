@@ -28,6 +28,8 @@ final class OrderTrackingService
         private readonly KitchenStatsInterface         $stats,
         private readonly GuestPaymentService           $payments,
         private readonly StageNotifier                 $notifier,
+        /** With the owner's rules a 0 fee is free delivery, not «ask the manager». */
+        private readonly ?\App\Delivery\Infrastructure\DeliveryRules $rules = null,
     ) {}
 
     /** Refresh (when stale) and describe. */
@@ -110,7 +112,7 @@ final class OrderTrackingService
             'discount_pct'     => $o->discountPct,
             'delivery_fee_vnd' => $o->deliveryFeeVnd,
             // 0 on a delivery = no tariff for this point: the manager agrees it.
-            'delivery_fee_known' => $o->mode !== GuestOrder::MODE_DELIVERY || $o->deliveryFeeVnd > 0,
+            'delivery_fee_known' => $o->mode !== GuestOrder::MODE_DELIVERY || $o->deliveryFeeVnd > 0 || $this->rules !== null,
             'address'          => $o->addressText,
             // The confirmed point with ready-made map links (same pair for guest and courier).
             'point'            => $o->mapPoint(),

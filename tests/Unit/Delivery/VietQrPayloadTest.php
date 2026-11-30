@@ -29,4 +29,14 @@ final class VietQrPayloadTest extends TestCase
         $read = (string)(new \chillerlan\QRCode\QRCode(new \chillerlan\QRCode\QROptions(['readerUseImagickIfAvailable' => false])))->readFromBlob($png);
         $this->assertSame($p, $read);
     }
+
+    public function test_styled_card_with_logo_still_reads_back(): void
+    {
+        if (!extension_loaded('gd')) $this->markTestSkipped('GD not loaded');
+        $p = VietQrPayload::build('970418', '96247VQ9UU', 35000, 'VR1011');
+        $png = QrImage::card($p, '35 000 ₫', 'VR1011 · BOKAREV STANISLAV');
+        $this->assertStringStartsWith("\x89PNG", $png);
+        $read = (string)(new \chillerlan\QRCode\QRCode(new \chillerlan\QRCode\QROptions(['readerUseImagickIfAvailable' => false])))->readFromBlob($png);
+        $this->assertSame($p, $read, 'the centre logo stays within the error budget');
+    }
 }

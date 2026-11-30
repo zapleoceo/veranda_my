@@ -767,7 +767,7 @@ return [
             static fn(\App\Delivery\Domain\GuestOrder $o): ?string =>
                 $c->get(\App\Delivery\Services\GuestPaymentService::class)->view($o) === null ? null
                     : preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/'))
-                        . \App\Delivery\Services\GuestPaymentService::qrPath($o->payableVnd(), $o->reference()),
+                        . \App\Delivery\Services\GuestPaymentService::qrPath($o->payableVnd(), $o->reference(), true),
             preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/')) . '/order/',
         ),
     \App\Delivery\Services\GuestPaymentService::class => fn($c) =>
@@ -783,6 +783,7 @@ return [
             $c->get(\App\Delivery\Contracts\KitchenStatsInterface::class),
             $c->get(\App\Delivery\Services\GuestPaymentService::class),
             $c->get(\App\Delivery\Services\StageNotifier::class),
+            $c->get(\App\Delivery\Infrastructure\DeliveryRules::class),
         ),
     // Mini App delivery: the owner's zone, flat fee and cash limit (/admin/payments).
     \App\Delivery\Infrastructure\DeliveryRules::class => fn($c) =>
