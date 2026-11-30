@@ -27,6 +27,25 @@ final class TelegramGuestNotifier implements GuestNotifierInterface
         $this->send((string)$tgUserId, $html, null);
     }
 
+    public function toGuestCard(int $tgUserId, string $html, ?string $photoUrl = null, array $buttons = []): void
+    {
+        if (trim($this->botToken) === '' || $tgUserId <= 0) return;
+        $keyboard = array_map(static fn(array $row) => array_map(static fn(array $b) => isset($b['web_app'])
+            ? ['text' => (string)$b['text'], 'web_app' => ['url' => (string)$b['web_app']]]
+            : ['text' => (string)$b['text'], 'url' => (string)($b['url'] ?? '')], $row), $buttons);
+        try {
+            $bot = new TelegramBotClient($this->botToken, new HttpClient(timeoutSeconds: 10), (string)$tgUserId);
+            // A QR Telegram can't fetch must not cost the guest the message.
+            if ($photoUrl !== null && $photoUrl !== '' && $bot->sendPhotoWithKeyboard($photoUrl, $html, $keyboard) !== null) return;
+            if ($keyboard ? $bot->sendMessageWithKeyboard($html, $keyboard) === null : !$bot->sendMessage($html)) {
+                Logger::get()->info('[tma/notify] not delivered', ['chat' => $tgUserId]);
+            }
+        } catch (\Throwable $e) {
+            try { Logger::get()->warning('[tma/notify] failed', ['chat' => $tgUserId, 'err' => $e->getMessage()]); }
+            catch (\Throwable) { error_log('[tma/notify] ' . $e->getMessage()); }
+        }
+    }
+
     /** Only when the owner switched it on in /admin/payments, to the group/topic chosen there. */
     public function toStaff(string $html): void
     {

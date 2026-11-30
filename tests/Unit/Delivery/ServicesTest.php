@@ -216,6 +216,21 @@ final class ServicesTest extends TestCase
         $this->place([]);
     }
 
+    public function test_awaiting_payment_message_has_the_qr_the_sum_and_a_button_to_the_order(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $n = new StageNotifier($this->orders, $this->bot, static fn(GuestOrder $x) => 'https://img.vietqr.io/x-' . $x->reference() . '.png', 'https://veranda.my/order/');
+        $n->awaitingPayment($o);
+        [$to, $html, $photo, $buttons] = end($this->bot->cards);
+        $this->assertSame(5, $to);
+        $this->assertSame('https://img.vietqr.io/x-VR1001.png', $photo);
+        $this->assertStringContainsString('Заказ №1001', $html);
+        $this->assertStringContainsString('571 000 ₫', $html);
+        $this->assertStringContainsString('VR1001', $html);
+        $this->assertSame('https://veranda.my/order/?order=1001', $buttons[0][0]['web_app']);
+    }
+
     public function test_qr_order_waits_for_money_before_poster(): void
     {
         $this->links->link(5, 1043);

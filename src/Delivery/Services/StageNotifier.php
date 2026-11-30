@@ -20,7 +20,18 @@ final class StageNotifier
     public function __construct(
         private readonly GuestOrderRepositoryInterface $orders,
         private readonly GuestNotifierInterface        $bot,
+        /** @var (\Closure(GuestOrder): ?string)|null VietQR image URL for an order */
+        private readonly ?\Closure                     $qrFor = null,
+        /** Mini App page that opens one order: …/order/?order=<id> */
+        private readonly string                        $appUrl = '',
     ) {}
+
+    /** Inline button that opens this order in the Mini App. */
+    private function orderButton(GuestOrder $o, string $text): array
+    {
+        if ($this->appUrl === '') return [];
+        return [[['text' => $text, 'web_app' => $this->appUrl . '?order=' . $o->id]]];
+    }
 
     public function placed(GuestOrder $o, string $guestName, array $labels): void
     {
@@ -47,22 +58,30 @@ final class StageNotifier
             . $pay
         );
 
-        $this->bot->toGuest(
+        $this->bot->toGuestCard(
             $o->tgUserId,
             $prepaid
                 ? "✅ Оплата заказа <b>№{$o->id}</b> получена ({$money}). Заказ передан в ресторан."
-                : "Заказ <b>№{$o->id}</b> принят — {$money}.\nМенеджер подтвердит его в течение пары минут."
+                : "Заказ <b>№{$o->id}</b> принят — {$money}.\nМенеджер подтвердит его в течение пары минут.",
+            null,
+            $this->orderButton($o, '📍 Следить за заказом'),
         );
     }
 
     /** Prepaid order created: only the guest hears about it, nobody cooks yet. */
     public function awaitingPayment(GuestOrder $o): void
     {
-        $this->bot->toGuest(
+        $qr = null;
+        try { $qr = $this->qrFor !== null ? ($this->qrFor)($o) : null; } catch (\Throwable) {}
+        $this->bot->toGuestCard(
             $o->tgUserId,
-            "Заказ <b>№{$o->id}</b> создан — " . self::money($o->amountVnd) . ".\n"
-            . 'Оплатите переводом с назначением <code>' . $o->reference() . '</code> в течение '
-            . self::PAY_WINDOW_MIN . ' мин. Как только деньги придут, передадим заказ в ресторан.'
+            "🧾 <b>Заказ №{$o->id}</b>\n"
+            . '💰 К оплате: <b>' . self::money($o->amountVnd) . "</b>\n"
+            . '📝 Назначение: <code>' . $o->reference() . "</code>\n\n"
+            . ($qr !== null ? 'Отсканируйте QR в приложении банка' : 'Оплатите переводом')
+            . ' в течение ' . self::PAY_WINDOW_MIN . ' мин — как только деньги придут, заказ уйдёт на кухню.',
+            $qr,
+            $this->orderButton($o, '💳 Открыть заказ и оплатить'),
         );
     }
 

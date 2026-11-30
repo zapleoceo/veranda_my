@@ -123,8 +123,10 @@ async function boot() {
         const dropped = store.setMenu(menu);
         if (!tg.user && session.user?.language && !(await tg.get('lang'))) setLang(initLang(null, session.user.language));
         const start = String(window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
-        const m = start.match(/^order_?(\d+)$/);
-        if (m) ctx.go('track', { id: Number(m[1]) });
+        // A bot button opens …/order/?order=<id>; a t.me link passes startapp=order_<id>.
+        const fromUrl = new URLSearchParams(location.search).get('order') || '';
+        const m = start.match(/^order_?(\d+)$/) || fromUrl.match(/^(\d+)$/);
+        if (m) ctx.go('pay', { id: Number(m[1]) }); // pay moves on to tracking by itself once paid
         else show(true);
         // We're inside Telegram: ask for the number right away (one native
         // popup) instead of at checkout. Once per account if declined.

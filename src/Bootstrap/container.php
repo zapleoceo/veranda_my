@@ -761,6 +761,10 @@ return [
         new \App\Delivery\Services\StageNotifier(
             $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
             $c->get(\App\Delivery\Contracts\GuestNotifierInterface::class),
+            // The guest gets the QR right in the bot chat.
+            static fn(\App\Delivery\Domain\GuestOrder $o): ?string =>
+                $c->get(\App\Delivery\Services\GuestPaymentService::class)->view($o)['qr_url'] ?? null,
+            preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/')) . '/order/',
         ),
     \App\Delivery\Services\GuestPaymentService::class => fn($c) =>
         new \App\Delivery\Services\GuestPaymentService(

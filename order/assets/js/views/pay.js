@@ -13,6 +13,7 @@ import { icon, openSheet, closeSheet } from '../core/ui.js';
 import { t, errorText } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 import { copyText, selectText } from '../core/clipboard.js';
+import { store } from '../core/store.js';
 
 const POLL_MS = 4000;
 
@@ -22,24 +23,45 @@ export function renderPay(root, ctx, params) {
     if (order.stage !== 'await_payment') { ctx.go('track', { id: order.id, order }, { replace: true }); return null; }
     const p = order.payment;
 
+    // One screen, top to bottom in the order the guest needs it: what and how
+    // much, how long, the one button that pays, «we're waiting», the details
+    // for paying by hand, the QR for another phone, and a way out.
     root.innerHTML = `
-        <div class="pay-sum pad-top"><span class="muted small">${esc(t('orderNo', { id: order.id }))} · ${esc(t('transfer'))}</span>
-            <span class="big num">${vnd(order.amount_vnd)}</span></div>
+        <div class="pay-head pad-top">
+            <span class="muted small">${esc(t('orderNo', { id: order.id }))} · ${esc(t('transfer'))}</span>
+            <span class="big num">${vnd(order.amount_vnd)}</span>
+            ${order.pay_until ? `<span class="pill warn num" id="payLeft">${icon.clock} ${esc(t('payLeft', { t: '…' }))}</span>` : ''}
+        </div>
         ${p ? `
         ${bankButtons(p)}
-        <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b><div class="small muted">${esc(t('prepayHint'))}</div></div></div>
+        <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b><div class="small muted">${esc(t('waitingHint'))}</div></div></div>
         <button class="btn ghost block" type="button" data-act="check">${esc(t('checkPayment'))}</button>
-        <div class="qr-wrap"><img src="${esc(p.qr_url)}" alt="${esc(t('qrAlt'))}" width="220" height="220"><small>${esc(t('qrHint'))}</small></div>
-        <button class="btn ghost block" type="button" data-act="saveqr">${esc(t('saveQr'))}</button>
+        <div><div class="eyebrow pad-x">${esc(t('payDetails'))}</div>
         <div class="group">
             <div class="copyrow"><div class="v"><small>${esc(t('reference'))}</small><b class="num">${esc(p.reference)}</b></div><button class="copy" type="button" data-copy="${esc(p.reference)}">${icon.copy} ${esc(t('copy'))}</button></div>
             <div class="copyrow"><div class="v"><small>${esc(t('account'))} · ${esc(p.account_name || '')}</small><b class="num">${esc(p.account)}</b></div><button class="copy" type="button" data-copy="${esc(p.account)}">${icon.copy} ${esc(t('copy'))}</button></div>
             <div class="copyrow"><div class="v"><small>${esc(t('amount'))}</small><b class="num">${vnd(order.amount_vnd)}</b></div><button class="copy" type="button" data-copy="${order.amount_vnd}">${icon.copy} ${esc(t('copy'))}</button></div>
-        </div>` : `<p class="note">${esc(t('qrNotConfigured'))}</p>
-        <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b></div></div>`}`;
+        </div></div>
+        <details class="pay-qr"><summary>${esc(t('qrOtherPhone'))}</summary>
+            <div class="qr-wrap"><img src="${esc(p.qr_url)}" alt="${esc(t('qrAlt'))}" width="220" height="220" loading="lazy"><small>${esc(t('qrHint'))}</small></div>
+            <button class="btn ghost block" type="button" data-act="saveqr">${esc(t('saveQr'))}</button></details>`
+        : `<p class="note">${esc(t('qrNotConfigured'))}</p>
+        <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b></div></div>`}
+        ${order.can_cancel ? `<button class="link small center-link muted-link" type="button" data-act="cancel">${esc(t('changeOrder'))}</button>` : ''}`;
 
     tg.mainButton(null);
     let stopped = false;
+    // Time left to pay, ticking once a second.
+    const left = root.querySelector('#payLeft');
+    const until = order.pay_until ? Date.parse(order.pay_until) : 0;
+    const tick = () => {
+        if (!left) return;
+        const s = Math.max(0, Math.round((until - Date.now()) / 1000));
+        left.innerHTML = `${icon.clock} ${esc(s > 0 ? t('payLeft', { t: `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` }) : t('payExpired'))}`;
+        left.classList.toggle('bad', s <= 0);
+    };
+    tick();
+    const clock = setInterval(tick, 1000);
     const timer = setInterval(async () => {
         if (stopped || document.hidden) return;
         try {
@@ -52,7 +74,26 @@ export function renderPay(root, ctx, params) {
             }
         } catch (_) { /* keep polling */ }
     }, POLL_MS);
-    return () => { stopped = true; clearInterval(timer); };
+    return () => { stopped = true; clearInterval(timer); clearInterval(clock); };
+}
+
+/**
+ * «Change the order or payment»: an unpaid QR order is dropped (nothing is
+ * in Poster yet) and its cart comes back, so checkout opens as it was.
+ */
+async function cancelOrder(btn, ctx, order) {
+    if (!(await tg.confirm(t('changeOrderAsk')))) return;
+    btn.disabled = true;
+    try {
+        const r = await api.cancelOrder(order.id);
+        if (Array.isArray(r.cart) && r.cart.length) { store.cart = r.cart; store.save(); }
+        tg.haptic('success');
+        ctx.go('menu');
+        ctx.go('checkout');
+    } catch (e) {
+        btn.disabled = false;
+        ctx.toast(errorText(e.code || 'internal'), 'error');
+    }
 }
 
 /** «I paid»: the server asks SePay right now instead of waiting for the minute cron. */
@@ -106,6 +147,7 @@ export function onPayClick(e, root, ctx, params) {
         return true;
     }
     if (act === 'saveqr' && p) { tg.openLink(p.qr_url); ctx.toast(t('saveQrHint')); return true; }
+    if (act === 'cancel' && params.order) { cancelOrder(e.target.closest('[data-act]'), ctx, params.order); return true; }
     if (act === 'check' && params.order) { checkNow(e.target.closest('[data-act]'), ctx, params.order); return true; }
     return false;
 }

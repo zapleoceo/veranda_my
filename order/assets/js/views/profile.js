@@ -18,19 +18,20 @@ export function renderProfile(root, ctx) {
     tg.mainButton(null);
     const s = store.settings;
     const p = store.profile;
-    const langRow = `<div class="group"><button class="rowbtn" type="button" data-act="lang"><span class="k">${esc(t('language'))}</span><span class="v"><b class="normal">${esc(LANGS[lang()])}</b></span>${icon.chevR}</button></div>`;
+    // Language: RU · EN · VI in the top-right corner, one tap picks it.
+    const head = `<div class="page-head pad-top"><h1>${esc(t('profile'))}</h1><div class="lang-switch" role="group" aria-label="${esc(t('language'))}">${Object.keys(LANGS).map((c) => `<button type="button" data-lang="${c}" aria-pressed="${c === lang()}" title="${esc(LANGS[c])}">${c.toUpperCase()}</button>`).join('')}</div></div>`;
     const contact = s.phone ? `<p class="note center">${esc(t('questions'))} <a href="tel:${esc(s.phone.replace(/[^\d+]/g, ''))}">${esc(phone(s.phone))}</a></p>` : '';
 
     if (!p) {
-        root.innerHTML = `<h1 class="pad-top">${esc(t('profile'))}</h1>
-            <div class="empty"><span>${esc(t('profileLoginHint'))}</span><button class="btn primary sm" type="button" data-act="login">${esc(t('login'))}</button></div>${langRow}${contact}`;
+        root.innerHTML = `${head}
+            <div class="empty"><span>${esc(t('profileLoginHint'))}</span><button class="btn primary sm" type="button" data-act="login">${esc(t('login'))}</button></div>${contact}`;
         return null;
     }
     const row = (k, label, v, empty) => `<button class="rowbtn" type="button" data-edit="${k}"><span class="k">${esc(label)}</span><span class="v"><b class="normal${v ? '' : ' muted'}">${esc(v || empty)}</b></span>${icon.chevR}</button>`;
     const bday = p.birthday ? new Date(p.birthday + 'T00:00:00').toLocaleDateString({ ru: 'ru-RU', en: 'en-GB', vi: 'vi-VN' }[lang()], { day: 'numeric', month: 'long' }) : '';
     const pending = store.checkout.newAddress;
 
-    root.innerHTML = `<h1 class="pad-top">${esc(t('profile'))}</h1>
+    root.innerHTML = `${head}
         <div class="card-guest">
             <small>${esc(t('guestCard'))}${p.group ? ' · ' + esc(p.group) : ''}</small>
             <span class="big num">${pct(p.discount_pct || 0)}</span>
@@ -50,7 +51,7 @@ export function renderProfile(root, ctx) {
                 ${pending ? `<div class="rowbtn static addr-row"><span class="v"><b>${esc(pending.label || pending.address)}</b><span>${esc([pending.label ? pending.address : '', pending.apartment].filter(Boolean).join(' · '))}</span><span class="small accent wrap">${esc(t('pendingAddress'))}</span></span><button class="icon-btn" type="button" data-act="addaddr" aria-label="${esc(t('newAddress'))}">${icon.pin}</button><button class="icon-btn" type="button" data-act="dropaddr" aria-label="${esc(t('removeAddress'))}">${icon.close}</button></div>` : ''}
                 <button class="rowbtn" type="button" data-act="addaddr"><span class="v"><b class="accent">+ ${esc(t('addAddress2'))}</b></span>${icon.chevR}</button></div>
             <p class="note">${esc(t('addressesNote'))}</p></div>
-        ${langRow}${contact}`;
+        ${contact}`;
     return null;
 }
 
@@ -100,6 +101,11 @@ export function onProfileClick(e, root, ctx) {
     }
     const del = e.target.closest('[data-del-addr]');
     if (del) { removeAddress(ctx, Number(del.dataset.delAddr), del); return true; }
+    const pick = e.target.closest('[data-lang]');
+    if (pick) {
+        if (pick.dataset.lang !== lang()) { setLang(pick.dataset.lang); tg.haptic('select'); ctx.relabel(); }
+        return true;
+    }
     if (act === 'lang') {
         const order = Object.keys(LANGS);
         setLang(order[(order.indexOf(lang()) + 1) % order.length]);
