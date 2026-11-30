@@ -133,11 +133,9 @@ async function boot() {
         if (m) ctx.go('pay', { id: Number(m[1]) }); // pay moves on to tracking by itself once paid
         else show(true);
         // We're inside Telegram: ask for the number right away (one native
-        // popup) instead of at checkout. Once per account if declined.
-        if (!session.profile && !m && !(await tg.get('phone_asked'))) {
-            tg.set('phone_asked', '1');
-            openLogin(ctx, { auto: true });
-        }
+        // popup) on every launch until the guest shares it — the owner wants
+        // every guest known; «Not now» still lets them look at the menu.
+        if (!session.profile && !m) openLogin(ctx, { auto: true });
         if (dropped > 0) toast(t('menuChanged'));
     } catch (e) {
         if (e.code === 'auth_required') fatal(t('openInTelegram'), t('openInTelegramText'), false);
