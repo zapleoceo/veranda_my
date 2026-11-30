@@ -138,13 +138,48 @@ export function renderMenu(root, ctx) {
     bindScrollSpy(root);
 }
 
+/** Scrolls only the chip row so that chip is in the middle (never the list itself). */
+function centerChip(root, id) {
+    const box = root.querySelector('.chips');
+    const c = box?.querySelector(`.chip[data-cat="${id}"]`);
+    if (!c) return;
+    const b = box.getBoundingClientRect();
+    const r = c.getBoundingClientRect();
+    box.scrollTo({ left: box.scrollLeft + (r.left - b.left) - (b.width - r.width) / 2, behavior: 'smooth' });
+}
+
+// A tap on a category scrolls the list there smoothly. While that runs the
+// scroll spy stays quiet: it would see the categories passing by, select
+// them and (worse) start its own scroll, which cancels the jump.
+let jump = null; // { to, until }
+
+function jumpTo(root, id) {
+    const h = root.querySelector('#cat-' + id);
+    const top = root.querySelector('#menuTop');
+    if (!h) return;
+    const offset = (top ? top.getBoundingClientRect().height : 0) + 4;
+    const max = root.scrollHeight - root.clientHeight;
+    const to = Math.max(0, Math.min(max, Math.round(root.scrollTop + h.getBoundingClientRect().top - root.getBoundingClientRect().top - offset)));
+    jump = { to, until: Date.now() + 1500 };
+    centerChip(root, id);
+    root.scrollTo({ top: to, behavior: 'smooth' });
+}
+
 function bindScrollSpy(root) {
     if (scrollBound === root) return;
     scrollBound = root;
+    // The guest grabbing the list ends a jump at once.
+    const stopJump = () => { jump = null; };
+    root.addEventListener('touchstart', stopJump, { passive: true });
+    root.addEventListener('wheel', stopJump, { passive: true });
     root.addEventListener('scroll', () => {
         const top = root.querySelector('#menuTop');
         if (!top || query) return;
         top.classList.toggle('stuck', root.scrollTop > 4);
+        if (jump) {
+            if (Math.abs(root.scrollTop - jump.to) > 2 && Date.now() < jump.until) return;
+            jump = null;
+        }
         const limit = top.getBoundingClientRect().bottom + 12;
         let current = null;
         root.querySelectorAll('.cat-title').forEach((h) => {
@@ -154,7 +189,7 @@ function bindScrollSpy(root) {
         if (current && current !== activeCat) {
             activeCat = current;
             root.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.cat === current)));
-            root.querySelector(`.chip[data-cat="${current}"]`)?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+            centerChip(root, current);
         }
     }, { passive: true });
 }
@@ -192,7 +227,8 @@ export function onMenuClick(e, root, ctx) {
     if (chip) {
         activeCat = chip.dataset.cat;
         root.querySelectorAll('.chip').forEach((x) => x.setAttribute('aria-selected', String(x === chip)));
-        root.querySelector('#cat-' + chip.dataset.cat)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        tg.haptic('select');
+        jumpTo(root, chip.dataset.cat);
         return true;
     }
     const open = el.closest('[data-open]');
