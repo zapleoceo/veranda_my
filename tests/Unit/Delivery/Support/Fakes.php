@@ -180,6 +180,17 @@ final class FakeOrders implements GuestOrderRepositoryInterface
     {
         return count(array_filter($this->rows, fn(GuestOrder $o) => $o->tgUserId === $tgUserId && $o->createdAt >= $since));
     }
+    public function depositInFlight(int $clientId, \DateTimeImmutable $since): int
+    {
+        $sum = 0;
+        foreach ($this->rows as $o) {
+            if ($o->clientId !== $clientId || $o->payMethod !== GuestOrder::PAY_DEPOSIT || $o->createdAt < $since) continue;
+            if (!in_array($o->state, [GuestOrder::STATE_CREATING, GuestOrder::STATE_PLACED], true)) continue;
+            if ($o->incomingStatus === 7 || in_array($o->transactionStatus, [2, 3], true)) continue;
+            $sum += $o->amountVnd;
+        }
+        return $sum;
+    }
     public function awaitingPayment(\DateTimeImmutable $since): array
     {
         return array_values(array_filter($this->rows, fn(GuestOrder $o) => in_array($o->state, [GuestOrder::STATE_PLACED, GuestOrder::STATE_AWAITING, GuestOrder::STATE_EXPIRED], true) && $o->needsPayment()));

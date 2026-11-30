@@ -33,7 +33,9 @@ final class StageNotifier
         $prepaid = $o->payMethod === GuestOrder::PAY_QR;
         $pay = $prepaid
             ? '✅ <b>ОПЛАЧЕН</b> QR-переводом <code>' . $o->reference() . '</code> (SePay)'
-            : '💵 ' . ($o->mode === GuestOrder::MODE_DELIVERY ? 'Наличными курьеру' : 'Оплата на кассе');
+            : ($o->payMethod === GuestOrder::PAY_DEPOSIT
+                ? '💳 <b>С ДЕПОЗИТА</b> гостя — закрыть чек депозитом'
+                : '💵 ' . ($o->mode === GuestOrder::MODE_DELIVERY ? 'Наличными курьеру' : 'Оплата на кассе'));
 
         $this->bot->toStaff(
             "📱 <b>Mini App: заказ №{$o->id}</b> (Poster #{$o->incomingOrderId})\n"

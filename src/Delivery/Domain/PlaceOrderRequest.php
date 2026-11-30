@@ -56,7 +56,7 @@ final class PlaceOrderRequest
             throw new \InvalidArgumentException('mode_invalid');
         }
         $pay = (string)($b['pay'] ?? '');
-        if (!in_array($pay, [GuestOrder::PAY_QR, GuestOrder::PAY_CASH], true)) {
+        if (!in_array($pay, [GuestOrder::PAY_QR, GuestOrder::PAY_CASH, GuestOrder::PAY_DEPOSIT], true)) {
             throw new \InvalidArgumentException('pay_invalid');
         }
 

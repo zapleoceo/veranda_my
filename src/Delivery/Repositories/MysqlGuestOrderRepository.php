@@ -124,6 +124,19 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
         return (int)($row['n'] ?? 0);
     }
 
+    public function depositInFlight(int $clientId, \DateTimeImmutable $since): int
+    {
+        // Closed (2) or deleted (3) checks and rejected incoming orders (7)
+        // no longer hold anything; a closed one is already off the balance.
+        $row = $this->db->query(
+            "SELECT COALESCE(SUM(amount_vnd), 0) AS s FROM {$this->t()}
+             WHERE client_id = ? AND pay_method = 'wallet' AND state IN ('creating', 'placed') AND created_at >= ?
+               AND COALESCE(incoming_status, 0) <> 7 AND COALESCE(transaction_status, 1) NOT IN (2, 3)",
+            [$clientId, $since->format('Y-m-d H:i:s')]
+        )->fetch();
+        return (int)($row['s'] ?? 0);
+    }
+
     public function awaitingPayment(\DateTimeImmutable $since): array
     {
         $rows = $this->db->query(

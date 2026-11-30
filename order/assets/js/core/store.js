@@ -52,6 +52,8 @@ export const store = {
         if (this.checkout.mode === 'pickup' && !s.pickup) this.checkout.mode = 'delivery';
         if (this.checkout.pay === 'cash' && !s.cash) this.checkout.pay = 'qr';
         if (this.checkout.pay === 'qr' && !s.qr && s.cash) this.checkout.pay = 'cash';
+        // Deposit only for a card that has one (another account, or spent to zero).
+        if (this.checkout.pay === 'wallet' && (!s.deposit || !(Number(this.profile?.deposit_vnd) > 0))) this.checkout.pay = s.qr || !s.cash ? 'qr' : 'cash';
         // A saved address id from another account (or deleted in Poster) is dropped.
         const ids = new Set((this.profile?.addresses || []).map((a) => a.id));
         if (this.checkout.addressId && !ids.has(this.checkout.addressId)) this.checkout.addressId = null;
