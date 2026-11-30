@@ -6,7 +6,8 @@ declare(strict_types=1);
 //   1. pull fresh bank transfers from SePay while QR orders wait for money;
 //   2. mark the ones whose transfer arrived as paid (bot tells guest + staff);
 //   3. refresh active orders from Poster and tell guests about new stages
-//      (accepted / cooking / ready / closed) even with the Mini App closed.
+//      (accepted / cooking / ready / closed) even with the Mini App closed;
+//   4. order intake on/off and the status message in the staff group.
 // Console only.
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
@@ -63,4 +64,13 @@ foreach ($orders->active($now->modify('-2 days')) as $order) {
 }
 if ($n > 0 || $waiting) {
     $log(sprintf('active=%d waiting_payment=%d', $n, $pay['paid']));
+}
+
+// 4. Order intake: open cash shift + from 10:00 + no staff pause. A change
+// posts a new status message in the staff group; otherwise it is refreshed
+// (countdown, missed guests). The Poster shift is asked at most every 5 min.
+try {
+    $c->get(\App\Delivery\Services\OrderIntake::class)->tick();
+} catch (\Throwable $e) {
+    $log('intake tick failed: ' . $e->getMessage());
 }

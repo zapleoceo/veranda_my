@@ -29,6 +29,8 @@ export const store = {
 
     get profile()  { return this.session?.profile || null; },
     get settings() { return this.session?.settings || window.__ORDER__?.settings || {}; },
+    /** Orders on/off (cash shift, from 10:00, staff pause); null = unknown, treated as open. */
+    get intake()   { return this.session?.intake || null; },
     discountPct()  { return Number(this.profile?.discount_pct) || 0; },
     product(id)    { return this.menu?.byId.get(Number(id)) || null; },
     totals()       { return cart.totals(this.cart, this.menu?.byId || new Map(), this.discountPct()); },

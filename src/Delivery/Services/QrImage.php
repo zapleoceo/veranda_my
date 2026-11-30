@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Delivery\Services;
 
 use chillerlan\QRCode\Common\EccLevel;
+use chillerlan\QRCode\Data\QRMatrix;
 use chillerlan\QRCode\Output\QROutputInterface;
 use chillerlan\QRCode\QRCode;
 use chillerlan\QRCode\QROptions;
@@ -61,11 +62,8 @@ final class QrImage
         self::roundRect($im, $x0 - 26, $y0 - 26, $x0 + $qs + 26, $y0 + $qs + 26, 46, $white);
         imagecopyresampled($im, $qr, $x0, $y0, 0, 0, $qs, $qs, imagesx($qr), imagesy($qr));
         imagedestroy($qr);
-        // Centre logo (inside Q's error budget).
-        $c = $W / 2; $cy = $y0 + $qs / 2; $L = 84;
-        self::roundRect($im, (int)($c - $L / 2 - 8), (int)($cy - $L / 2 - 8), (int)($c + $L / 2 + 8), (int)($cy + $L / 2 + 8), 22, $white);
-        self::roundRect($im, (int)($c - $L / 2), (int)($cy - $L / 2), (int)($c + $L / 2), (int)($cy + $L / 2), 18, $gold);
-        self::text($im, $font, 44, 'V', $c, $cy + 17, $ink);
+        // Centre: the Veranda mark (as in links/favicon.svg) in the cleared logo space.
+        self::logo($im, (int)($W / 2), (int)($y0 + $qs / 2), 92);
 
         // Sum, reference, scheme.
         self::text($im, $font, 64, $amount, $W / 2, 880, $white);
@@ -81,15 +79,62 @@ final class QrImage
 
     private static function options(int $scale): QROptions
     {
+        $ink  = [20, 24, 31];    // charcoal dots
+        $gold = [150, 102, 40];  // finder frames in Veranda gold, dark enough to scan
+        $white = [255, 255, 255];
         return new QROptions([
-            'outputType'       => QROutputInterface::GDIMAGE_PNG,
-            // Q (25%): room for the centre logo.
-            'eccLevel'         => EccLevel::Q,
-            'scale'            => max(4, min(20, $scale)),
-            'quietzoneSize'    => 4,
-            'outputBase64'     => false,
-            'imageTransparent' => false,
+            'outputType'          => QROutputInterface::GDIMAGE_PNG,
+            // Q (25%) and a cleared centre for the logo.
+            'eccLevel'            => EccLevel::H, // 30%: required for the cleared logo centre
+            'addLogoSpace'        => true,
+            'logoSpaceWidth'      => 9,
+            'logoSpaceHeight'     => 9,
+            'scale'               => max(4, min(20, $scale)),
+            'quietzoneSize'       => 4,
+            'outputBase64'        => false,
+            'imageTransparent'    => false,
+            // Round dots; finders and alignment stay square (scanners lean on them).
+            'drawCircularModules' => true,
+            'circleRadius'        => 0.48,
+            // The library's 10× supersampling runs out of memory at our scale; GD antialias is enough.
+            'gdImageUseUpscale'   => false,
+            'keepAsSquare'        => [QRMatrix::M_FINDER_DARK, QRMatrix::M_FINDER_DOT, QRMatrix::M_ALIGNMENT_DARK],
+            'moduleValues'        => [
+                QRMatrix::M_FINDER_DARK    => $gold,
+                QRMatrix::M_FINDER_DOT     => $ink,
+                QRMatrix::M_ALIGNMENT_DARK => $gold,
+                QRMatrix::M_DATA_DARK      => $ink,
+                QRMatrix::M_TIMING_DARK    => $ink,
+                QRMatrix::M_FORMAT_DARK    => $ink,
+                QRMatrix::M_VERSION_DARK   => $ink,
+                QRMatrix::M_DARKMODULE     => $ink,
+                QRMatrix::M_FINDER         => $white,
+                QRMatrix::M_DATA           => $white,
+                QRMatrix::M_LOGO           => $white,
+                QRMatrix::M_QUIETZONE      => $white,
+                QRMatrix::M_SEPARATOR      => $white,
+            ],
         ]);
+    }
+
+    /**
+     * The Veranda mark from links/favicon.svg (64×64): black rounded square,
+     * gold «V» path M18 18h6l8 20 8-20h6L36 46h-8Z — drawn centred at $cx,$cy.
+     */
+    public static function logo(\GdImage $im, int $cx, int $cy, int $size): void
+    {
+        $k = $size / 64;
+        $x0 = $cx - $size / 2; $y0 = $cy - $size / 2;
+        $white = imagecolorallocate($im, 255, 255, 255);
+        $black = imagecolorallocate($im, 0, 0, 0);
+        $gold  = imagecolorallocate($im, 0xB8, 0x87, 0x46);
+        $ring = (int)round(6 * $k);
+        self::roundRect($im, (int)($x0 - $ring), (int)($y0 - $ring), (int)($x0 + $size + $ring), (int)($y0 + $size + $ring), (int)round(18 * $k), $white);
+        self::roundRect($im, (int)$x0, (int)$y0, (int)($x0 + $size), (int)($y0 + $size), (int)round(16 * $k), $black);
+        $p = [[18, 18], [24, 18], [32, 38], [40, 18], [46, 18], [36, 46], [28, 46]];
+        $pts = [];
+        foreach ($p as [$x, $y]) { $pts[] = (int)round($x0 + $x * $k); $pts[] = (int)round($y0 + $y * $k); }
+        imagefilledpolygon($im, $pts, $gold);
     }
 
     /** Centred TrueType text; $y is the baseline. */

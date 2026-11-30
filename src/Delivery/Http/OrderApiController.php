@@ -38,6 +38,7 @@ final class OrderApiController
         private readonly ?\App\Delivery\Infrastructure\FileRateLimiter $limiter = null,
         private readonly ?\App\Delivery\Services\LocationService $locations = null,
         private readonly ?\App\Delivery\Services\PaymentConfirmationService $confirmations = null,
+        private readonly ?\App\Delivery\Services\OrderIntake $intake = null,
     ) {}
 
     /** GET /order/api/session — who am I, my guest card, page settings. */
@@ -54,8 +55,23 @@ final class OrderApiController
                 'user'     => ['id' => $user->id, 'first_name' => $user->firstName, 'language' => $user->languageCode],
                 'profile'  => $profile?->toJson(),
                 'settings' => $this->config->frontend(),
+                // Orders on or off (cash shift, from 10:00, staff pause); a guest who
+                // opens the app while off is counted as missed for the staff group.
+                'intake'   => $this->intakeFor($user->id),
             ];
         });
+    }
+
+    private function intakeFor(int $tgUserId): ?array
+    {
+        if ($this->intake === null) return null;
+        try {
+            $s = $this->intake->frontend();
+            if (!$s['open']) $this->intake->noteMissed($tgUserId);
+            return $s;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     /** POST /order/api/contact {contact} — log in with the phone Telegram shared. */
