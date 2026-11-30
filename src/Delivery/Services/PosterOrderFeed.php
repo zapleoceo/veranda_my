@@ -57,8 +57,23 @@ final class PosterOrderFeed implements PosterOrderFeedInterface
             $qty[$pid] = max($qty[$pid] ?? 0, is_numeric($n) ? (int)ceil((float)$n) : 0);
         }
         return [
-            'status'    => (int)($tx['status'] ?? 1),
+            'status'    => self::status($tx),
             'instances' => KitchenHistory::liveInstances((array)($tx['history'] ?? []), $qty),
         ];
+    }
+
+    /**
+     * Check status as the guest should see it. Staff cancel an online order
+     * at the till by removing its items and closing the empty check
+     * («закрыт без оплаты», sum 0): that is a cancellation, not «handed
+     * over». `sum` is before discounts, so a 100% discount still has a sum.
+     */
+    public static function status(array $tx): int
+    {
+        $status = (int)($tx['status'] ?? 1);
+        if ($status === 2 && (int)($tx['sum'] ?? 0) === 0 && (int)($tx['payed_sum'] ?? 0) === 0) {
+            return 3;
+        }
+        return $status;
     }
 }
