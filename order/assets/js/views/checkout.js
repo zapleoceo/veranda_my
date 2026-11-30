@@ -212,7 +212,7 @@ function openNewAddress(ctx, after) {
         <div class="field"><label for="naNote">${esc(t('howToFind'))}</label>
             <input id="naNote" value="${esc(prev.note || '')}" maxlength="120" placeholder="${esc(t('howToFindHint'))}"></div>
         <div class="field"><label for="naLabel">${esc(t('addressLabel'))}</label>
-            <div class="chips" id="naChips">${labels.map((l) => `<button type="button" class="chip${prev.label === l ? ' on' : ''}" data-label="${esc(l)}">${esc(l)}</button>`).join('')}</div>
+            <div class="label-chips" id="naChips">${labels.map((l) => `<button type="button" class="lchip${prev.label === l ? ' on' : ''}" data-label="${esc(l)}">${esc(l)}</button>`).join('')}</div>
             <input id="naLabel" value="${esc(prev.label || '')}" maxlength="30" placeholder="${esc(t('addressLabelHint'))}"></div>
         <p class="muted small">${esc(t('addressSavedNote'))}</p>
         <button class="btn primary block" type="button" id="naSave">${esc(t('saveAddress'))}</button>`, { onClose: () => { picker?.destroy(); after?.(); } });
@@ -353,9 +353,9 @@ function openNewAddress(ctx, after) {
         const c = e.target.closest('[data-label]');
         if (!c) return;
         labelIn.value = c.dataset.label;
-        sheet.querySelectorAll('#naChips .chip').forEach((x) => x.classList.toggle('on', x === c));
+        sheet.querySelectorAll('#naChips .lchip').forEach((x) => x.classList.toggle('on', x === c));
     });
-    labelIn.addEventListener('input', () => sheet.querySelectorAll('#naChips .chip').forEach((x) => x.classList.toggle('on', x.dataset.label === labelIn.value)));
+    labelIn.addEventListener('input', () => sheet.querySelectorAll('#naChips .lchip').forEach((x) => x.classList.toggle('on', x.dataset.label === labelIn.value)));
 
     sheet.querySelector('#naSave').addEventListener('click', async () => {
         if (isMapsLink(line.value)) { await linkInLine(); return; }

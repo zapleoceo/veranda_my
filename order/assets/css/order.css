@@ -194,6 +194,9 @@ p { margin: 0; }
 .chips::-webkit-scrollbar { display: none; }
 .chip { flex: none; border: 0; background: transparent; border-radius: 999px; padding: 0 12px; min-height: 34px; font-size: 13.5px; font-weight: 700; color: var(--muted); white-space: nowrap; }
 .chip[aria-selected="true"] { background: var(--text); color: var(--bg); }
+.chip-sec { flex: none; align-self: center; padding: 0 2px 0 10px; font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--accent); white-space: nowrap; }
+.chip-sec:first-child { padding-left: 4px; }
+.sec-title { margin: 22px 0 -4px; font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
 .login-banner { display: flex; align-items: center; gap: 12px; background: linear-gradient(120deg, var(--accent-soft), transparent); border: 1px solid var(--accent-soft); border-radius: 16px; padding: 12px 12px 12px 14px; }
 .login-banner .grow { min-width: 0; font-size: 13px; color: var(--muted); }
 .login-banner b { display: block; color: var(--text); font-size: 14px; }
@@ -321,9 +324,9 @@ p { margin: 0; }
 .map-wrap.broken { height: auto; min-height: 44px; }
 .map-wrap.broken .map, .map-wrap.broken .map-pin { display: none; }
 .map-wrap.broken .map-hint { position: static; background: none; color: var(--muted); }
-.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
-.chip { border: 1px solid var(--border); background: var(--surface); color: inherit; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
-.chip.on { border-color: var(--accent, #d39a4f); color: var(--accent, #d39a4f); }
+.label-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+.lchip { border: 1px solid var(--border); background: var(--surface); color: inherit; border-radius: 999px; padding: 6px 12px; font-size: 13px; }
+.lchip.on { border-color: var(--accent, #d39a4f); color: var(--accent, #d39a4f); }
 #naPin { color: var(--ok, #34c759); }
 
 /* Manual copy when the clipboard is refused */

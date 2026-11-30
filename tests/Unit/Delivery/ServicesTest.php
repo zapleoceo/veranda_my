@@ -709,4 +709,31 @@ final class ServicesTest extends TestCase
         $this->assertSame([301], $view['popular'], 'only dishes with a photo that are on the menu');
         $this->assertArrayHasKey(204, $byId, 'variant-only dish with price 0 is still sellable');
     }
+
+    public function test_menu_follows_the_site_layout(): void
+    {
+        $n = static fn(string $ru, string $en) => ['ru' => $ru, 'en' => $en, 'vi' => $ru];
+        $site = new class([
+            ['section_id' => 1, 'section' => $n('Кухня', 'Kitchen'), 'category_id' => 12, 'category' => $n('Супы', 'Soups'), 'poster_ids' => [301, 9999]],
+            ['section_id' => 1, 'section' => $n('Кухня', 'Kitchen'), 'category_id' => 13, 'category' => $n('Пусто', 'Empty'), 'poster_ids' => [9998]],
+            ['section_id' => 2, 'section' => $n('Бар', 'Bar'), 'category_id' => 30, 'category' => $n('Пиво', 'Beer'), 'poster_ids' => [601, 301]],
+        ]) implements \App\Delivery\Contracts\SiteMenuLayoutInterface {
+            public function __construct(private array $l) {}
+            public function layout(): array { return $this->l; }
+        };
+        $view = (new GuestMenuService($this->menu, new FakeStats([], 0, [301]), 15, null, $site))->view();
+
+        $this->assertSame([12, 30], array_column($view['categories'], 'id'), 'site order; empty categories dropped');
+        $this->assertSame('Soups', $view['categories'][0]['names']['en']);
+        $this->assertSame('Bar', $view['categories'][1]['section']['en']);
+        $this->assertSame([[301, 12], [601, 30]], array_map(fn($p) => [$p['id'], $p['category_id']], $view['products']),
+            'only dishes published on the site, each once, unknown ids skipped (hookah is not on the site)');
+        $this->assertSame([], $view['popular']);
+
+        $broken = new class implements \App\Delivery\Contracts\SiteMenuLayoutInterface {
+            public function layout(): array { throw new \RuntimeException('db down'); }
+        };
+        $fallback = (new GuestMenuService($this->menu, new FakeStats(), 15, null, $broken))->view();
+        $this->assertContains(700, array_column($fallback['products'], 'id'), 'no layout: the Poster menu as before');
+    }
 }
