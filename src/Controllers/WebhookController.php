@@ -59,6 +59,7 @@ class WebhookController
         private TelegramBotClient $bot,
         private LoggerInterface $logger,
         private ?GuestAccountService $guests = null,
+        private ?\App\Delivery\Services\OrderIntake $intake = null,
     ) {}
 
     public function handle(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -258,6 +259,13 @@ class WebhookController
             'name'    => $actorName,
         ]);
 
+        // Mini App order intake: the status message in the staff group.
+        if ($this->intake !== null && preg_match('/^(intake_[a-z]+):(\d+)$/', $data, $im)) {
+            $this->_handleIntake($callbackId, $im[1], (int) $im[2], $messageId, $username, $actorName);
+            $response->getBody()->write('ok');
+            return $response;
+        }
+
         if (!preg_match('/^([a-z_]+):(\d+)$/', $data, $m) || !isset(self::ACTION_MAP[$m[1]])) {
             // Telegram leaves the button in a "loading" spinner forever if we
             // don't answer the callback. Always close the loop with a visible
@@ -365,6 +373,46 @@ class WebhookController
                 $logger->error('afisha.crashed', ['err' => $e->getMessage(), 'file' => $e->getFile(), 'line' => $e->getLine()]);
             }
         });
+    }
+
+    /**
+     * Pause / resume Mini App orders from the group. Anyone with the
+     * «Игнор + ✅ Принято» right (or admin) may press.
+     */
+    private function _handleIntake(string $callbackId, string $action, int $arg, int $messageId, string $username, string $actorName): void
+    {
+        if (!$this->_permissions($username)['canIgnore']) {
+            $this->bot->answerCallbackQuery($callbackId, "Нет доступа для @{$username}.\nНужно право «Игнор + ✅ Принято» — попросите админа поставить галочку на /admin/access.", true);
+            return;
+        }
+        $who = $username !== '' ? '@' . $username : $actorName;
+        try {
+            switch ($action) {
+                case 'intake_off':
+                    $this->intake->showPauseChoices($messageId);
+                    $this->bot->answerCallbackQuery($callbackId, 'До какого времени не принимать?');
+                    return;
+                case 'intake_back':
+                    $this->intake->restoreKeyboard($messageId);
+                    $this->bot->answerCallbackQuery($callbackId);
+                    return;
+                case 'intake_for':
+                case 'intake_at':
+                    $until = $this->intake->untilFor($action, $arg);
+                    if ($until === null) { $this->bot->answerCallbackQuery($callbackId, 'Не понял время', true); return; }
+                    $this->intake->pause($until, $who);
+                    $this->bot->answerCallbackQuery($callbackId, 'Приём остановлен до ' . $until->format('H:i'));
+                    return;
+                case 'intake_on':
+                    $note = $this->intake->resume($who);
+                    $this->bot->answerCallbackQuery($callbackId, $note !== '' ? $note : 'Приём включён', $note !== '');
+                    return;
+            }
+            $this->bot->answerCallbackQuery($callbackId, 'Неизвестная кнопка', true);
+        } catch (\Throwable $e) {
+            $this->logger->error('webhook.intake.failed', ['action' => $action, 'err' => $e->getMessage()]);
+            $this->bot->answerCallbackQuery($callbackId, 'Не получилось — попробуйте ещё раз', true);
+        }
     }
 
     private function _permissions(string $username): array

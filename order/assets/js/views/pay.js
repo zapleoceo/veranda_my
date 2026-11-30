@@ -35,7 +35,7 @@ export function renderPay(root, ctx, params) {
         </div>
         ${p ? `
         <div class="qr-card">
-            <div class="qr-frame"><img src="${esc(p.qr_plain_url || p.qr_url)}" alt="${esc(t('qrAlt'))}" width="200" height="200"><span class="qr-logo" aria-hidden="true">V</span></div>
+            <div class="qr-frame"><img src="${esc(p.qr_plain_url || p.qr_url)}" alt="${esc(t('qrAlt'))}" width="200" height="200"><span class="qr-logo" aria-hidden="true"><svg viewBox="0 0 64 64" width="34" height="34"><rect width="64" height="64" rx="16" fill="#000"/><path d="M18 18h6l8 20 8-20h6L36 46h-8Z" fill="#B88746"/></svg></span></div>
             <div class="qr-meta"><span class="num">${esc(p.reference)} · ${esc(p.account_name || '')}</span><span class="vietqr">VietQR · NAPAS 247</span></div>
         </div>
         <button class="btn primary block" type="button" data-act="saveqr">${esc(t('saveQr'))}</button>

@@ -10,7 +10,7 @@
 
 import { store } from '../core/store.js';
 import { api } from '../core/api.js';
-import { esc, vnd, pct, qty as fmtQty, isMapsLink } from '../core/format.js';
+import { esc, vnd, pct, qty as fmtQty, isMapsLink, hhmm as isoHhmm } from '../core/format.js';
 import { icon, openSheet, closeSheet, thumb } from '../core/ui.js';
 import { t, errorText } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
@@ -92,6 +92,7 @@ export function renderCheckout(root, ctx) {
     const belowMin = min > 0 && tot.subtotal < min;
 
     root.innerHTML = `<h1 class="pad-top">${esc(t('yourOrder'))}</h1>
+        ${closedBanner()}
         <div class="group">${lines}</div>
         <div class="group">${rows.map(([k, label, v]) => `<button class="rowbtn" type="button" data-act="${k}"><span class="k">${esc(label)}</span><span class="v">${v}</span>${icon.chevR}</button>`).join('')}</div>
         <div class="group totals">
@@ -104,6 +105,7 @@ export function renderCheckout(root, ctx) {
         ${belowMin ? `<p class="note bad">${esc(t('minOrder', { sum: vnd(min) }))}</p>` : ''}`;
 
     if (submitting) tg.mainButton(t('sending'), () => {}, { active: false, progress: true });
+    else if (store.intake && !store.intake.open) tg.mainButton(t('intakeClosedShort'), () => {}, { active: false });
     else if (!store.profile) tg.mainButton(t('loginContinue'), () => openLogin(ctx, { then: () => ctx.rerender() }));
     else if (c.mode === 'delivery' && !addr && !newAddr) tg.mainButton(t('addAddress'), () => openMode(ctx, () => ctx.rerender()));
     else if (belowMin) tg.mainButton(t('minOrderShort', { sum: vnd(min) }), () => {}, { active: false });
@@ -166,6 +168,7 @@ async function submit(ctx) {
     } catch (e) {
         if (e.code === 'login_required') openLogin(ctx, { then: () => ctx.rerender() });
         else if (e.code === 'menu_changed') { await ctx.reloadMenu(); ctx.toast(t('menuChanged'), 'error'); }
+        else if (e.code === 'intake_closed') { await ctx.reloadSession?.(); ctx.toast(t('intakeClosed'), 'error'); }
         else ctx.toast(errorText(e.code), 'error');
     } finally {
         submitting = false;
@@ -547,4 +550,15 @@ export function onCheckoutClick(e, root, ctx) {
     else if (act === 'login') openLogin(ctx, { then: () => ctx.rerender() });
     else return false;
     return true;
+}
+
+/** «Not taking orders right now» — why, and when it opens again (menu and checkout). */
+export function closedBanner() {
+    const i = store.intake;
+    if (!i || i.open) return '';
+    const at = i.until ? isoHhmm(i.until) : '';
+    const why = i.reason === 'paused' && at ? t('intakeBackAt', { time: at })
+        : i.reason === 'morning' ? t('intakeFrom10')
+        : t('intakeLater');
+    return `<div class="closed-banner"><b>🌙 ${esc(t('intakeClosed'))}</b><span>${esc(why)}</span></div>`;
 }

@@ -57,6 +57,10 @@ const ctx = {
         const m = await api.menu();
         store.setMenu(m);
     },
+    /** Fresh session: orders on/off can change while the app stays open. */
+    async reloadSession() {
+        try { store.setSession(await api.session()); show(false); } catch (_) { /* keep what we have */ }
+    },
 };
 
 function show(fresh) {
@@ -102,7 +106,7 @@ function bindEvents() {
     });
     bindScrim();
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && ['menu', 'checkout', 'profile'].includes(top().name) && !sheetIsOpen()) ctx.rerender();
+        if (!document.hidden && ['menu', 'checkout', 'profile'].includes(top().name) && !sheetIsOpen()) ctx.reloadSession();
     });
     tg.onTheme((scheme) => { document.documentElement.dataset.theme = scheme; });
 }

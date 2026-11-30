@@ -726,6 +726,14 @@ return [
     },
     \App\Delivery\Infrastructure\StaffNotifySettings::class => fn($c) =>
         new \App\Delivery\Infrastructure\StaffNotifySettings(fn() => $c->get(Database::class)),
+    // Whether the Mini App takes orders (open cash shift, from 10:00, staff pause) + the group status message.
+    \App\Delivery\Services\OrderIntake::class => fn($c) =>
+        new \App\Delivery\Services\OrderIntake(
+            fn() => $c->get(Database::class),
+            new \App\Delivery\Services\PosterCashShift($c->get(PosterApiProviderInterface::class)),
+            $c->get(\App\Delivery\Infrastructure\StaffNotifySettings::class),
+            $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken(),
+        ),
     \App\Delivery\Services\GuestMenuService::class => fn($c) =>
         new \App\Delivery\Services\GuestMenuService(
             new \App\Order\Services\CachingMenuProvider(
@@ -808,6 +816,7 @@ return [
             $c->get(\App\Delivery\Contracts\PosterOrderFeedInterface::class),
             $c->get(\App\Delivery\Services\LocationService::class),
             $c->get(\App\Delivery\Infrastructure\DeliveryRules::class),
+            $c->get(\App\Delivery\Services\OrderIntake::class),
         ),
     \App\Delivery\Services\OrderHistoryService::class => fn($c) =>
         new \App\Delivery\Services\OrderHistoryService(
@@ -829,6 +838,7 @@ return [
             new \App\Delivery\Infrastructure\FileRateLimiter(Config::privateDir('cache')),
             $c->get(\App\Delivery\Services\LocationService::class),
             $c->get(\App\Delivery\Services\PaymentConfirmationService::class),
+            $c->get(\App\Delivery\Services\OrderIntake::class),
         ),
     \App\Delivery\Services\PaymentConfirmationService::class => fn($c) =>
         new \App\Delivery\Services\PaymentConfirmationService(
@@ -860,11 +870,18 @@ return [
         } catch (\Throwable $e) {
             Logger::get()->warning('webhook: mini app guests unavailable', ['err' => $e->getMessage()]);
         }
+        $intake = null;
+        try {
+            $intake = $c->get(\App\Delivery\Services\OrderIntake::class);
+        } catch (\Throwable $e) {
+            Logger::get()->warning('webhook: order intake unavailable', ['err' => $e->getMessage()]);
+        }
         return new \App\Controllers\WebhookController(
             $c->get(Database::class),
             $c->get(TelegramBotClient::class),
             $c->get(LoggerInterface::class),
             $guests,
+            $intake,
         );
     },
 ];

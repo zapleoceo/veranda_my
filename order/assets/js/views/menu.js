@@ -11,7 +11,7 @@ import { t, lang } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 import { openProduct } from './product.js';
 import { openLogin } from './login.js';
-import { openMode } from './checkout.js';
+import { openMode, closedBanner } from './checkout.js';
 
 let query = '';
 let activeCat = null;
@@ -114,6 +114,7 @@ export function renderMenu(root, ctx) {
                 }).join('')}
             </div>
         </div>
+        ${closedBanner()}
         ${store.profile ? '' : `<div class="login-banner"><div class="grow"><b>${esc(t('cardTitle'))}</b>${esc(t('cardHint'))}</div><button class="btn primary sm" type="button" data-act="login">${esc(t('login'))}</button></div>`}
         <div id="menuList">${list}</div>`;
 

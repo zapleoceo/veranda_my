@@ -49,6 +49,8 @@ final class OrderPlacementService
         private readonly ?LocationService              $locations = null,
         /** Owner's rules (/admin/payments): flat fee, free threshold, cash limit. */
         private readonly ?\App\Delivery\Infrastructure\DeliveryRules $rules = null,
+        /** Orders off (no shift, before 10:00, paused by staff): nothing is placed. */
+        private readonly ?OrderIntake $intake = null,
     ) {}
 
     /** First line of the Poster comment; also how a lost create is found again. */
@@ -70,6 +72,11 @@ final class OrderPlacementService
     public function place(TelegramUser $user, PlaceOrderRequest $req, \DateTimeImmutable $now): GuestOrder
     {
         $profile = $this->accounts->profile($user) ?? throw new OrderAppError('login_required', 401);
+
+        if ($this->intake !== null && !$this->intake->isOpen()) {
+            $this->intake->noteMissed($user->id);
+            throw new OrderAppError('intake_closed', 409);
+        }
 
         if ($req->mode === GuestOrder::MODE_PICKUP && !$this->config->pickupEnabled()) {
             throw new OrderAppError('pickup_disabled');
