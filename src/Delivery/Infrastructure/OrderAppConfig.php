@@ -17,7 +17,6 @@ use App\OnlineOrder\Infrastructure\OnlineOrderConfig;
  *   TMA_PICKUP               allow pickup (true)
  *   TMA_CASH                 allow paying cash to the courier / at the till (false: prepay by QR only)
  *   TMA_DEPOSIT              allow paying from the guest's Poster deposit (true)
- *   TMA_BANK_CODE           VietQR deeplink bank code; derived from the bank set in /admin/payments when empty
  *   TMA_DEFAULT_PREP_MIN     prep minutes for dishes without kitchen history (15)
  */
 final class OrderAppConfig
@@ -43,12 +42,6 @@ final class OrderAppConfig
     public function throttleMax(): int       { return 5; }
     public function throttleWindowMin(): int { return 10; }
 
-    public function bankCode(): string
-    {
-        $code = strtolower(trim(Config::get('TMA_BANK_CODE', '')));
-        if ($code !== '') return $code;
-        return $this->shop->paymentAccount()->bankCode();
-    }
 
     public function staffChatId(): string
     {

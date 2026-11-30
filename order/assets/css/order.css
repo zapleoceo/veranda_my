@@ -246,6 +246,10 @@ p { margin: 0; }
 .pay-head { text-align: center; display: grid; justify-items: center; gap: 6px; padding-bottom: 4px; }
 .pay-head .big { font-size: 38px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
 .pay-head .pill { display: inline-flex; align-items: center; gap: 5px; }
+.pay-how { margin: -2px 4px 0; font-size: 13px; line-height: 1.45; color: var(--muted); text-align: center; }
+.pay-wait { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--border); font-size: 14px; font-weight: 600; }
+.pay-wait .grow { flex: 1; }
+.pay-wait .dot { flex: none; }
 .pay-steps { margin: 0; padding: 0 0 0 20px; display: grid; gap: 6px; font-size: 13.5px; color: var(--muted); }
 .pay-steps li::marker { color: var(--accent); font-weight: 800; }
 .pay-qr { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 0 14px; }
@@ -278,10 +282,6 @@ p { margin: 0; }
 .wait { display: flex; align-items: center; gap: 12px; padding: 14px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex: none; animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
-.banks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.bank { border: 1px solid var(--border); background: var(--surface-2); border-radius: 14px; padding: 10px 4px; display: grid; justify-items: center; gap: 6px; font-size: 12px; font-weight: 700; text-align: center; min-width: 0; overflow-wrap: normal; }
-.bank i { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; font-style: normal; font-weight: 800; font-size: 11px; color: #fff; }
-.banks-gap { margin-top: 16px; }
 .center-link { display: block; margin: -4px auto 0; padding: 8px; }
 
 /* ── Tracking ───────────────────────────────────────── */

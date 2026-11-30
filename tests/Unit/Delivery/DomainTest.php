@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Delivery;
 
-use App\Delivery\Domain\BankLinks;
 use App\Delivery\Domain\GuestAddress;
 use App\Delivery\Domain\GuestProfile;
 use App\Delivery\Domain\PaymentReference;
@@ -137,32 +136,5 @@ final class DomainTest extends TestCase
         $this->assertNull(PlaceOrderRequest::fromInput($this->req(['time' => 'asap']))->scheduledAt($now, 40));
         $this->expectExceptionMessage('time_too_soon');
         PlaceOrderRequest::fromInput($this->req(['time' => '21:30']))->scheduledAt($now, 40);
-    }
-
-    // ── BankLinks ────────────────────────────────────────────────
-
-    public function test_bank_links_carry_amount_and_reference(): void
-    {
-        $links = BankLinks::for('96247VQ9UU', 'BIDV', 361000, 'VR1001');
-        $this->assertCount(count(BankLinks::APPS), $links);
-        $this->assertSame('https://dl.vietqr.io/pay?app=mb&ba=96247VQ9UU%40bidv&am=361000&tn=VR1001', $links[0]['url']);
-        $this->assertSame(['mb', 'icb', 'bidv', 'acb', 'ocb'], array_column(array_filter($links, fn($l) => $l['autofill']), 'app'), 'apps that fill amount and reference come first');
-        $this->assertSame([], BankLinks::for('', 'bidv', 1, 'VR1'));
-        $this->assertSame([], BankLinks::for('x', 'bidv', 0, 'VR1'));
-    }
-
-    public function test_android_intent_gives_the_transfer_to_the_bank_package(): void
-    {
-        $https = BankLinks::https('bidv', '96247VQ9UU', 'bidv', 30000, 'VR1006');
-        $this->assertSame(
-            'intent://dl.vietqr.io/pay?app=bidv&ba=96247VQ9UU%40bidv&am=30000&tn=VR1006#Intent;scheme=https;package=com.vnpay.bidv;S.browser_fallback_url=https%3A%2F%2Fx%2Fopen;end',
-            BankLinks::androidIntent('bidv', $https, 'https://x/open'),
-            'autofill app gets the dl.vietqr.io link itself, by package');
-        $this->assertSame(
-            'intent://#Intent;scheme=vietcombankmobile;package=com.VCB;S.browser_fallback_url=https%3A%2F%2Fx%2Fopen;end',
-            BankLinks::androidIntent('vcb', (string)BankLinks::https('vcb', 'a', 'bidv', 1, 'VR1'), 'https://x/open'),
-            'an app that ignores the link is just opened');
-        $this->assertNull(BankLinks::androidIntent('evil', 'https://x', 'https://x'));
-        $this->assertSame('https://play.google.com/store/apps/details?id=com.mbmobile', BankLinks::storeUrl('mb'));
     }
 }
