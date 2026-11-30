@@ -83,8 +83,10 @@ final class OrderAppConfig
             'delivery'        => $this->rules?->frontend(),
             'min_order_vnd'   => $this->shop->minOrderVnd(),
             'restaurant'      => $this->shop->restaurantAddress(),
-            // Where the address map opens when the guest has no point yet.
-            'map_center'      => ['lat' => $this->shop->restaurant()->lat, 'lng' => $this->shop->restaurant()->lng],
+            // Where the address map opens: the restaurant the owner set (/admin/payments).
+            'map_center'      => $this->rules !== null
+                ? ['lat' => $this->rules->restaurant()->lat, 'lng' => $this->rules->restaurant()->lng]
+                : ['lat' => $this->shop->restaurant()->lat, 'lng' => $this->shop->restaurant()->lng],
             'phone'           => $this->shop->restaurantPhone(),
             'hours'           => $this->shop->hours(),
             'qr'              => $this->shop->isPaymentConfigured(),

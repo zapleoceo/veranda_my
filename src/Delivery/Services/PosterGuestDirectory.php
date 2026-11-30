@@ -82,7 +82,24 @@ final class PosterGuestDirectory implements GuestDirectoryInterface
             throw new \RuntimeException('Poster: client ' . $clientId . ' not readable, update skipped');
         }
         $params = self::updateParams($clientId, $cur, $fields);
-        $this->poster->client()->request('clients.updateClient', $params, 'POST');
+        try {
+            $this->poster->client()->request('clients.updateClient', $params, 'POST');
+        } catch (\RuntimeException $e) {
+            // Poster bug (checked live 2026-12-01): a card with a foreign
+            // number (+380…) can't be saved with its own phone — error 167
+            // «phone already exists» — while +84 numbers can. Without the
+            // phone Poster wipes it. So: save the fields without the phone,
+            // then put the same phone back (now nobody «has» it).
+            if (!isset($params['phone']) || !str_contains($e->getMessage(), '167')) throw $e;
+            $phoneless = $params;
+            unset($phoneless['phone']);
+            $this->poster->client()->request('clients.updateClient', $phoneless, 'POST');
+            try {
+                $this->poster->client()->request('clients.updateClient', $params, 'POST');
+            } catch (\Throwable) {
+                $this->poster->client()->request('clients.updateClient', $params, 'POST'); // the phone must come back
+            }
+        }
     }
 
     /** @internal public for tests */

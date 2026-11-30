@@ -23,6 +23,30 @@ final class OrderPageController
     ) {}
 
     /**
+     * GET /order/qr.png?am=30000&tn=VR1006 — the VietQR code for our account
+     * as PNG: shown in the Mini App, sent by the bot, saved to the gallery
+     * (?dl=1) for «scan from photo» in any banking app.
+     */
+    public function qr(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
+    {
+        $q = $request->getQueryParams();
+        $tn = (string)($q['tn'] ?? '');
+        $png = $this->payments?->qrPng((int)($q['am'] ?? 0), $tn);
+        if ($png === null) {
+            return $response->withStatus(404)->withHeader('Content-Type', 'text/plain; charset=utf-8');
+        }
+        $response->getBody()->write($png);
+        $r = $response
+            ->withHeader('Content-Type', 'image/png')
+            ->withHeader('Cache-Control', 'public, max-age=86400')
+            // Telegram's downloadFile fetches it from the Mini App's origin.
+            ->withHeader('Access-Control-Allow-Origin', '*');
+        return ($q['dl'] ?? '') === '1'
+            ? $r->withHeader('Content-Disposition', 'attachment; filename="veranda-' . preg_replace('/\W+/', '', $tn) . '.png"')
+            : $r;
+    }
+
+    /**
      * GET /order/bank?app=bidv&am=30000&tn=VR1006 — opened from the pay
      * screen in the phone's browser (a Mini App can only open https). It
      * hands the transfer to that banking app at once; a big button repeats
@@ -34,7 +58,7 @@ final class OrderPageController
         $app = (string)($q['app'] ?? '');
         $amount = (int)($q['am'] ?? 0);
         $ref = (string)($q['tn'] ?? '');
-        $step = ($q['step'] ?? '') === 'open' ? 'open' : 'pay';
+        $step = ($q['step'] ?? '') === 'manual' ? 'manual' : 'pay';
         $self = '/order/bank?' . http_build_query(['app' => $app, 'am' => $amount, 'tn' => $ref], '', '&', PHP_QUERY_RFC3986);
         $uri = $request->getUri();
         $origin = 'https://' . $uri->getHost() . ($uri->getPort() && !in_array($uri->getPort(), [80, 443], true) ? ':' . $uri->getPort() : '');

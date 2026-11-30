@@ -627,7 +627,7 @@ final class ServicesTest extends TestCase
         $this->links->link(5, 1043);
         $view = $this->payments([])->view($this->place([]));
         $this->assertSame('VR1001', $view['reference']);
-        $this->assertStringContainsString('img.vietqr.io/image/970418-96247VQ9UU', $view['qr_url']);
+        $this->assertSame('/order/qr.png?am=599000&tn=VR1001', $view['qr_url'], 'our own PNG, food + delivery');
         $this->assertStringContainsString('am=599000&tn=VR1001', $view['banks'][0]['url']);
     }
 

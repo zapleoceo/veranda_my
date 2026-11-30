@@ -28,7 +28,7 @@ final class DeliveryRules implements DeliveryAreaInterface
     public const DEFAULT_FREE_FROM = 200000;
     public const DEFAULT_CASH_MAX  = 500000;
     /** Restaurant (estimated from the map; ETA only). */
-    public const DEFAULT_RESTAURANT = [12.301441, 109.201343];
+    public const DEFAULT_RESTAURANT = [12.2978304, 109.2191066]; // Google Maps «Veranda - restaurant & bar»
     public const DEFAULT_ZONE = [
         [12.299029, 109.201389], [12.300098, 109.204463], [12.299486, 109.209466], [12.299687, 109.215356],
         [12.299341, 109.21934], [12.298293, 109.222178], [12.2961, 109.219733], [12.292932, 109.215188],

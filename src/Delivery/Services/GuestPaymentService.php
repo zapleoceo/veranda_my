@@ -9,6 +9,7 @@ use App\Delivery\Contracts\IncomingPaymentsInterface;
 use App\Delivery\Domain\BankLinks;
 use App\Delivery\Domain\GuestOrder;
 use App\Delivery\Domain\PaymentReference;
+use App\Delivery\Domain\VietQrPayload;
 use App\OnlineOrder\Contracts\PaymentQrProviderInterface;
 
 /**
@@ -41,12 +42,35 @@ final class GuestPaymentService
         return [
             'reference'    => $ref,
             'amount_vnd'   => $o->payableVnd(),
-            'qr_plain_url' => (string)($qr['qr_plain_url'] ?? $qr['qr_url']),
-            'qr_url'       => $qr['qr_url'],
+            // Our own PNG (img.vietqr.io now serves SVG, which Telegram can't send).
+            'qr_plain_url' => self::qrPath($o->payableVnd(), $ref),
+            'qr_url'       => self::qrPath($o->payableVnd(), $ref),
             'account'      => $qr['account'],
             'account_name' => $qr['account_name'],
             'banks'        => BankLinks::for((string)$qr['account'], $this->bankCode, $o->payableVnd(), $ref),
         ];
+    }
+
+    /**
+     * PNG of the VietQR code for our account (built here, see VietQrPayload);
+     * null when payments aren't configured or the input is not ours to show.
+     */
+    public function qrPng(int $amountVnd, string $reference): ?string
+    {
+        if ($amountVnd <= 0 || $amountVnd > 100_000_000 || !preg_match('/^VR\d{1,10}$/', $reference)) return null;
+        $qr = $this->qr->qrFor($amountVnd, $reference);
+        if ($qr === null) return null;
+        try {
+            return QrImage::png(VietQrPayload::build((string)$qr['bank'], (string)$qr['account'], $amountVnd, $reference));
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /** Our QR image URL (relative; prefix the site for Telegram). */
+    public static function qrPath(int $amountVnd, string $reference): string
+    {
+        return '/order/qr.png?' . http_build_query(['am' => $amountVnd, 'tn' => $reference]);
     }
 
     /**
@@ -63,13 +87,20 @@ final class GuestPaymentService
         $https = BankLinks::https($app, (string)$qr['account'], $this->bankCode, $amountVnd, $reference);
         if ($https === null) return null;
         $store = (string)BankLinks::storeUrl($app);
-        $openUrl = $selfUrl . (str_contains($selfUrl, '?') ? '&' : '?') . 'step=open';
-        [$name, $autofill] = BankLinks::APPS[$app];
+        // No banking app takes the transfer from a link on Android (checked:
+        // dl.vietqr.io only opens the app, and some apps — BIDV — refuse even
+        // that). So the page opens the app at once and, when it can't, stays
+        // with our QR to save and scan from the gallery: it never sends the
+        // guest to Google Play.
+        $manualUrl = $selfUrl . (str_contains($selfUrl, '?') ? '&' : '?') . 'step=manual';
+        [$name] = BankLinks::APPS[$app];
         return [
             'app'          => $app,
             'name'         => $name,
-            'autofill'     => $autofill && $step === 'pay',
-            'intent'       => $step === 'open' ? BankLinks::openIntent($app, $store) : BankLinks::androidIntent($app, $https, $openUrl),
+            'manual'       => $step === 'manual',
+            'autofill'     => false,
+            'qr'           => self::qrPath($amountVnd, $reference),
+            'intent'       => BankLinks::openIntent($app, $manualUrl),
             'https'        => $https,
             'store'        => $store,
             'account'      => (string)$qr['account'],

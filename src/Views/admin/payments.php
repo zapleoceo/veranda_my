@@ -13,10 +13,8 @@ $originLabel = [
     'env'  => ['Из .env (ещё не сохранён здесь)', '#d97706'],
     'none' => ['Не задан — оплата QR выключена', '#dc2626'],
 ][$origin] ?? ['—', '#6b7280'];
-$preview = $account->isComplete()
-    ? 'https://img.vietqr.io/image/' . rawurlencode($account->bankBin) . '-' . rawurlencode($account->accountNo)
-      . '-compact2.png?amount=10000&addInfo=TEST&accountName=' . rawurlencode($account->accountName)
-    : '';
+// The same QR guests get (built by us, NAPAS VietQR), 10 000 ₫ «VR0».
+$preview = $account->isComplete() ? '/order/qr.png?am=10000&tn=VR0' : '';
 ?>
 <div class="card" style="max-width:760px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1rem">
@@ -35,25 +33,45 @@ $preview = $account->isComplete()
     <div style="display:flex;gap:1.5rem;flex-wrap:wrap;align-items:flex-start">
         <form method="POST" style="flex:1 1 320px">
             <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+            <?php
+            /** @var list<array{id:string,bank:string,bin:string,number:string,holder:string,label:string,vas:list<string>}> $sepayAccounts */
+            $current = null;
+            foreach ($sepayAccounts as $a) {
+                if ($a["number"] === $form["acc"] || in_array($form["acc"], $a["vas"], true)) $current = $a;
+            }
+            $currentVa = $current !== null && $form["acc"] !== $current["number"] ? $form["acc"] : "";
+            ?>
+            <?php if ($sepayAccounts === []): ?>
+                <div style="padding:.75rem;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;font-size:.8rem;color:#991b1b;margin-bottom:.75rem">
+                    SePay не ответил (или нет SEPAY_API_TOKEN) — счёт нельзя выбрать. Оплата работает только через счета, подключённые к SePay.
+                </div>
+            <?php else: ?>
             <div style="margin-bottom:.75rem">
-                <label for="bank_bin">Банк</label>
-                <select id="bank_bin" name="bank_bin" required>
-                    <option value="">— выберите —</option>
-                    <?php foreach ($banks as $bin => [$code, $name]): ?>
-                        <option value="<?= $h($bin) ?>" <?= (string)$bin === $form['bin'] ? 'selected' : '' ?>><?= $h($name) ?> · <?= $h($bin) ?></option>
+                <label for="sepay">Счёт в SePay</label>
+                <select id="sepay" name="sepay" required>
+                    <?php foreach ($sepayAccounts as $a): ?>
+                        <option value="<?= $h($a["id"]) ?>" data-vas="<?= $h(implode(",", $a["vas"])) ?>" <?= $current !== null && $current["id"] === $a["id"] ? "selected" : "" ?>>
+                            <?= $h($a["bank"]) ?> · <?= $h($a["number"]) ?> · <?= $h($a["holder"]) ?><?= $a["label"] !== "" ? " (" . $h($a["label"]) . ")" : "" ?>
+                        </option>
                     <?php endforeach; ?>
                 </select>
-            </div>
-            <div style="margin-bottom:.75rem">
-                <label for="account_no">Номер счёта</label>
-                <input id="account_no" name="account_no" value="<?= $h($form['acc']) ?>" required
-                       autocomplete="off" spellcheck="false" style="font-family:ui-monospace,monospace" placeholder="96247VQ9UU">
+                <div style="font-size:.75rem;color:#6b7280;margin-top:.3rem">Список берётся из SePay: только туда переводы подтверждаются автоматически. Банк и имя владельца — из SePay.</div>
             </div>
             <div style="margin-bottom:1rem">
-                <label for="account_name">Имя владельца (как в банке, латиницей)</label>
-                <input id="account_name" name="account_name" value="<?= $h($form['name']) ?>"
-                       autocomplete="off" style="text-transform:uppercase" placeholder="NGUYEN VAN A">
+                <label for="va">Виртуальный счёт (VA) SePay — необязательно</label>
+                <input id="va" name="va" list="vaList" value="<?= $h($currentVa) ?>" autocomplete="off" spellcheck="false"
+                       style="font-family:ui-monospace,monospace;text-transform:uppercase" placeholder="96247VQ9UU">
+                <datalist id="vaList"></datalist>
+                <div style="font-size:.75rem;color:#6b7280;margin-top:.3rem">Если пусто — QR ведёт на сам счёт. VA из подсказки уже встречались в переводах этого счёта.</div>
             </div>
+            <script>
+            (function () {
+                var sel = document.getElementById("sepay"), dl = document.getElementById("vaList");
+                function fill() { var o = sel.options[sel.selectedIndex]; dl.innerHTML = (o.dataset.vas || "").split(",").filter(Boolean).map(function (v) { return "<option value=\"" + v + "\">"; }).join(""); }
+                sel.addEventListener("change", fill); fill();
+            })();
+            </script>
+            <?php endif; ?>
             <button type="submit" class="btn btn-primary"
                     onclick="return confirm('Новые QR-коды поведут на этот счёт. Сохранить?')">Сохранить</button>
         </form>
