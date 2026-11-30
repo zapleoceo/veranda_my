@@ -48,6 +48,14 @@ interface GuestOrderRepositoryInterface
 
     public function markPlaced(int $id, int $incomingOrderId): void;
 
+    /**
+     * Exclusive right to write a paid order to Poster (the cron and the
+     * guest's poll may race); false when someone else holds it.
+     */
+    public function lockSubmit(int $id): bool;
+
+    public function unlockSubmit(int $id): void;
+
     public function markFailed(int $id): void;
 
     public function find(int $id): ?GuestOrder;

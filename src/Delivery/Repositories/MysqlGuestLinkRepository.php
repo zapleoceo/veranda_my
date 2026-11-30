@@ -48,6 +48,12 @@ final class MysqlGuestLinkRepository implements GuestLinkRepositoryInterface
     private function ensureSchema(): void
     {
         if (self::$schemaReady) return;
+        SchemaOnce::ensure($this->db->t('tma_links'), __FILE__, fn() => $this->createSchema());
+        self::$schemaReady = true;
+    }
+
+    private function createSchema(): void
+    {
         $this->db->getPdo()->exec(
             "CREATE TABLE IF NOT EXISTS {$this->db->t('tma_links')} (
                 tg_user_id BIGINT NOT NULL PRIMARY KEY,
@@ -57,6 +63,5 @@ final class MysqlGuestLinkRepository implements GuestLinkRepositoryInterface
                 KEY idx_tma_links_client (client_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         );
-        self::$schemaReady = true;
     }
 }

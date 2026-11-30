@@ -12,7 +12,7 @@ import { store } from '../core/store.js';
 import { api } from '../core/api.js';
 import { esc, vnd, pct, qty as fmtQty, isMapsLink, hhmm as isoHhmm } from '../core/format.js';
 import { icon, openSheet, closeSheet, thumb } from '../core/ui.js';
-import { t, errorText } from '../core/i18n.js';
+import { t, errorText, lang } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 import { lineSum, lineLabel } from '../core/cart.js';
 import { openLogin } from './login.js';
@@ -552,13 +552,18 @@ export function onCheckoutClick(e, root, ctx) {
     return true;
 }
 
-/** «Not taking orders right now» — why, and when it opens again (menu and checkout). */
+/**
+ * «Not taking orders right now» (menu and checkout): when a staff pause
+ * ends, otherwise the working hours as on the site, with the link to them.
+ */
 export function closedBanner() {
     const i = store.intake;
     if (!i || i.open) return '';
-    const at = i.until ? isoHhmm(i.until) : '';
-    const why = i.reason === 'paused' && at ? t('intakeBackAt', { time: at })
-        : i.reason === 'morning' ? t('intakeFrom10')
-        : t('intakeLater');
-    return `<div class="closed-banner"><b>🌙 ${esc(t('intakeClosed'))}</b><span>${esc(why)}</span></div>`;
+    const at = i.reason === 'paused' && i.until ? isoHhmm(i.until) : '';
+    const hours = store.settings.site_hours || {};
+    const line = hours.lines?.[lang()] || hours.lines?.ru || '';
+    return `<div class="closed-banner"><b>🌙 ${esc(t('intakeClosed'))}</b>
+        ${at ? `<span>${esc(t('intakeBackAt', { time: at }))}</span>` : ''}
+        ${line ? `<span>${esc(t('workingHours'))}: ${line.split(' · ').map((p) => `<b class="num">${esc(p)}</b>`).join(' · ')}</span>` : ''}
+        ${hours.url ? `<a class="link small" href="${esc(hours.url)}" data-ext="1">${esc(t('hoursOnSite'))}</a>` : ''}</div>`;
 }

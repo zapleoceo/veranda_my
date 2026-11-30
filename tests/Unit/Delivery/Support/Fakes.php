@@ -113,6 +113,7 @@ final class FakeDirectory implements GuestDirectoryInterface
     {
         $this->updates[] = [$clientId, $fields];
         if (isset($fields['email'])) $this->clients[$clientId]['email'] = $fields['email'];
+        if (isset($fields['comment'])) $this->clients[$clientId]['comment'] = $fields['comment'];
     }
     public function checks(int $clientId, \DateTimeImmutable $from, \DateTimeImmutable $to): array { return []; }
 }
@@ -165,6 +166,10 @@ final class FakeOrders implements GuestOrderRepositoryInterface
         $this->replace($id, state: GuestOrder::STATE_PLACED, incoming: $incomingOrderId);
     }
     public function markFailed(int $id): void { $this->replace($id, state: GuestOrder::STATE_FAILED); }
+    /** @var array<int,bool> */
+    public array $locks = [];
+    public function lockSubmit(int $id): bool { if (isset($this->locks[$id])) return false; return $this->locks[$id] = true; }
+    public function unlockSubmit(int $id): void { unset($this->locks[$id]); }
     public function find(int $id): ?GuestOrder
     {
         $o = $this->rows[$id] ?? null;
@@ -187,7 +192,7 @@ final class FakeOrders implements GuestOrderRepositoryInterface
             if ($o->clientId !== $clientId || $o->payMethod !== GuestOrder::PAY_DEPOSIT || $o->createdAt < $since) continue;
             if (!in_array($o->state, [GuestOrder::STATE_CREATING, GuestOrder::STATE_PLACED], true)) continue;
             if ($o->incomingStatus === 7 || in_array($o->transactionStatus, [2, 3], true)) continue;
-            $sum += $o->amountVnd;
+            $sum += $o->payableVnd();
         }
         return $sum;
     }

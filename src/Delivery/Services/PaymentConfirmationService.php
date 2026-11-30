@@ -19,13 +19,22 @@ use App\Infrastructure\Logger;
  */
 final class PaymentConfirmationService
 {
-    /** @param ?\Closure(): void $pullBank fetches fresh transfers from SePay */
+    /** Paid but still not in Poster after this long: staff must step in. */
+    public const STUCK_AFTER_MIN = 10;
+
+    /**
+     * @param ?\Closure(): void $pullBank fetches fresh transfers from SePay
+     * @param ?\Closure(string): void $alertStaff posts an HTML line to the staff chat
+     * @param ?\Closure(int): bool $firstAlert true once per order (so staff hear once)
+     */
     public function __construct(
         private readonly GuestOrderRepositoryInterface $orders,
         private readonly GuestPaymentService           $payments,
         private readonly OrderPlacementService         $placement,
         private readonly StageNotifier                 $notifier,
         private readonly ?\Closure                     $pullBank = null,
+        private readonly ?\Closure                     $alertStaff = null,
+        private readonly ?\Closure                     $firstAlert = null,
     ) {}
 
     /**
@@ -61,7 +70,8 @@ final class PaymentConfirmationService
             $out['paid'] = count($this->payments->reconcile($now, $waiting));
         }
         foreach ($this->orders->readyToSubmit($since) as $o) {
-            if ($this->placement->submitPaid($o) !== null) $out['submitted']++;
+            if ($this->placement->submitPaid($o) !== null) { $out['submitted']++; continue; }
+            $this->alertIfStuck($o, $now);
         }
         $deadline = $now->modify('-' . StageNotifier::PAY_WINDOW_MIN . ' minutes');
         foreach ($this->orders->unpaidAwaiting($deadline) as $o) {
@@ -72,6 +82,22 @@ final class PaymentConfirmationService
             }
         }
         return $out;
+    }
+
+    /** A paid order Poster keeps refusing would otherwise only be in the log. */
+    private function alertIfStuck(GuestOrder $o, \DateTimeImmutable $now): void
+    {
+        if ($this->alertStaff === null || $o->paidAt === null) return;
+        if ($o->paidAt > $now->modify('-' . self::STUCK_AFTER_MIN . ' minutes')) return;
+        if ($this->firstAlert !== null && !($this->firstAlert)($o->id)) return;
+        try {
+            ($this->alertStaff)(sprintf(
+                '⚠️ <b>Оплаченный заказ №%d (%s) не удаётся передать в Poster</b> уже %d+ мин. Гость заплатил %s ₫ — оформите заказ вручную и свяжитесь с гостем.',
+                $o->id, htmlspecialchars($o->reference()), self::STUCK_AFTER_MIN, number_format($o->payableVnd(), 0, '.', ' ')
+            ));
+        } catch (\Throwable $e) {
+            $this->warn('stuck alert failed', ['order' => $o->id, 'err' => $e->getMessage()]);
+        }
     }
 
     private function pull(): void

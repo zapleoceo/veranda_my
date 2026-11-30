@@ -33,7 +33,12 @@ class PosterCashShift
                 'timezone' => 'client',
             ], 'GET');
         } catch (\Throwable) {
-            return null;
+            // Poster down: keep the last known answer and ask again in a
+            // minute, instead of every request waiting on a dead API.
+            $c = is_file($file) ? json_decode((string)@file_get_contents($file), true) : null;
+            if (!is_array($c) || !isset($c['open'])) return null;
+            @touch($file, time() - self::TTL + 60);
+            return ['open' => (bool)$c['open'], 'since' => $c['since'] ?? null];
         }
         $out = self::fromRows(is_array($rows) ? $rows : []);
         @file_put_contents($file, json_encode($out), LOCK_EX);

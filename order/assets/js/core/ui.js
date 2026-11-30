@@ -26,7 +26,7 @@ let sheetClose = null;
  */
 export function openSheet(html, { photo = false, onClose = null, label = '' } = {}) {
     const scrim = document.getElementById('scrim');
-    scrim.innerHTML = `<div class="sheet${photo ? ' photo' : ''}" role="dialog" aria-modal="true"${label ? ` aria-label="${label}"` : ''}>${html}</div>`;
+    scrim.innerHTML = `<div class="sheet${photo ? ' photo' : ''}" role="dialog" aria-modal="true"${label ? ` aria-label="${esc(label)}"` : ''}>${html}</div>`;
     scrim.hidden = false;
     document.body.classList.add('sheet-open');
     sheetClose = onClose;

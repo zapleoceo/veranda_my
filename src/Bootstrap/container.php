@@ -775,7 +775,7 @@ return [
             static fn(\App\Delivery\Domain\GuestOrder $o): ?string =>
                 $c->get(\App\Delivery\Services\GuestPaymentService::class)->view($o) === null ? null
                     : preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/'))
-                        . \App\Delivery\Services\GuestPaymentService::qrPath($o->payableVnd(), $o->reference(), true),
+                        . $c->get(\App\Delivery\Services\GuestPaymentService::class)->qrPath($o->payableVnd(), $o->reference(), true),
             preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/')) . '/order/',
         ),
     \App\Delivery\Services\GuestPaymentService::class => fn($c) =>
@@ -783,6 +783,8 @@ return [
             $c->get(\App\OnlineOrder\Contracts\PaymentQrProviderInterface::class),
             $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
             $c->get(\App\Delivery\Contracts\IncomingPaymentsInterface::class),
+            // QR image URLs are signed with a key derived from the bot token.
+            ($t = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken()) !== '' ? hash('sha256', 'tma-qr|' . $t) : '',
         ),
     \App\Delivery\Services\OrderTrackingService::class => fn($c) =>
         new \App\Delivery\Services\OrderTrackingService(
@@ -852,6 +854,12 @@ return [
                 $c->get(\App\Payday3\Contracts\SepaySyncServiceInterface::class)->sync(
                     \App\Payday3\Domain\DateRange::of($now->modify('-1 day')->format('Y-m-d'), $now->format('Y-m-d'))
                 );
+            },
+            static fn(string $html) => $c->get(\App\Delivery\Contracts\GuestNotifierInterface::class)->toStaff($html),
+            // Once per order: a marker file next to the other order caches.
+            static function (int $id): bool {
+                $mark = Config::privateDir('cache') . '/tma_stuck_' . $id . '.ok';
+                return !is_file($mark) && @file_put_contents($mark, date('c')) !== false;
             },
         ),
     \App\Delivery\Http\OrderPageController::class => fn($c) =>
