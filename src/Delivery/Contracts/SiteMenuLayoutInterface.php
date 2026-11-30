@@ -18,7 +18,8 @@ interface SiteMenuLayoutInterface
      * @return list<array{
      *   section_id:int, section:array{ru:string,en:string,vi:string},
      *   category_id:int, category:array{ru:string,en:string,vi:string},
-     *   poster_ids:list<int>
+     *   poster_ids:list<int>,
+     *   titles:array<int, array{ru:string,en:string,vi:string}>
      * }>
      */
     public function layout(): array;

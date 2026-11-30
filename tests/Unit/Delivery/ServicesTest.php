@@ -242,7 +242,7 @@ final class ServicesTest extends TestCase
         $this->assertNull($o->incomingOrderId);
         $this->assertSame(28000, $o->deliveryFeeVnd);
         $this->assertSame(12, $o->travelMin, '2.4 km × 3.2 + 4');
-        $this->assertSame([6, 0], [$o->lines[0]->prepMin, $o->lines[1]->prepMin], 'hookah has no kitchen station');
+        $this->assertSame([5, 0], [$o->lines[0]->prepMin, $o->lines[1]->prepMin], 'hookah has no kitchen station; 6 min shows as ~5');
         $this->assertSame([], $this->writer->drafts, 'nothing in Poster before the transfer');
         $this->assertSame([], $this->bot->staff, 'staff hear only about paid orders');
         $this->assertSame(5, $this->bot->guest[0][0]);
@@ -717,7 +717,7 @@ final class ServicesTest extends TestCase
         $view = (new GuestMenuService($this->menu, new FakeStats([301 => 6], 0, [601, 301, 9999]), 15))->view();
         $byId = array_column($view['products'], null, 'id');
         $this->assertTrue($byId[301]['tracked']);
-        $this->assertSame(6, $byId[301]['prep_min']);
+        $this->assertSame(5, $byId[301]['prep_min']);
         $this->assertFalse($byId[101]['tracked'], 'station but no history: default time, not tracked');
         $this->assertSame(15, $byId[101]['prep_min']);
         $this->assertSame(0, $byId[601]['prep_min']);
@@ -725,6 +725,16 @@ final class ServicesTest extends TestCase
         $this->assertArrayHasKey(204, $byId, 'variant-only dish with price 0 is still sellable');
     }
 
+
+    public function test_prep_time_is_one_rule_for_similar_dishes(): void
+    {
+        // 301 (cat 1, station 2) has history; 999 in the same category has none.
+        $menu = new FakeMenu(array_merge(Fakes::menu(), [new \App\Order\Domain\MenuItem(999, 1, 'Комбуча манго', 30000, false, '', [], [], 9, false, 2)]));
+        $view = (new GuestMenuService($menu, new FakeStats([301 => 3]), 15))->view();
+        $byId = array_column($view['products'], null, 'id');
+        $this->assertSame([5, 5], [$byId[301]['prep_min'], $byId[999]['prep_min']], 'no history: the category time, not the 15-min default');
+        $this->assertSame([5, 10, 15, 20], array_map([GuestMenuService::class, 'bucket'], [1, 9, 14, 21]));
+    }
     public function test_menu_follows_the_site_layout(): void
     {
         $n = static fn(string $ru, string $en) => ['ru' => $ru, 'en' => $en, 'vi' => $ru];

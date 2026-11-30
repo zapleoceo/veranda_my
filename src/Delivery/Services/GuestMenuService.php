@@ -68,8 +68,38 @@ final class GuestMenuService
     public function prepFor(MenuItem $item): array
     {
         if ($item->workshopId <= 0) return [0, false];
-        $prep = $this->prepMinutes()[$item->id] ?? null;
-        return $prep !== null ? [max(1, $prep), true] : [$this->defaultPrepMin, false];
+        // Own history first; a dish with too few tickets takes its
+        // category's typical time, then its station's — so the seven
+        // kombuchas don't show 1, 3, 4 and 15 minutes. Shown in 5-minute
+        // steps: a guest reads «~5 min», not a kitchen median.
+        $prep = $this->prepMinutes()[$item->id]
+            ?? $this->groupPrep()['c'][$item->categoryId]
+            ?? $this->groupPrep()['w'][$item->workshopId]
+            ?? null;
+        return $prep !== null ? [self::bucket($prep), true] : [self::bucket($this->defaultPrepMin), false];
+    }
+
+    /** 1–7 → 5, 8–12 → 10, 13–17 → 15 … */
+    public static function bucket(int $min): int
+    {
+        return $min <= 7 ? 5 : (int)(round($min / 5) * 5);
+    }
+
+    private ?array $groupCache = null;
+
+    /** @return array{c: array<int,int>, w: array<int,int>} median prep by Poster category and by station */
+    private function groupPrep(): array
+    {
+        if ($this->groupCache !== null) return $this->groupCache;
+        $byCat = []; $byWs = [];
+        $known = $this->prepMinutes();
+        foreach ($this->safe(fn() => $this->catalog(), []) as $item) {
+            if (!isset($known[$item->id]) || $item->workshopId <= 0) continue;
+            $byCat[$item->categoryId][] = $known[$item->id];
+            $byWs[$item->workshopId][] = $known[$item->id];
+        }
+        $median = static function (array $v): int { sort($v); $n = count($v); return $n % 2 ? $v[intdiv($n, 2)] : (int)round(($v[$n / 2 - 1] + $v[$n / 2]) / 2); };
+        return $this->groupCache = ['c' => array_map($median, $byCat), 'w' => array_map($median, $byWs)];
     }
 
     public function view(): array
@@ -98,6 +128,8 @@ final class GuestMenuService
                 $j = $catalog[$pid]->toJson();
                 unset($j['hidden'], $j['sort']);
                 $j['category_id'] = $cat['category_id'];
+                // The site's own names (ru/en/vi): «Комбуча манго», not a bare «Комбуча».
+                if (isset($cat['titles'][$pid])) $j['names'] = $cat['titles'][$pid];
                 $j['prep_min'] = $prep;
                 $j['tracked']  = $tracked;
                 $products[] = $j;

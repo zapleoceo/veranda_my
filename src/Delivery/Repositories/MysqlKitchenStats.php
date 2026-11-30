@@ -26,7 +26,8 @@ final class MysqlKitchenStats implements KitchenStatsInterface
 
     public function prepMinutes(): array
     {
-        $file = Config::privateDir('cache') . '/tma_prep_minutes.json';
+        // v2: fast tickets are counted (the old cache had them dropped).
+        $file = Config::privateDir('cache') . '/tma_prep_minutes_v2.json';
         if (is_file($file) && filemtime($file) > time() - self::CACHE_TTL) {
             $cached = json_decode((string)@file_get_contents($file), true);
             if (is_array($cached)) return array_map('intval', $cached);
@@ -43,13 +44,17 @@ final class MysqlKitchenStats implements KitchenStatsInterface
         $byDish = [];
         foreach ($rows as $r) {
             $sec = (int)$r['sec'];
-            if ($sec < 60 || $sec > 90 * 60) continue;
+            // Drinks are often «ready» within seconds: those tickets are the
+            // typical case, not noise. Dropping everything under a minute
+            // (as before) left only the rare slow kombucha and made it «15 min».
+            // Over 90 min is a ticket nobody closed.
+            if ($sec <= 0 || $sec > 90 * 60) continue;
             $byDish[(int)$r['dish_id']][] = $sec;
         }
         $out = [];
         foreach ($byDish as $dish => $secs) {
             if (count($secs) < self::MIN_SAMPLES) continue;
-            $out[$dish] = (int)round(self::median($secs) / 60);
+            $out[$dish] = max(1, (int)round(self::median($secs) / 60));
         }
 
         @file_put_contents($file, json_encode($out), LOCK_EX);
