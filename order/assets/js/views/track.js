@@ -11,12 +11,16 @@ import { thumb, icon } from '../core/ui.js';
 import { t, errorText, lang } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 import { openOnMap } from '../core/map.js';
+import { cancelOrder } from './pay.js';
 
 const POLL_MS = 8000;
 const FINAL = new Set(['done', 'canceled', 'failed']);
 
 /** «Open on map»: the order's own point, the same pair the courier gets. */
 export function onTrackClick(e, root, ctx, params) {
+    // Unpaid QR order: back to the cart to change it or pay another way.
+    const cancel = e.target.closest('[data-act="cancel"]');
+    if (cancel) { cancelOrder(cancel, ctx, { id: Number(cancel.dataset.id) }); return true; }
     if (!e.target.closest('[data-act="map"]')) return false;
     if (params.order?.point) openOnMap(params.order.point, { title: t('deliveryPoint') });
     return true;
@@ -131,7 +135,8 @@ function html(o) {
             ${o.point ? `<button class="rowbtn" type="button" data-act="map"><span class="v"><b>${icon.pin} ${esc(t('openOnMap'))}</b></span></button>` : ''}
             ${o.scheduled_at ? `<div class="rowbtn static"><span class="k">${esc(t('when'))}</span><span class="v"><b>${esc(t('atTime', { time: hhmm(o.scheduled_at) }))}</b></span></div>` : ''}
             <div class="rowbtn static"><span class="k">${esc(t('payment'))}</span><span class="v"><b class="num">${vnd(o.amount_vnd)}</b>
-                <span class="wrap">${esc(o.pay_method === 'qr' ? (o.paid ? t('paidByTransfer') : t('waitingTransfer')) : o.pay_method === 'wallet' ? t('payDeposit') : (o.mode === 'delivery' ? t('payCashCourier') : t('payCashTill')))}${o.discount_pct > 0 ? ' · ' + esc(t('withDiscount', { pct: pct(o.discount_pct) })) : ''}${o.delivery_fee_vnd > 0 ? ' · ' + esc(t('plusDelivery', { fee: vnd(o.delivery_fee_vnd) })) : (o.mode === 'delivery' && o.delivery_fee_known === false ? ' · ' + esc(t('deliveryFee')) + ': ' + esc(t('feeByManager')) : '')}</span></span></div>
+                <span class="wrap">${esc(o.pay_method === 'qr' ? (o.paid ? t('paidByTransfer') : t('waitingTransfer')) : o.pay_method === 'wallet' ? t('payDeposit') : (o.mode === 'delivery' ? t('payCashCourier') : t('payCashTill')))}${o.discount_pct > 0 ? ' · ' + esc(t('withDiscount', { pct: pct(o.discount_pct) })) : ''}${o.mode !== 'delivery' ? '' : o.delivery_fee_vnd > 0 ? ' · ' + esc(t('plusDelivery', { fee: vnd(o.delivery_fee_vnd) })) : o.delivery_fee_known === false ? ' · ' + esc(t('deliveryFee')) + ': ' + esc(t('feeByManager')) : ' · ' + esc(t('freeDelivery'))}</span></span></div>
         </div>
+        ${o.can_cancel ? `<button class="link small center-link muted-link" type="button" data-act="cancel" data-id="${o.id}">${esc(t('changeOrder'))}</button>` : ''}
         <p class="note">${esc(t('trackNote'))}</p>`;
 }

@@ -83,7 +83,7 @@ export function renderPay(root, ctx, params) {
  * «Change the order or payment»: an unpaid QR order is dropped (nothing is
  * in Poster yet) and its cart comes back, so checkout opens as it was.
  */
-async function cancelOrder(btn, ctx, order) {
+export async function cancelOrder(btn, ctx, order) {
     if (!(await tg.confirm(t('changeOrderAsk')))) return;
     btn.disabled = true;
     try {

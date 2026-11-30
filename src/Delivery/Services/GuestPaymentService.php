@@ -52,22 +52,26 @@ final class GuestPaymentService
      * PNG of the VietQR code for our account (built here, see VietQrPayload);
      * null when payments aren't configured or the input is not ours to show.
      */
-    public function qrPng(int $amountVnd, string $reference): ?string
+    public function qrPng(int $amountVnd, string $reference, bool $card = false): ?string
     {
         if ($amountVnd <= 0 || $amountVnd > 100_000_000 || !preg_match('/^VR\d{1,10}$/', $reference)) return null;
         $qr = $this->qr->qrFor($amountVnd, $reference);
         if ($qr === null) return null;
         try {
-            return QrImage::png(VietQrPayload::build((string)$qr['bank'], (string)$qr['account'], $amountVnd, $reference));
+            $payload = VietQrPayload::build((string)$qr['bank'], (string)$qr['account'], $amountVnd, $reference);
+            // The styled card for the bot and the gallery; the bare code for the in-app frame.
+            return $card
+                ? QrImage::card($payload, number_format($amountVnd, 0, '.', ' ') . ' ₫', $reference . ' · ' . (string)$qr['account_name'])
+                : QrImage::png($payload);
         } catch (\Throwable) {
             return null;
         }
     }
 
-    /** Our QR image URL (relative; prefix the site for Telegram). */
-    public static function qrPath(int $amountVnd, string $reference): string
+    /** Our QR image URL (relative; prefix the site for Telegram); $card = the styled card. */
+    public static function qrPath(int $amountVnd, string $reference, bool $card = false): string
     {
-        return '/order/qr.png?' . http_build_query(['am' => $amountVnd, 'tn' => $reference]);
+        return '/order/qr.png?' . http_build_query(['am' => $amountVnd, 'tn' => $reference] + ($card ? ['style' => 'card'] : []));
     }
 
 

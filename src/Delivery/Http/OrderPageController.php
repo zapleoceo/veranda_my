@@ -31,7 +31,9 @@ final class OrderPageController
     {
         $q = $request->getQueryParams();
         $tn = (string)($q['tn'] ?? '');
-        $png = $this->payments?->qrPng((int)($q['am'] ?? 0), $tn);
+        // A download (dl=1) and the bot get the styled card; the in-app frame the bare code.
+        $card = ($q['style'] ?? '') === 'card' || ($q['dl'] ?? '') === '1';
+        $png = $this->payments?->qrPng((int)($q['am'] ?? 0), $tn, $card);
         if ($png === null) {
             return $response->withStatus(404)->withHeader('Content-Type', 'text/plain; charset=utf-8');
         }
