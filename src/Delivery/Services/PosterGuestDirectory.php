@@ -84,7 +84,7 @@ final class PosterGuestDirectory implements GuestDirectoryInterface
         $params = self::updateParams($clientId, $cur, $fields);
         try {
             $this->poster->client()->request('clients.updateClient', $params, 'POST');
-        } catch (\RuntimeException $e) {
+        } catch (\Throwable $e) { // the Poster client throws its own exception class
             // Poster bug (checked live 2026-12-01): a card with a foreign
             // number (+380…) can't be saved with its own phone — error 167
             // «phone already exists» — while +84 numbers can. Without the
