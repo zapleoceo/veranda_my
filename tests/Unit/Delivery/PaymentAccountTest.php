@@ -189,7 +189,6 @@ final class PaymentAccountTest extends TestCase
         $this->assertSame('970418', $cfg->vietQrBankBin());
         $this->assertSame('96247VQ9UU', $cfg->vietQrAccountNo());
         $this->assertSame('BOKAREV STANISLAV', $cfg->vietQrAccountName());
-        $this->assertSame('bidv', (new OrderAppConfig($cfg))->bankCode());
     }
 
     public function test_config_without_a_source_keeps_reading_env(): void
@@ -197,13 +196,6 @@ final class PaymentAccountTest extends TestCase
         $this->env('970422', 'MBACC');
         $cfg = new OnlineOrderConfig();
         $this->assertSame('MBACC', $cfg->vietQrAccountNo());
-        $this->assertSame('mb', (new OrderAppConfig($cfg))->bankCode());
     }
 
-    public function test_explicit_bank_code_still_overrides(): void
-    {
-        $_ENV['TMA_BANK_CODE'] = 'BIDV';
-        $cfg = new OnlineOrderConfig($this->fixed(new PaymentAccount('970436', 'X1234', '')));
-        $this->assertSame('bidv', (new OrderAppConfig($cfg))->bankCode());
-    }
 }

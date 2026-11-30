@@ -39,9 +39,8 @@ export function renderPay(root, ctx, params) {
             <div class="qr-meta"><span class="num">${esc(p.reference)} · ${esc(p.account_name || '')}</span><span class="vietqr">VietQR · NAPAS 247</span></div>
         </div>
         <button class="btn primary block" type="button" data-act="saveqr">${esc(t('saveQr'))}</button>
-        <ol class="pay-steps"><li>${esc(t('payStep1'))}</li><li>${esc(t('payStep2'))}</li><li>${esc(t('payStep3'))}</li></ol>
-        <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b><div class="small muted">${esc(t('waitingHint'))}</div></div></div>
-        <button class="btn ghost block" type="button" data-act="check">${esc(t('checkPayment'))}</button>
+        <p class="pay-how">${esc(t('payHowTo'))}</p>
+        <div class="pay-wait"><span class="dot" aria-hidden="true"></span><span class="grow">${esc(t('waitingTransfer'))}…</span><button class="link small" type="button" data-act="check">${esc(t('checkPaymentShort'))}</button></div>
         <details class="pay-qr"><summary>${esc(t('payDetails'))}</summary>
         <div class="group">
             <div class="copyrow"><div class="v"><small>${esc(t('reference'))}</small><b class="num">${esc(p.reference)}</b></div><button class="copy" type="button" data-copy="${esc(p.reference)}">${icon.copy} ${esc(t('copy'))}</button></div>

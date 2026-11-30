@@ -775,7 +775,6 @@ return [
             $c->get(\App\OnlineOrder\Contracts\PaymentQrProviderInterface::class),
             $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
             $c->get(\App\Delivery\Contracts\IncomingPaymentsInterface::class),
-            $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->bankCode(),
         ),
     \App\Delivery\Services\OrderTrackingService::class => fn($c) =>
         new \App\Delivery\Services\OrderTrackingService(

@@ -375,8 +375,6 @@ $app->get('/onlineorder/assets/{file:.+}', [StaticController::class, 'onlineorde
 // is authenticated by Telegram's signed initData (TelegramAuthMiddleware),
 // stateless — Telegram Web runs Mini Apps in a third-party iframe.
 $app->get('/order[/]', [\App\Delivery\Http\OrderPageController::class, 'index']);
-// Hands a VietQR transfer to the guest's banking app (opened in the phone's browser).
-$app->get('/order/bank', [\App\Delivery\Http\OrderPageController::class, 'bank']);
 // The VietQR code as PNG (built here; img.vietqr.io serves SVG now).
 $app->get('/order/qr.png', [\App\Delivery\Http\OrderPageController::class, 'qr']);
 $app->group('/order/api', function (RouteCollectorProxy $api) {

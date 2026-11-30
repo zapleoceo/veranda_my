@@ -535,7 +535,7 @@ final class ServicesTest extends TestCase
 
     private function payments(array $rows): GuestPaymentService
     {
-        return new GuestPaymentService(new VietQrPaymentProvider(new OnlineOrderConfig()), $this->orders, new FakePayments($rows), 'bidv');
+        return new GuestPaymentService(new VietQrPaymentProvider(new OnlineOrderConfig()), $this->orders, new FakePayments($rows));
     }
 
     public function test_transfer_with_reference_and_enough_money_pays_the_order(): void
@@ -628,7 +628,7 @@ final class ServicesTest extends TestCase
         $view = $this->payments([])->view($this->place([]));
         $this->assertSame('VR1001', $view['reference']);
         $this->assertSame('/order/qr.png?am=599000&tn=VR1001', $view['qr_url'], 'our own PNG, food + delivery');
-        $this->assertStringContainsString('am=599000&tn=VR1001', $view['banks'][0]['url']);
+        $this->assertArrayNotHasKey('banks', $view, 'no bank picker: the QR is the payment');
     }
 
     // ── Tracking + notifications ───────────────────────────────

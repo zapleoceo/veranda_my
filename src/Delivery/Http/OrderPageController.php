@@ -46,34 +46,6 @@ final class OrderPageController
             : $r;
     }
 
-    /**
-     * GET /order/bank?app=bidv&am=30000&tn=VR1006 — opened from the pay
-     * screen in the phone's browser (a Mini App can only open https). It
-     * hands the transfer to that banking app at once; a big button repeats
-     * it when the browser wants a tap. Only our own account is ever used.
-     */
-    public function bank(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
-    {
-        $q = $request->getQueryParams();
-        $app = (string)($q['app'] ?? '');
-        $amount = (int)($q['am'] ?? 0);
-        $ref = (string)($q['tn'] ?? '');
-        $step = ($q['step'] ?? '') === 'manual' ? 'manual' : 'pay';
-        $self = '/order/bank?' . http_build_query(['app' => $app, 'am' => $amount, 'tn' => $ref], '', '&', PHP_QUERY_RFC3986);
-        $uri = $request->getUri();
-        $origin = 'https://' . $uri->getHost() . ($uri->getPort() && !in_array($uri->getPort(), [80, 443], true) ? ':' . $uri->getPort() : '');
-        $h = $this->payments?->handoff($app, $amount, $ref, $origin . $self, $step);
-        $bot = $this->config->botUsername();
-
-        ob_start();
-        require __DIR__ . '/../../Views/order/bank.php';
-        $response->getBody()->write((string)ob_get_clean());
-        return $response
-            ->withStatus($h === null ? 404 : 200)
-            ->withHeader('Content-Type', 'text/html; charset=utf-8')
-            ->withHeader('Referrer-Policy', 'no-referrer')
-            ->withHeader('Cache-Control', 'no-store');
-    }
 
     public function index(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {

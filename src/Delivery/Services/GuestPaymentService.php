@@ -6,7 +6,6 @@ namespace App\Delivery\Services;
 
 use App\Delivery\Contracts\GuestOrderRepositoryInterface;
 use App\Delivery\Contracts\IncomingPaymentsInterface;
-use App\Delivery\Domain\BankLinks;
 use App\Delivery\Domain\GuestOrder;
 use App\Delivery\Domain\PaymentReference;
 use App\Delivery\Domain\VietQrPayload;
@@ -30,7 +29,6 @@ final class GuestPaymentService
         private readonly PaymentQrProviderInterface    $qr,
         private readonly GuestOrderRepositoryInterface $orders,
         private readonly IncomingPaymentsInterface     $payments,
-        private readonly string                        $bankCode,
     ) {}
 
     /** @return ?array payment block for the guest, null when QR isn't configured */
@@ -47,7 +45,6 @@ final class GuestPaymentService
             'qr_url'       => self::qrPath($o->payableVnd(), $ref),
             'account'      => $qr['account'],
             'account_name' => $qr['account_name'],
-            'banks'        => BankLinks::for((string)$qr['account'], $this->bankCode, $o->payableVnd(), $ref),
         ];
     }
 
@@ -73,42 +70,6 @@ final class GuestPaymentService
         return '/order/qr.png?' . http_build_query(['am' => $amountVnd, 'tn' => $reference]);
     }
 
-    /**
-     * What /order/bank needs to hand the transfer to one banking app on
-     * Android. $step 'pay' gives the app the transfer; when that intent
-     * can't be resolved the page comes back with 'open', which only starts
-     * the app (and goes to Google Play when it isn't installed).
-     */
-    public function handoff(string $app, int $amountVnd, string $reference, string $selfUrl, string $step = 'pay'): ?array
-    {
-        if (!isset(BankLinks::APPS[$app]) || $amountVnd <= 0 || !preg_match('/^VR\d{1,10}$/', $reference)) return null;
-        $qr = $this->qr->qrFor($amountVnd, $reference);
-        if ($qr === null) return null;
-        $https = BankLinks::https($app, (string)$qr['account'], $this->bankCode, $amountVnd, $reference);
-        if ($https === null) return null;
-        $store = (string)BankLinks::storeUrl($app);
-        // No banking app takes the transfer from a link on Android (checked:
-        // dl.vietqr.io only opens the app, and some apps — BIDV — refuse even
-        // that). So the page opens the app at once and, when it can't, stays
-        // with our QR to save and scan from the gallery: it never sends the
-        // guest to Google Play.
-        $manualUrl = $selfUrl . (str_contains($selfUrl, '?') ? '&' : '?') . 'step=manual';
-        [$name] = BankLinks::APPS[$app];
-        return [
-            'app'          => $app,
-            'name'         => $name,
-            'manual'       => $step === 'manual',
-            'autofill'     => false,
-            'qr'           => self::qrPath($amountVnd, $reference),
-            'intent'       => BankLinks::openIntent($app, $manualUrl),
-            'https'        => $https,
-            'store'        => $store,
-            'account'      => (string)$qr['account'],
-            'account_name' => (string)$qr['account_name'],
-            'amount_vnd'   => $amountVnd,
-            'reference'    => $reference,
-        ];
-    }
 
     /**
      * Mark every waiting QR order whose transfer arrived.
