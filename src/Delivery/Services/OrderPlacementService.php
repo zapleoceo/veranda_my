@@ -104,6 +104,17 @@ final class OrderPlacementService
         $discountPct = $profile->discountPct();
         $amount = $priced->totalAfterDiscountVnd($discountPct);
 
+        // ── Deposit: the balance on the Poster card, minus deposit orders
+        // the cashier hasn't closed yet (Poster debits only at closing).
+        // Nothing is debited here: the cashier closes the check with the
+        // deposit, so the write-off is tied to the check as at the till.
+        $depositLeft = 0;
+        if ($req->payMethod === GuestOrder::PAY_DEPOSIT) {
+            if (!$this->config->depositEnabled()) throw new OrderAppError('deposit_disabled');
+            $depositLeft = max(0, $profile->depositVnd) - $this->orders->depositInFlight($profile->clientId, $now->modify('-2 days'));
+            if ($amount > $depositLeft) throw new OrderAppError('deposit_insufficient');
+        }
+
         // ── Where it goes ───────────────────────────────────────────
         $address = null; $feeVnd = 0; $travelMin = 0;
         if ($req->mode === GuestOrder::MODE_DELIVERY) {
@@ -186,7 +197,7 @@ final class OrderPlacementService
             lastName:         '',
             serviceMode:      $serviceMode,
             lines:            $priced->cartLines(),
-            comment:          self::marker($id) . "\n" . $this->payLine($req->mode, $req->payMethod, $amount, $id) . "\n" . $tail,
+            comment:          self::marker($id) . "\n" . $this->payLine($req->mode, $req->payMethod, $amount, $id, $depositLeft) . "\n" . $tail,
             address:          $address,
             deliveryPriceVnd: $feeVnd,
             clientId:         $profile->clientId,
@@ -302,11 +313,15 @@ final class OrderPlacementService
     }
 
     /** Second line of the Poster comment: how it is paid. */
-    private function payLine(string $mode, string $payMethod, int $amount, int $id): string
+    private function payLine(string $mode, string $payMethod, int $amount, int $id, int $depositLeft = 0): string
     {
         $money = number_format($amount, 0, '.', ' ') . ' ₫';
         if ($payMethod === GuestOrder::PAY_QR) {
             return 'ОПЛАЧЕНО ЗАРАНЕЕ: QR-перевод ' . $money . ', назначение ' . PaymentReference::for($id) . ' (подтверждено SePay)';
+        }
+        if ($payMethod === GuestOrder::PAY_DEPOSIT) {
+            return 'ОПЛАТА С ДЕПОЗИТА ГОСТЯ: ' . $money . ' — закрыть чек депозитом (свободно на депозите '
+                . number_format($depositLeft, 0, '.', ' ') . ' ₫)';
         }
         return 'Оплата: ' . ($mode === GuestOrder::MODE_DELIVERY ? 'наличными курьеру ' : 'на кассе ') . $money;
     }

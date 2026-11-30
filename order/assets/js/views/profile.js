@@ -34,6 +34,7 @@ export function renderProfile(root, ctx) {
             <span class="big num">${pct(p.discount_pct || 0)}</span>
             <small>${esc(p.discount_pct > 0 ? t('discountEverywhere') : t('noDiscountYet'))}</small>
             ${p.spent_vnd > 0 ? `<small class="num spent">${esc(t('spent', { sum: vnd(p.spent_vnd) }))}</small>` : ''}
+            ${p.deposit_vnd > 0 ? `<small class="num spent">${esc(t('depositBalance'))}: ${vnd(p.deposit_vnd)}</small>` : ''}
         </div>
         <div class="group">
             ${row('name', t('name'), p.name, t('howToCall'))}

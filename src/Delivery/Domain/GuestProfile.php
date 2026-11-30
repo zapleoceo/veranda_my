@@ -29,6 +29,8 @@ final class GuestProfile
         public readonly array   $addresses,
         // Poster loyalty_type: 1 = bonus points, 2 = discount.
         public readonly int     $loyaltyType = 2,
+        /** Poster deposit (ewallet) balance, VND; staff top it up at the till. */
+        public readonly int     $depositVnd = 0,
     ) {}
 
     public static function fromPoster(array $r): self
@@ -68,6 +70,8 @@ final class GuestProfile
             spentVnd:         (int)round(((float)($r['total_payed_sum'] ?? 0)) / 100),
             addresses:        $addresses,
             loyaltyType:      (int)($r['loyalty_type'] ?? 2),
+            // ewallet is in Poster minor units (VND × 100) like every Poster sum.
+            depositVnd:       (int)floor(((float)($r['ewallet'] ?? 0)) / 100),
         );
     }
 
@@ -100,7 +104,7 @@ final class GuestProfile
         return new self(
             $this->clientId, $this->firstName, $this->lastName, $this->phone, $this->email, $this->birthday,
             $this->personalDiscount, $this->groupId, $this->groupName, $this->groupDiscount, $this->spentVnd,
-            $addrs, $this->loyaltyType,
+            $addrs, $this->loyaltyType, $this->depositVnd,
         );
     }
 
@@ -112,7 +116,7 @@ final class GuestProfile
         return new self(
             $this->clientId, $this->firstName, $this->lastName, $this->phone, $this->email, $this->birthday,
             $this->personalDiscount, $this->groupId, $this->groupName, $this->groupDiscount, $this->spentVnd,
-            $keep, $this->loyaltyType,
+            $keep, $this->loyaltyType, $this->depositVnd,
         );
     }
 
@@ -135,6 +139,7 @@ final class GuestProfile
             'discount_pct' => $this->discountPct(),
             'group'        => $this->groupName,
             'spent_vnd'    => $this->spentVnd,
+            'deposit_vnd'  => max(0, $this->depositVnd),
             'addresses'    => array_map(static fn(GuestAddress $a) => $a->toJson(), $this->addresses),
         ];
     }

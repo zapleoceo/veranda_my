@@ -270,6 +270,61 @@ final class ServicesTest extends TestCase
         $this->assertNull($this->placement()->submitPaid($o));
         $this->assertSame([], $this->writer->drafts);
     }
+    // ── Deposit (Poster ewallet) ────────────────────────────────
+
+    public function test_deposit_order_goes_straight_to_poster_for_the_cashier_to_close_with_the_deposit(): void
+    {
+        $this->dir->clients[1043] = Fakes::posterClient(1043, extra: ['ewallet' => '60000000']); // 600 000 ₫
+        $this->links->link(5, 1043);
+        $this->assertSame(600000, $this->accounts()->profile($this->user)->toJson()['deposit_vnd']);
+
+        $o = $this->place(['pay' => 'wallet']);
+
+        $this->assertSame(GuestOrder::STATE_PLACED, $o->state, 'no transfer to wait for');
+        $this->assertSame(GuestOrder::PAY_DEPOSIT, $o->payMethod);
+        $d = $this->writer->drafts[0];
+        $this->assertSame(0, $d->prepaidVnd,'not prepaid money: the deposit is taken when the check is closed');
+        $this->assertSame(1043, $d->clientId, 'the check is on the card whose deposit pays');
+        $this->assertStringContainsString('ОПЛАТА С ДЕПОЗИТА ГОСТЯ: 571 000 ₫ — закрыть чек депозитом (свободно на депозите 600 000 ₫)', $d->comment);
+        $this->assertStringContainsString('С ДЕПОЗИТА', $this->bot->staff[0]);
+    }
+
+    public function test_deposit_spoken_for_by_an_open_check_is_not_spent_twice(): void
+    {
+        $this->dir->clients[1043] = Fakes::posterClient(1043, extra: ['ewallet' => '60000000']);
+        $this->links->link(5, 1043);
+        $first = $this->place(['pay' => 'wallet']);
+        try {
+            $this->place(['pay' => 'wallet']);
+            $this->fail('second order fits only the same 600 000');
+        } catch (OrderAppError $e) {
+            $this->assertSame('deposit_insufficient', $e->errorCode);
+        }
+        $this->assertCount(1, $this->writer->drafts);
+
+        // Cashier closed the first check: Poster took it off the balance, and it no longer counts as held.
+        $this->orders->saveTracking(new GuestOrder(...array_merge(get_object_vars($this->orders->find($first->id)), ['transactionStatus' => 2])));
+        $this->dir->clients[1043] = Fakes::posterClient(1043, extra: ['ewallet' => (string)((600000 - 571000 + 600000) * 100)]); // topped up
+        $this->assertSame(GuestOrder::STATE_PLACED, $this->place(['pay' => 'wallet'])->state);
+    }
+
+    public function test_deposit_refusals(): void
+    {
+        $this->links->link(5, 1043);
+        foreach ([[[], 'deposit_insufficient'], [['ewallet' => '50000000'], 'deposit_insufficient'], [['ewallet' => '-100'], 'deposit_insufficient']] as [$extra, $code]) {
+            $this->dir->clients[1043] = Fakes::posterClient(1043, extra: $extra);
+            try { $this->place(['pay' => 'wallet']); $this->fail($code); }
+            catch (OrderAppError $e) { $this->assertSame($code, $e->errorCode); }
+        }
+        $_ENV['TMA_DEPOSIT'] = 'false';
+        try {
+            $this->dir->clients[1043] = Fakes::posterClient(1043, extra: ['ewallet' => '90000000']);
+            try { $this->place(['pay' => 'wallet']); $this->fail('disabled'); }
+            catch (OrderAppError $e) { $this->assertSame('deposit_disabled', $e->errorCode); }
+        } finally { unset($_ENV['TMA_DEPOSIT']); }
+        $this->assertSame([], $this->writer->drafts);
+    }
+
     public function test_pickup_cash_has_no_address(): void
     {
         $this->links->link(5, 1043);

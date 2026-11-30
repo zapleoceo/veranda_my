@@ -25,6 +25,8 @@ final class GuestOrder
 
     public const PAY_QR   = 'qr';
     public const PAY_CASH = 'cash';
+    /** From the guest's Poster deposit (ewallet): the cashier closes the check with it. */
+    public const PAY_DEPOSIT = 'wallet';
 
     /** @param OrderLine[] $lines */
     public function __construct(

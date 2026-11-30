@@ -58,6 +58,13 @@ interface GuestOrderRepositoryInterface
     /** Orders this Telegram account placed (or tried to) since $since — for throttling. */
     public function countSince(int $tgUserId, \DateTimeImmutable $since): int;
 
+    /**
+     * VND of this card's deposit orders sent to Poster since $since whose
+     * check is not closed yet: Poster takes the money off the deposit only
+     * when the cashier closes the check, so until then it is spoken for.
+     */
+    public function depositInFlight(int $clientId, \DateTimeImmutable $since): int;
+
     /** @return GuestOrder[] QR orders still waiting for money, created after $since */
     public function awaitingPayment(\DateTimeImmutable $since): array;
 
