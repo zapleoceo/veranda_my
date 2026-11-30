@@ -187,7 +187,7 @@ export function openMode(ctx, after) {
     sheet.querySelector('#shDone').addEventListener('click', () => closeSheet());
 }
 
-function openNewAddress(ctx, after) {
+export function openNewAddress(ctx, after) {
     const prev = store.checkout.newAddress || {};
     const s = store.settings;
     const start = prev.lat != null && prev.lng != null
@@ -200,13 +200,12 @@ function openNewAddress(ctx, after) {
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('newAddress'))}</h2>
         <div class="map-wrap"><div id="naMap" class="map"></div>
             <div class="map-pin" aria-hidden="true">${icon.pin || ''}</div>
-            <div class="map-hint" id="naHint">${esc(t('mapHint'))}</div></div>
-        <div class="loc-row">
-            <button class="btn ghost" type="button" id="naHere">${icon.pin || ''}<span>${esc(t('locHere'))}</span></button>
-            <button class="btn ghost" type="button" id="naLink">${esc(t('locLink'))}</button>
-        </div>
-        <div class="field" id="naLinkBox" hidden><label for="naLinkIn">${esc(t('locLinkLabel'))}</label>
-            <input id="naLinkIn" inputmode="url" autocomplete="off" placeholder="https://maps.app.goo.gl/…"></div>
+            <div class="map-hint" id="naHint">${esc(t('mapHint'))}</div>
+            <button class="map-btn" type="button" id="naHere" aria-label="${esc(t('locHere'))}" title="${esc(t('locHere'))}">${icon.locate}</button></div>
+        <button class="link-row" type="button" id="naLink">${icon.link}<span>${esc(t('locLinkPaste'))}</span></button>
+        <div class="link-box" id="naLinkBox" hidden>
+            <input id="naLinkIn" inputmode="url" autocomplete="off" placeholder="${esc(t('locLinkLabel'))}" aria-label="${esc(t('locLinkLabel'))}">
+            <button type="button" id="naLinkX" aria-label="${esc(t('close'))}">${icon.close}</button></div>
         <button class="btn primary block" type="button" id="naConfirm">${esc(t('confirmPoint'))}</button>
         <p class="muted small" id="naPin" ${pin ? '' : 'hidden'}>${esc(t('pointConfirmed'))} <span class="num" id="naPinNum">${pin ? `${pin.lat.toFixed(6)}, ${pin.lng.toFixed(6)}` : ''}</span></p>
         <div class="field"><label for="naLine">${esc(t('streetOrLandmark'))}</label>
@@ -310,18 +309,29 @@ function openNewAddress(ctx, after) {
         const loc = await lookup(linkIn, { link: text });
         if (!loc) return false;
         linkBox.hidden = true; linkIn.value = '';
+        sheet.querySelector('#naLink').hidden = false;
         centreOn(loc, loc.exact === false ? 'approx' : 'link');
         suggestText(loc.address);
         return true;
     };
-    sheet.querySelector('#naLink').addEventListener('click', async () => {
-        linkBox.hidden = false;
-        try {
-            const clip = navigator.clipboard && await navigator.clipboard.readText();
-            if (clip && isMapsLink(clip)) linkIn.value = clip.trim();
-        } catch (_) { /* clipboard not allowed: the guest pastes by hand */ }
-        if (linkIn.value) linkIn.dispatchEvent(new Event('change')); else linkIn.focus();
+    const linkRow = sheet.querySelector('#naLink');
+    const showLinkBox = (on) => { linkBox.hidden = !on; linkRow.hidden = on; if (!on) linkIn.value = ''; };
+    // A link already copied is used at once; otherwise a field with × appears
+    // and goes away again after the link lands (no empty field left hanging).
+    linkRow.addEventListener('click', async () => {
+        let clip = '';
+        try { clip = (navigator.clipboard && await navigator.clipboard.readText()) || ''; } catch (_) { /* not allowed */ }
+        if (clip && isMapsLink(clip.trim())) {
+            linkRow.classList.add('loading');
+            const ok = await tryLink(clip.trim());
+            linkRow.classList.remove('loading');
+            if (ok) return;
+        }
+        showLinkBox(true);
+        linkIn.focus();
     });
+    sheet.querySelector('#naLinkX').addEventListener('click', () => showLinkBox(false));
+    linkIn.addEventListener('blur', () => { if (!linkIn.value.trim()) setTimeout(() => { if (!linkIn.value.trim() && document.activeElement !== linkIn) showLinkBox(false); }, 150); });
     linkIn.addEventListener('change', () => tryLink(linkIn.value.trim()));
     linkIn.addEventListener('paste', () => setTimeout(() => tryLink(linkIn.value.trim()), 0));
     // A Maps link pasted into the street field (Android keyboards insert
