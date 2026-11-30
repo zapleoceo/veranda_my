@@ -54,44 +54,24 @@ h1 { font-size: 22px; margin: 0; }
         <div class="muted">Veranda · <?= $esc($h['reference']) ?></div>
         <div class="sum"><?= $esc($money((int)$h['amount_vnd'])) ?></div>
     </div>
-    <?php if (!$h['manual']): ?>
-        <a class="btn" id="go" href="<?= $esc($h['intent']) ?>">Открыть <?= $esc($h['name']) ?></a>
-        <p class="note">Если приложение не откроется — ниже QR: сохраните его и отсканируйте в приложении банка.</p>
-    <?php else: ?>
-        <p class="note"><b style="color:var(--text)"><?= $esc($h['name']) ?> не открылся по ссылке.</b> Так бывает у некоторых банков — оплатите по QR:</p>
-    <?php endif; ?>
+    <?php /* A tap opens the app (browsers block it without one); the transfer
+             itself comes from the QR: banks take it from the gallery. */ ?>
     <div class="qr">
         <img src="<?= $esc($h['qr']) ?>" alt="QR для оплаты" width="220" height="220">
         <a class="btn" href="<?= $esc($h['qr']) ?>&amp;dl=1" download="veranda-<?= $esc($h['reference']) ?>.png">Сохранить QR в галерею</a>
         <ol class="steps">
-            <li>Откройте приложение банка → «Сканировать QR».</li>
-            <li>Выберите фото из галереи — сумма, счёт и назначение заполнятся сами.</li>
-            <li>Подтвердите перевод.</li>
+            <li>Сохраните QR.</li>
+            <li>В <?= $esc($h['name']) ?>: «Сканировать QR» → фото из галереи — сумма, счёт и назначение заполнятся сами.</li>
+            <li>Подтвердите перевод — заказ сам станет «Оплачен» в Telegram.</li>
         </ol>
     </div>
-    <?php if ($h['manual']): ?>
-        <a class="btn ghost" href="<?= $esc($h['intent']) ?>">Попробовать открыть <?= $esc($h['name']) ?></a>
-    <?php endif; ?>
-    <div class="card">
-        <div class="row"><div class="v"><small>Назначение — обязательно</small><b><?= $esc($h['reference']) ?></b></div><button type="button" data-copy="<?= $esc($h['reference']) ?>">Копировать</button></div>
-        <div class="row"><div class="v"><small>Счёт · <?= $esc($h['account_name']) ?></small><b><?= $esc($h['account']) ?></b></div><button type="button" data-copy="<?= $esc($h['account']) ?>">Копировать</button></div>
-        <div class="row"><div class="v"><small>Сумма</small><b><?= $esc((string)$h['amount_vnd']) ?></b></div><button type="button" data-copy="<?= $esc((string)$h['amount_vnd']) ?>">Копировать</button></div>
-    </div>
-    <a class="btn ghost" href="https://t.me/<?= $esc($bot) ?>">Вернуться в Telegram</a>
-    <p class="note">После перевода заказ сам перейдёт в «Оплачен» в Telegram.</p>
+    <a class="btn" id="go" href="<?= $esc($h['intent']) ?>">Открыть <?= $esc($h['name']) ?></a>
     <script>
     (function () {
         var go = document.getElementById('go');
-        // Try the app once on arrival (Android); if it can't open, the page
-        // reloads as «manual» with the QR — never Google Play.
-        if (go && /Android/i.test(navigator.userAgent)) { setTimeout(function () { location.href = go.href; }, 60); }
-        document.addEventListener('click', function (e) {
-            var b = e.target.closest('[data-copy]');
-            if (!b) return;
-            var done = function () { b.textContent = 'Скопировано'; b.classList.add('ok'); };
-            var sel = function () { var r = document.createRange(); r.selectNodeContents(b.parentNode.querySelector('b')); var s = getSelection(); s.removeAllRanges(); s.addRange(r); };
-            if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(b.dataset.copy).then(done, sel); else sel();
-        });
+        // One try on arrival; if the browser refuses without a tap, the page
+        // comes back as «manual» and the button does it.
+        if (!<?= $h['manual'] ? 'true' : 'false' ?> && /Android/i.test(navigator.userAgent)) { setTimeout(function () { location.href = go.href; }, 60); }
     })();
     </script>
 <?php endif; ?>
