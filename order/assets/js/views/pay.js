@@ -26,7 +26,7 @@ export function renderPay(root, ctx, params) {
         <div class="pay-sum pad-top"><span class="muted small">${esc(t('orderNo', { id: order.id }))} · ${esc(t('transfer'))}</span>
             <span class="big num">${vnd(order.amount_vnd)}</span></div>
         ${p ? `
-        <button class="btn primary block" type="button" data-act="banks">${icon.bank} ${esc(t('payInBank'))}</button>
+        ${bankButtons(p)}
         <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b><div class="small muted">${esc(t('prepayHint'))}</div></div></div>
         <button class="btn ghost block" type="button" data-act="check">${esc(t('checkPayment'))}</button>
         <div class="qr-wrap"><img src="${esc(p.qr_url)}" alt="${esc(t('qrAlt'))}" width="220" height="220"><small>${esc(t('qrHint'))}</small></div>
@@ -99,24 +99,61 @@ export function onPayClick(e, root, ctx, params) {
     }
     const act = e.target.closest('[data-act]')?.dataset.act;
     const p = params.order?.payment;
-    if (act === 'banks' && p) { openBanks(p); return true; }
+    if (act === 'banks' && p) { openBanks(p, ctx); return true; }
+    if (act === 'mybank' && p) {
+        const b = myBank(p);
+        if (b) openBank(b, ctx); else openBanks(p, ctx);
+        return true;
+    }
     if (act === 'saveqr' && p) { tg.openLink(p.qr_url); ctx.toast(t('saveQrHint')); return true; }
     if (act === 'check' && params.order) { checkNow(e.target.closest('[data-act]'), ctx, params.order); return true; }
     return false;
 }
 
-function openBanks(p) {
-    const colors = { vcb: '#0b7a3e', tcb: '#d8262e', mb: '#1b3f94', bidv: '#1a6c7a', icb: '#0a4f9c', acb: '#1d4fa0', vpb: '#0e8a4f', tpb: '#6a2c8c' };
+// There is no VietQR scheme every bank app registers, so the phone can't
+// offer «apps that pay this»; each bank has its own link. The bank the guest
+// picked once is remembered and opened in one tap next time.
+const BANK_KEY = 'vr_bank';
+const COLORS = { vcb: '#0b7a3e', tcb: '#d8262e', mb: '#1b3f94', bidv: '#1a6c7a', icb: '#0a4f9c', acb: '#1d4fa0', vpb: '#0e8a4f', tpb: '#6a2c8c', ocb: '#e3741d', vba: '#a51d36' };
+
+function myBank(p) {
+    let id = '';
+    try { id = localStorage.getItem(BANK_KEY) || ''; } catch (_) { /* private mode */ }
+    return (p.banks || []).find((b) => b.app === id) || null;
+}
+
+function bankButtons(p) {
+    const b = myBank(p);
+    if (!b) return `<button class="btn primary block" type="button" data-act="banks">${icon.bank} ${esc(t('payInBank'))}</button>`;
+    return `<button class="btn primary block" type="button" data-act="mybank">${icon.bank} ${esc(t('payIn', { bank: b.name }))}</button>
+        <button class="link small center-link" type="button" data-act="banks">${esc(t('otherBank'))}</button>`;
+}
+
+function openBank(b, ctx) {
+    try { localStorage.setItem(BANK_KEY, b.app); } catch (_) { /* private mode */ }
+    tg.openLink(b.url);
+    if (!b.autofill) ctx.toast(t('enterByHand'));
+}
+
+function bankTile(b) {
+    return `<button class="bank" type="button" data-app="${esc(b.app)}">
+        <i style="background:${COLORS[b.app] || '#555'}">${esc(b.app.replace(/-\d+$/, '').toUpperCase())}</i>${esc(b.name)}</button>`;
+}
+
+function openBanks(p, ctx) {
     const banks = p.banks || [];
+    const auto = banks.filter((b) => b.autofill);
+    const manual = banks.filter((b) => !b.autofill);
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('chooseBank'))}</h2>
-        <p class="muted small">${esc(t('chooseBankHint'))}</p>
-        ${banks.length ? `<div class="banks">${banks.map((b) => `<button class="bank" type="button" data-url="${esc(b.url)}">
-            <i style="background:${colors[b.app] || '#555'}">${esc(b.app.toUpperCase())}</i>${esc(b.name)}</button>`).join('')}</div>`
-            : `<p class="note">${esc(t('noBankLinks'))}</p>`}`);
+        ${banks.length ? `
+            ${auto.length ? `<p class="muted small">${esc(t('banksAutofill'))}</p><div class="banks">${auto.map(bankTile).join('')}</div>` : ''}
+            ${manual.length ? `<p class="muted small banks-gap">${esc(t('banksManual'))}</p><div class="banks">${manual.map(bankTile).join('')}</div>` : ''}`
+            : `<p class="note">${esc(t('noBankLinks'))}</p>`}`, { onClose: () => ctx.rerender?.() });
     sheet.addEventListener('click', (e) => {
-        const b = e.target.closest('[data-url]');
+        const el = e.target.closest('[data-app]');
+        const b = el && banks.find((x) => x.app === el.dataset.app);
         if (!b) return;
-        tg.openLink(b.dataset.url);
+        openBank(b, ctx); // remembers the bank before the screen redraws on close
         closeSheet();
     });
 }

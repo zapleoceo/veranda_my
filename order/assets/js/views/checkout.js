@@ -33,7 +33,12 @@ export function renderCheckout(root, ctx) {
     const tot = store.totals();
     // Deposit on the Poster card: the server checks it again (minus open deposit checks).
     const deposit = Number(store.profile?.deposit_vnd) || 0;
-    const depShort = c.pay === 'wallet' ? Math.max(0, tot.total - deposit) : 0;
+    // A deposit choice remembered from an earlier order that this cart has
+    // outgrown: quietly back to QR (or cash) instead of a standing error.
+    if (c.pay === 'wallet' && tot.total > deposit) {
+        c.pay = s.qr || !s.cash ? 'qr' : 'cash';
+        store.save();
+    }
     const addr =(store.profile?.addresses || []).find((a) => a.id === c.addressId);
     const newAddr = !addr && c.newAddress ? c.newAddress : null;
     ensureQuote(ctx);
@@ -73,7 +78,7 @@ export function renderCheckout(root, ctx) {
         ['pay', t('payment'), c.pay === 'qr'
             ? `<b>${esc(t('payQr'))}</b><span>${esc(t('payQrHint'))}</span>`
             : c.pay === 'wallet'
-                ? `<b>${esc(t('payDeposit'))}</b><span class="${depShort > 0 ? 'bad' : ''}">${esc(depShort > 0 ? t('payDepositShort', { sum: vnd(depShort) }) : t('payDepositHint', { sum: vnd(deposit) }))}</span>`
+                ? `<b>${esc(t('payDeposit'))}</b><span>${esc(t('payDepositHint', { sum: vnd(deposit) }))}</span>`
                 : `<b>${esc(c.mode === 'delivery' ? t('payCashCourier') : t('payCashTill'))}</b><span>${esc(t('payCashHint'))}</span>`],
         ['comment', t('wishes'), c.comment ? `<b class="normal">${esc(c.comment)}</b>` : `<span>${esc(t('wishesHint'))}</span>`],
     ];
@@ -102,7 +107,6 @@ export function renderCheckout(root, ctx) {
     // No pay button until the new address is checked, and none for an address nobody can find.
     else if (c.mode === 'delivery' && (!q || q.loading)) tg.mainButton(t('calculating'), () => {}, { active: false, progress: true });
     else if (c.mode === 'delivery' && q && !q.available && q.reason === 'geocode_failed') tg.mainButton(t('fixAddress'), () => openMode(ctx, () => ctx.rerender()), { active: true });
-    else if (depShort > 0) tg.mainButton(t('payDepositShort', { sum: vnd(depShort) }), () => openPay(ctx), { active: true });
     else tg.mainButton(`${c.pay === 'qr' ? t('pay') : t('placeOrder')} · ${vnd(tot.total)}`, () => submit(ctx));
 }
 
@@ -426,7 +430,7 @@ function openPay(ctx) {
     if (s.deposit && deposit > 0) {
         const short = Math.max(0, store.totals().total - deposit);
         opts.push(['wallet', t('payDeposit'), short > 0
-            ? t('payDepositShort', { sum: vnd(short) })
+            ? `${t('payDepositHint', { sum: vnd(deposit) })} · ${t('payDepositLess')}`
             : `${t('payDepositHint', { sum: vnd(deposit) })} · ${t('depositNote')}`, short > 0]);
     }
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('payment'))}</h2>

@@ -247,9 +247,11 @@ p { margin: 0; }
 .wait { display: flex; align-items: center; gap: 12px; padding: 14px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--warn); flex: none; animation: pulse 1.4s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .3; } }
-.banks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
-.bank { border: 1px solid var(--border); background: var(--surface-2); border-radius: 14px; padding: 10px 4px; display: grid; justify-items: center; gap: 6px; font-size: 11px; font-weight: 700; text-align: center; min-width: 0; overflow-wrap: anywhere; }
+.banks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.bank { border: 1px solid var(--border); background: var(--surface-2); border-radius: 14px; padding: 10px 4px; display: grid; justify-items: center; gap: 6px; font-size: 12px; font-weight: 700; text-align: center; min-width: 0; overflow-wrap: normal; }
 .bank i { width: 40px; height: 40px; border-radius: 11px; display: grid; place-items: center; font-style: normal; font-weight: 800; font-size: 11px; color: #fff; }
+.banks-gap { margin-top: 16px; }
+.center-link { display: block; margin: -4px auto 0; padding: 8px; }
 
 /* ── Tracking ───────────────────────────────────────── */
 .track-hero { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; align-items: center; padding: 16px; }
