@@ -202,6 +202,22 @@ class TelegramBotClient
         return (bool) ($result['ok'] ?? false);
     }
 
+    /** Photo with an HTML caption and inline buttons (url / web_app). */
+    public function sendPhotoWithKeyboard(string $photoUrl, string $captionHtml, array $keyboard): int|null
+    {
+        $params = [
+            'chat_id'      => $this->chatId,
+            'photo'        => $photoUrl,
+            'caption'      => $captionHtml,
+            'parse_mode'   => 'HTML',
+            'reply_markup' => json_encode(['inline_keyboard' => $keyboard], JSON_UNESCAPED_UNICODE),
+        ];
+        $result = $this->_call('sendPhoto', $params);
+        return isset($result['ok'], $result['result']['message_id']) && $result['ok']
+            ? (int) $result['result']['message_id']
+            : null;
+    }
+
     public function sendPhoto(string $photoUrl, string $caption = '', ?int $threadId = null): int|null
     {
         $params = [

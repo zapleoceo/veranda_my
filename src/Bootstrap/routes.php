@@ -388,6 +388,7 @@ $app->group('/order/api', function (RouteCollectorProxy $api) {
     $api->post('/orders',            [\App\Delivery\Http\OrderApiController::class, 'create']);
     $api->get('/orders/{id:[0-9]+}', [\App\Delivery\Http\OrderApiController::class, 'show']);
     $api->post('/orders/{id:[0-9]+}/check-payment', [\App\Delivery\Http\OrderApiController::class, 'checkPayment']);
+    $api->post('/orders/{id:[0-9]+}/cancel', [\App\Delivery\Http\OrderApiController::class, 'cancel']);
     $api->post('/profile',           [\App\Delivery\Http\OrderApiController::class, 'profile']);
 })->add(\App\Delivery\Http\TelegramAuthMiddleware::class);
 $app->get('/order/assets/{file:.+}', [StaticController::class, 'orderAssets']);

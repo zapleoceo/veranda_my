@@ -265,5 +265,7 @@ final class FakeNotifier implements GuestNotifierInterface
     public array $guest = [];
     public array $staff = [];
     public function toGuest(int $tgUserId, string $html): void { $this->guest[] = [$tgUserId, $html]; }
+    public array $cards = [];
+    public function toGuestCard(int $tgUserId, string $html, ?string $photoUrl = null, array $buttons = []): void { $this->guest[] = [$tgUserId, $html]; $this->cards[] = [$tgUserId, $html, $photoUrl, $buttons]; }
     public function toStaff(string $html): void { $this->staff[] = $html; }
 }

@@ -122,9 +122,16 @@ final class OrderTrackingService
             'progress'         => round($k->progress(), 3),
             'dishes'           => array_map(static fn(DishProgress $d) => $d->toJson(), $k->dishes),
             'payment'          => null,
+            'pay_until'        => null,
+            'can_cancel'       => false,
         ];
         if ($stage === OrderStage::AWAIT_PAYMENT) {
             $out['payment'] = $this->payments->view($o);
+            // Prepaid orders of the Mini App wait PAY_WINDOW_MIN for the money.
+            if ($o->state === GuestOrder::STATE_AWAITING) {
+                $out['pay_until'] = $o->createdAt->modify('+' . StageNotifier::PAY_WINDOW_MIN . ' minutes')->format(DATE_ATOM);
+                $out['can_cancel'] = true;
+            }
         }
         return $out;
     }

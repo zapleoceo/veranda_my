@@ -172,6 +172,31 @@ final class OrderApiController
         });
     }
 
+    /**
+     * POST /order/api/orders/{id}/cancel — the guest drops a QR order they
+     * haven't paid (to change the cart or pay another way). Nothing reached
+     * Poster yet; the cart comes back so checkout opens as it was.
+     */
+    public function cancel(Request $request, ResponseInterface $response, array $args): ResponseInterface
+    {
+        return Api::run($response, function () use ($request, $args) {
+            $order = $this->ownOrder($request, (int)($args['id'] ?? 0));
+            if ($order->state !== GuestOrder::STATE_AWAITING || $order->isPaid() || !$this->orders->markExpired($order->id)) {
+                throw new OrderAppError('cannot_cancel', 409);
+            }
+            $this->orders->setNotifiedStage($order->id, \App\Delivery\Domain\OrderStage::CANCELED);
+            $draft = $this->orders->draft($order->id) ?? [];
+            $cart = array_values(array_filter(array_map(static fn($l) => is_array($l) ? [
+                'product_id'     => (int)($l['product_id'] ?? 0),
+                'count'          => (float)($l['count'] ?? 0),
+                'modificator_id' => (int)($l['modificator_id'] ?? 0),
+                'modifications'  => array_values((array)($l['modifications'] ?? [])),
+                'comment'        => (string)($l['comment'] ?? ''),
+            ] : null, (array)($draft['cart'] ?? [])), static fn($l) => $l !== null && $l['product_id'] > 0 && $l['count'] > 0));
+            return ['ok' => true, 'cart' => $cart];
+        });
+    }
+
     /** GET /order/api/orders — current and past orders. */
     public function index(Request $request, ResponseInterface $response): ResponseInterface
     {
