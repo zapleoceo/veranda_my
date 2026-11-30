@@ -107,3 +107,78 @@ $preview = $account->isComplete()
         <button type="submit" class="btn btn-primary">Сохранить</button>
     </form>
 </div>
+
+<?php
+/** @var ?array $delivery DeliveryRules::frontend() */
+/** @var bool $deliveryCash */
+if ($delivery !== null):
+    $fmt = static fn(int $v) => number_format($v, 0, '.', ' ');
+?>
+<div class="card" style="max-width:760px;margin-top:1.25rem">
+    <h2 style="margin-bottom:.25rem">Доставка из Mini App</h2>
+    <p style="color:#6b7280;font-size:.8rem;margin:0 0 1rem">Стоимость входит в сумму заказа. Гость видит зону на карте; адрес вне зоны не принимается.</p>
+    <form method="POST" id="dlvForm">
+        <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+        <input type="hidden" name="form" value="delivery">
+        <input type="hidden" name="zone" id="dlvZone" value="<?= $h(json_encode($delivery['zone'])) ?>">
+        <input type="hidden" name="restaurant" id="dlvRest" value="<?= $h(json_encode($delivery['restaurant'])) ?>">
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:.75rem;margin-bottom:.75rem">
+            <div><label for="dlvFee">Доставка, ₫</label>
+                <input id="dlvFee" name="fee" inputmode="numeric" value="<?= $h($fmt($delivery['fee_vnd'])) ?>"></div>
+            <div><label for="dlvFree">Бесплатно от, ₫ (еда со скидкой)</label>
+                <input id="dlvFree" name="free_from" inputmode="numeric" value="<?= $h($fmt($delivery['free_from_vnd'])) ?>"></div>
+            <div><label for="dlvCash">Наличные — для заказов до, ₫</label>
+                <input id="dlvCash" name="cash_max" inputmode="numeric" value="<?= $h($fmt($delivery['cash_max_vnd'])) ?>">
+                <div style="font-size:.72rem;color:#6b7280;margin-top:.25rem">От этой суммы — только полная предоплата (QR или депозит). 0 — без лимита.</div></div>
+        </div>
+        <label style="display:flex;align-items:center;gap:.4rem;font-weight:400;font-size:.875rem;cursor:pointer;margin-bottom:.75rem">
+            <input type="checkbox" name="cash_enabled" value="1" <?= $deliveryCash ? 'checked' : '' ?>> Разрешить оплату наличными при получении
+        </label>
+        <div style="font-size:.8rem;color:#374151;margin:.25rem 0 .4rem"><b>Зона доставки.</b> Тяните углы; полупрозрачные точки на сторонах — добавить угол; двойной клик по углу — удалить. 🍴 — ресторан (для расчёта времени в пути).</div>
+        <div id="dlvMap" style="height:420px;border-radius:10px;border:1px solid #e5e7eb;margin-bottom:.75rem"></div>
+        <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+            <button type="submit" class="btn btn-primary">Сохранить</button>
+            <span id="dlvCount" style="align-self:center;font-size:.8rem;color:#6b7280"></span>
+        </div>
+    </form>
+</div>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function () {
+    // Polygon editor: vertex markers you drag, ghost markers on the sides
+    // that become vertices, double-click removes. Writes JSON into the form.
+    var zoneIn = document.getElementById('dlvZone'), restIn = document.getElementById('dlvRest');
+    var pts = JSON.parse(zoneIn.value || '[]'), rest = JSON.parse(restIn.value || 'null');
+    var map = L.map('dlvMap').setView(pts[0] || [12.28, 109.2], 14);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    var poly = L.polygon(pts, { color: '#c2410c', weight: 2, fillOpacity: .1 }).addTo(map);
+    if (pts.length > 2) map.fitBounds(poly.getBounds(), { padding: [20, 20] });
+    var dot = function (ghost) { return L.divIcon({ className: '', iconSize: [14, 14], html: '<div style="width:14px;height:14px;border-radius:50%;background:' + (ghost ? 'rgba(194,65,12,.35)' : '#c2410c') + ';border:2px solid #fff;box-shadow:0 0 2px #000"></div>' }); };
+    var layer = L.layerGroup().addTo(map);
+    function save() {
+        zoneIn.value = JSON.stringify(pts.map(function (p) { return [+p[0].toFixed(6), +p[1].toFixed(6)]; }));
+        document.getElementById('dlvCount').textContent = 'Углов: ' + pts.length;
+    }
+    function draw() {
+        layer.clearLayers();
+        poly.setLatLngs(pts);
+        pts.forEach(function (p, i) {
+            var m = L.marker(p, { draggable: true, icon: dot(false) }).addTo(layer);
+            m.on('drag', function (e) { pts[i] = [e.latlng.lat, e.latlng.lng]; poly.setLatLngs(pts); });
+            m.on('dragend', function () { draw(); save(); });
+            m.on('dblclick', function () { if (pts.length > 3) { pts.splice(i, 1); draw(); save(); } });
+            var q = pts[(i + 1) % pts.length];
+            var g = L.marker([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], { draggable: true, icon: dot(true) }).addTo(layer);
+            g.on('dragend', function (e) { pts.splice(i + 1, 0, [e.target.getLatLng().lat, e.target.getLatLng().lng]); draw(); save(); });
+        });
+    }
+    if (rest) {
+        var r = L.marker(rest, { draggable: true, icon: L.divIcon({ className: '', iconSize: [26, 26], html: '<div style="font-size:22px;line-height:26px">🍴</div>' }) }).addTo(map);
+        r.on('dragend', function (e) { var ll = e.target.getLatLng(); restIn.value = JSON.stringify([+ll.lat.toFixed(6), +ll.lng.toFixed(6)]); });
+    }
+    map.doubleClickZoom.disable();
+    draw(); save();
+})();
+</script>
+<?php endif; ?>

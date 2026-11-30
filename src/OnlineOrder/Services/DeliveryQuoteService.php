@@ -27,6 +27,8 @@ final class DeliveryQuoteService
         private readonly OnlineOrderConfig              $config,
         private readonly GeocoderInterface              $geocoder,
         private readonly DeliveryQuoteProviderInterface $provider,
+        /** When set (Mini App): the owner's zone and flat price replace radius + tariff. */
+        private readonly ?\App\OnlineOrder\Contracts\DeliveryAreaInterface $area = null,
     ) {}
 
     /**
@@ -46,6 +48,12 @@ final class DeliveryQuoteService
                 'quote' => DeliveryQuote::unavailable($this->provider->name(), 'geocode_failed'),
                 'point' => null,
             ];
+        }
+
+        if ($this->area !== null) {
+            return $this->area->contains($point)
+                ? ['quote' => $this->area->quote($point), 'point' => $point]
+                : ['quote' => DeliveryQuote::unavailable('zone', 'out_of_zone'), 'point' => $point];
         }
 
         $from = $this->config->restaurant();

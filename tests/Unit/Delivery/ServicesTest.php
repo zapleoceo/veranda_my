@@ -91,6 +91,8 @@ final class ServicesTest extends TestCase
         return new GuestMenuService($this->menu, new FakeStats([301 => 6, 101 => 18]), 15);
     }
 
+    public ?\App\Delivery\Infrastructure\DeliveryRules $rules = null;
+
     private function placement(?DeliveryQuote $quote = null): OrderPlacementService
     {
         $shop = new OnlineOrderConfig();
@@ -105,9 +107,43 @@ final class ServicesTest extends TestCase
             public function quote(GeoPoint $from, GeoPoint $to): DeliveryQuote { return $this->q ?? DeliveryQuote::ok('distance', 28000, 2.4, null); }
         };
         return new OrderPlacementService(
-            $this->accounts(), $this->menuService(), new CartPricer(), new DeliveryQuoteService($shop, $geo, $provider),
-            $this->writer, $this->orders, new StageNotifier($this->orders, $this->bot), new OrderAppConfig($shop),
+            $this->accounts(), $this->menuService(), new CartPricer(), new DeliveryQuoteService($shop, $geo, $provider, $this->rules),
+            $this->writer, $this->orders, new StageNotifier($this->orders, $this->bot), new OrderAppConfig($shop, $this->rules),
+            null, null, $this->rules,
         );
+    }
+
+    // ── Owner's delivery rules ───────────────────────────────────
+
+    private function ownerRules(): \App\Delivery\Infrastructure\DeliveryRules
+    {
+        $r = new \App\Delivery\Infrastructure\DeliveryRules();
+        // A zone around the test addresses (12.24, 109.19).
+        $r->save(20000, 200000, 500000, true, \App\Delivery\Domain\DeliveryZone::fromArray([[12.2, 109.1], [12.2, 109.3], [12.3, 109.3], [12.3, 109.1]]), null);
+        return $r;
+    }
+
+    public function test_small_order_pays_the_delivery_and_a_big_one_gets_it_free(): void
+    {
+        $this->links->link(5, 1043);
+        $this->rules = $this->ownerRules();
+        $small = $this->place(['items' => [['product_id' => 301, 'count' => 1]]]);
+        $this->assertSame([85500, 20000, 105500], [$small->amountVnd, $small->deliveryFeeVnd, $small->payableVnd()], 'borscht −10% + 20 000 delivery');
+        $big = $this->place([]);
+        $this->assertSame([571000, 0], [$big->amountVnd, $big->deliveryFeeVnd], 'from 200 000 delivery is free');
+    }
+
+    public function test_cash_only_below_500k_and_only_inside_the_zone(): void
+    {
+        $this->links->link(5, 1043);
+        $this->rules = $this->ownerRules();
+        $cash = $this->place(['pay' => 'cash', 'items' => [['product_id' => 301, 'count' => 2]]]);
+        $this->assertSame(GuestOrder::STATE_PLACED, $cash->state, '171 000 + 20 000 in cash is fine');
+        try { $this->place(['pay' => 'cash']); $this->fail('cash over the limit'); }
+        catch (OrderAppError $e) { $this->assertSame('cash_limit', $e->errorCode, '571 000: prepaid in full'); }
+        $this->rules->save(20000, 200000, 500000, true, \App\Delivery\Domain\DeliveryZone::fromArray([[0, 0], [0, 1], [1, 1], [1, 0]]), null);
+        try { $this->place([]); $this->fail('outside'); }
+        catch (OrderAppError $e) { $this->assertSame('out_of_zone', $e->errorCode); }
     }
 
     public function geocoded(): ?GeoPoint { return $this->geocoded; }
@@ -226,7 +262,7 @@ final class ServicesTest extends TestCase
         $this->assertSame(5, $to);
         $this->assertSame('https://img.vietqr.io/x-VR1001.png', $photo);
         $this->assertStringContainsString('Заказ №1001', $html);
-        $this->assertStringContainsString('571 000 ₫', $html);
+        $this->assertStringContainsString('599 000 ₫', $html);
         $this->assertStringContainsString('VR1001', $html);
         $this->assertSame('https://veranda.my/order/?order=1001', $buttons[0][0]['web_app']);
     }
@@ -261,7 +297,7 @@ final class ServicesTest extends TestCase
         $d = $this->writer->drafts[0];
         $this->assertSame(1043, $d->clientId);
         $this->assertSame(3, $d->serviceMode);
-        $this->assertSame(571000, $d->prepaidVnd);
+        $this->assertSame(599000, $d->prepaidVnd);
         $this->assertSame('', $d->phone, 'the card is attached by client_id');
         $this->assertSame('Tran Phu 86, кв. 1204', $d->address->fullText());
         $this->assertSame(28000, $d->deliveryPriceVnd);
@@ -273,7 +309,7 @@ final class ServicesTest extends TestCase
         $this->assertStringContainsString('Гость: позвонить', $d->comment);
         $this->assertCount(1, $this->bot->staff);
         $this->assertStringContainsString('ОПЛАЧЕН', $this->bot->staff[0]);
-        $this->assertStringContainsString('571 000 ₫', $this->bot->staff[0]);
+        $this->assertStringContainsString('599 000 ₫', $this->bot->staff[0]);
         $this->assertNull($this->placement()->submitPaid($this->orders->find($o->id)), 'never twice');
         $this->assertCount(1, $this->writer->drafts);
     }
@@ -300,7 +336,7 @@ final class ServicesTest extends TestCase
         $d = $this->writer->drafts[0];
         $this->assertSame(0, $d->prepaidVnd,'not prepaid money: the deposit is taken when the check is closed');
         $this->assertSame(1043, $d->clientId, 'the check is on the card whose deposit pays');
-        $this->assertStringContainsString('ОПЛАТА С ДЕПОЗИТА ГОСТЯ: 571 000 ₫ — закрыть чек депозитом (свободно на депозите 600 000 ₫)', $d->comment);
+        $this->assertStringContainsString('ОПЛАТА С ДЕПОЗИТА ГОСТЯ: 599 000 ₫ — закрыть чек депозитом (свободно на депозите 600 000 ₫)', $d->comment);
         $this->assertStringContainsString('С ДЕПОЗИТА', $this->bot->staff[0]);
     }
 
@@ -461,7 +497,7 @@ final class ServicesTest extends TestCase
         $this->orders->markPaid($o->id, 1, $this->now);
         $this->placement()->submitPaid($this->orders->find($o->id));
         $this->assertStringContainsString('стоимость уточнить с гостем', $this->writer->drafts[0]->comment);
-        $this->assertStringContainsString('стоимость согласовать с гостем', $this->bot->staff[0]);
+        $this->assertStringNotContainsString('в т.ч. доставка', $this->bot->staff[0], 'no fee is not invented');
     }
 
     public function test_poster_failure_after_payment_is_retried_not_lost(): void
@@ -507,15 +543,15 @@ final class ServicesTest extends TestCase
         $this->links->link(5, 1043);
         $o = $this->place([]);
         $paid = $this->payments([
-            ['sepay_id' => 1, 'amount_vnd' => 571000, 'text' => 'VR9999', 'at' => '2026-11-29 20:31:00'],
+            ['sepay_id' => 1, 'amount_vnd' => 599000, 'text' => 'VR9999', 'at' => '2026-11-29 20:31:00'],
             ['sepay_id' => 2, 'amount_vnd' => 500000, 'text' => 'VR1001 thieu tien', 'at' => '2026-11-29 20:31:00'],
-            ['sepay_id' => 3, 'amount_vnd' => 571000, 'text' => 'MBVCB.123.VR1001 Dima', 'at' => '2026-11-29 20:32:00'],
+            ['sepay_id' => 3, 'amount_vnd' => 599000, 'text' => 'MBVCB.123.VR1001 Dima', 'at' => '2026-11-29 20:32:00'],
         ])->reconcile($this->now->modify('+3 minutes'));
 
         $this->assertCount(1, $paid);
         $this->assertSame($o->id, $paid[0]->id);
         $this->assertSame(3, $this->orders->paidBy[$o->id], 'the short transfer did not count');
-        $this->assertSame([], $this->payments([['sepay_id' => 3, 'amount_vnd' => 571000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']])
+        $this->assertSame([], $this->payments([['sepay_id' => 3, 'amount_vnd' => 599000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']])
             ->reconcile($this->now->modify('+4 minutes')), 'never paid twice');
     }
 
@@ -532,12 +568,12 @@ final class ServicesTest extends TestCase
         $this->links->link(5, 1043);
         $o = $this->place([]);
         $pulls = 0;
-        $r = $this->confirmations([['sepay_id' => 3, 'amount_vnd' => 571000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']], $pulls)
+        $r = $this->confirmations([['sepay_id' => 3, 'amount_vnd' => 599000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']], $pulls)
             ->runCron($this->now->modify('+3 minutes'));
         $this->assertSame(['paid' => 1, 'submitted' => 1, 'expired' => 0], $r);
         $this->assertSame(1, $pulls, 'SePay pulled once while an order waits');
         $this->assertSame(GuestOrder::STATE_PLACED, $this->orders->find($o->id)->state);
-        $this->assertSame(571000, $this->writer->drafts[0]->prepaidVnd);
+        $this->assertSame(599000, $this->writer->drafts[0]->prepaidVnd);
     }
 
     public function test_nothing_waiting_means_no_sepay_call(): void
@@ -559,7 +595,7 @@ final class ServicesTest extends TestCase
         $this->assertStringContainsString('вышло', end($this->bot->guest)[1]);
 
         // The guest paid anyway an hour later: money is in, the order goes out.
-        $late = $this->confirmations([['sepay_id' => 9, 'amount_vnd' => 571000, 'text' => 'VR1001', 'at' => '2026-11-29 21:30:00']])
+        $late = $this->confirmations([['sepay_id' => 9, 'amount_vnd' => 599000, 'text' => 'VR1001', 'at' => '2026-11-29 21:30:00']])
             ->runCron($this->now->modify('+70 minutes'));
         $this->assertSame(1, $late['submitted']);
         $this->assertSame(GuestOrder::STATE_PLACED, $this->orders->find($o->id)->state);
@@ -570,7 +606,7 @@ final class ServicesTest extends TestCase
         $this->links->link(5, 1043);
         $o = $this->place([]);
         $pulls = 0;
-        $after = $this->confirmations([['sepay_id' => 3, 'amount_vnd' => 571000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']], $pulls)
+        $after = $this->confirmations([['sepay_id' => 3, 'amount_vnd' => 599000, 'text' => 'VR1001', 'at' => '2026-11-29 20:32:00']], $pulls)
             ->confirm($o, $this->now->modify('+3 minutes'), true);
         $this->assertSame(1, $pulls);
         $this->assertSame(GuestOrder::STATE_PLACED, $after->state);
@@ -592,7 +628,7 @@ final class ServicesTest extends TestCase
         $view = $this->payments([])->view($this->place([]));
         $this->assertSame('VR1001', $view['reference']);
         $this->assertStringContainsString('img.vietqr.io/image/970418-96247VQ9UU', $view['qr_url']);
-        $this->assertStringContainsString('am=571000&tn=VR1001', $view['banks'][0]['url']);
+        $this->assertStringContainsString('am=599000&tn=VR1001', $view['banks'][0]['url']);
     }
 
     // ── Tracking + notifications ───────────────────────────────

@@ -58,6 +58,12 @@ final class GuestOrder
         public readonly ?float              $destLng = null,
     ) {}
 
+    /** What the guest pays: food (after discount) plus delivery. */
+    public function payableVnd(): int
+    {
+        return $this->amountVnd + max(0, $this->deliveryFeeVnd);
+    }
+
     /** @return ?array map links for the delivery point, null for pickup / no point */
     public function mapPoint(): ?array
     {

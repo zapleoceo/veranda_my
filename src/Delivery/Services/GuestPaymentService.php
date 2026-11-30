@@ -36,15 +36,16 @@ final class GuestPaymentService
     public function view(GuestOrder $o): ?array
     {
         $ref = $o->reference();
-        $qr  = $this->qr->qrFor($o->amountVnd, $ref);
+        $qr  = $this->qr->qrFor($o->payableVnd(), $ref);
         if ($qr === null) return null;
         return [
             'reference'    => $ref,
-            'amount_vnd'   => $o->amountVnd,
+            'amount_vnd'   => $o->payableVnd(),
+            'qr_plain_url' => (string)($qr['qr_plain_url'] ?? $qr['qr_url']),
             'qr_url'       => $qr['qr_url'],
             'account'      => $qr['account'],
             'account_name' => $qr['account_name'],
-            'banks'        => BankLinks::for((string)$qr['account'], $this->bankCode, $o->amountVnd, $ref),
+            'banks'        => BankLinks::for((string)$qr['account'], $this->bankCode, $o->payableVnd(), $ref),
         ];
     }
 
@@ -103,7 +104,7 @@ final class GuestPaymentService
             // must not mark both paid. The table also refuses a reused sepay_id.
             foreach (PaymentReference::find($p['text']) as $orderId) {
                 $o = $byId[$orderId] ?? null;
-                if ($o === null || $p['amount_vnd'] < $o->amountVnd) continue;
+                if ($o === null || $p['amount_vnd'] < $o->payableVnd()) continue;
                 $at = new \DateTimeImmutable($p['at']);
                 if ($at < $o->createdAt->modify('-' . self::CLOCK_SLACK_MIN . ' minutes')) continue;
                 if ($this->orders->markPaid($o->id, $p['sepay_id'], $now)) {

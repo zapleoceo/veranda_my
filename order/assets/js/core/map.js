@@ -38,6 +38,18 @@ export function loadLeaflet() {
     return leafletReady;
 }
 
+/** Even-odd test: is [lat, lng] inside the polygon of [lat, lng] vertices? */
+export function inZone(zone, lat, lng) {
+    if (!Array.isArray(zone) || zone.length < 3) return true;
+    let inside = false;
+    for (let i = 0, j = zone.length - 1; i < zone.length; j = i++) {
+        const [yi, xi] = zone[i];
+        const [yj, xj] = zone[j];
+        if ((yi > lat) !== (yj > lat) && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+}
+
 /** Six decimals, the same string the server and the courier get. */
 export const fmt6 = (v) => Number(v).toFixed(6);
 
@@ -45,13 +57,18 @@ export const fmt6 = (v) => Number(v).toFixed(6);
  * Mounts the picker into `el`. Returns {center(), setView(lat,lng,zoom), onMove(fn), destroy()}.
  * The map is exposed on el.__map for end-to-end tests.
  */
-export async function mountPicker(el, { lat, lng, zoom = 16 }) {
+export async function mountPicker(el, { lat, lng, zoom = 16, zone = null, fit = false }) {
     const L = await loadLeaflet();
     const map = L.map(el, { zoomControl: false, attributionControl: true, tap: true }).setView([lat, lng], zoom);
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
         attribution: '© OpenStreetMap',
     }).addTo(map);
+    // The delivery zone, softly: the guest sees where we go before choosing.
+    if (Array.isArray(zone) && zone.length >= 3) {
+        const area = L.polygon(zone, { color: '#d39a4f', weight: 2, opacity: .9, fillColor: '#d39a4f', fillOpacity: .08, interactive: false }).addTo(map);
+        if (fit) map.fitBounds(area.getBounds(), { padding: [12, 12] });
+    }
     // A tap puts the pin there (the pin is the map centre).
     map.on('click', (e) => map.panTo(e.latlng));
     el.__map = map;

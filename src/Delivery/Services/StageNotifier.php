@@ -35,7 +35,7 @@ final class StageNotifier
 
     public function placed(GuestOrder $o, string $guestName, array $labels): void
     {
-        $money = self::money($o->amountVnd);
+        $money = self::money($o->payableVnd());
         $what  = implode("\n", array_map(static fn(string $l) => '• ' . self::esc($l), $labels));
         $how = $o->mode === GuestOrder::MODE_DELIVERY
             ? '🛵 Доставка: ' . self::esc($o->addressText) . self::pointLine($o)
@@ -52,9 +52,8 @@ final class StageNotifier
             "📱 <b>Mini App: заказ №{$o->id}</b> (Poster #{$o->incomingOrderId})\n"
             . '👤 ' . self::esc($guestName) . ($o->discountPct > 0 ? ' · скидка ' . self::pct($o->discountPct) : '') . "\n"
             . $how . $when . "\n\n" . $what . "\n\n"
-            . "💰 <b>{$money}</b>" . ($o->deliveryFeeVnd > 0
-                ? ' + доставка ' . self::money($o->deliveryFeeVnd)
-                : ($o->mode === GuestOrder::MODE_DELIVERY ? ' + доставка: <b>стоимость согласовать с гостем</b>' : '')) . "\n"
+            . "💰 <b>{$money}</b>" . ($o->mode !== GuestOrder::MODE_DELIVERY ? ''
+                : ($o->deliveryFeeVnd > 0 ? ' (в т.ч. доставка ' . self::money($o->deliveryFeeVnd) . ')' : ' (доставка бесплатно)')) . "\n"
             . $pay
         );
 
@@ -76,7 +75,7 @@ final class StageNotifier
         $this->bot->toGuestCard(
             $o->tgUserId,
             "🧾 <b>Заказ №{$o->id}</b>\n"
-            . '💰 К оплате: <b>' . self::money($o->amountVnd) . "</b>\n"
+            . '💰 К оплате: <b>' . self::money($o->payableVnd()) . "</b>\n"
             . '📝 Назначение: <code>' . $o->reference() . "</code>\n\n"
             . ($qr !== null ? 'Отсканируйте QR в приложении банка' : 'Оплатите переводом')
             . ' в течение ' . self::PAY_WINDOW_MIN . ' мин — как только деньги придут, заказ уйдёт на кухню.',
@@ -113,7 +112,7 @@ final class StageNotifier
         if (!$this->orders->setNotifiedStage($o->id, self::UNPAID_ALERTED)) return;
         $this->bot->toStaff(
             "⚠️ Mini App: заказ №{$o->id} (Poster #{$o->incomingOrderId}) не оплачен уже " . self::UNPAID_AFTER_MIN
-            . ' мин — ' . self::money($o->amountVnd) . ', назначение <code>' . $o->reference() . '</code>. Не готовить до оплаты.'
+            . ' мин — ' . self::money($o->payableVnd()) . ', назначение <code>' . $o->reference() . '</code>. Не готовить до оплаты.'
         );
         $this->bot->toGuest(
             $o->tgUserId,
