@@ -246,6 +246,8 @@ p { margin: 0; }
 .pay-head { text-align: center; display: grid; justify-items: center; gap: 6px; padding-bottom: 4px; }
 .pay-head .big { font-size: 38px; font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
 .pay-head .pill { display: inline-flex; align-items: center; gap: 5px; }
+.pay-steps { margin: 0; padding: 0 0 0 20px; display: grid; gap: 6px; font-size: 13.5px; color: var(--muted); }
+.pay-steps li::marker { color: var(--accent); font-weight: 800; }
 .pay-qr { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 0 14px; }
 .pay-qr summary { cursor: pointer; list-style: none; padding: 14px 0; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
 .pay-qr summary::-webkit-details-marker { display: none; }

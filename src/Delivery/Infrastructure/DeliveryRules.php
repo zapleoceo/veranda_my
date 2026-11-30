@@ -28,11 +28,11 @@ final class DeliveryRules implements DeliveryAreaInterface
     public const DEFAULT_FREE_FROM = 200000;
     public const DEFAULT_CASH_MAX  = 500000;
     /** Veranda on the owner's map (Trần Khát Chân); ETA only. */
-    public const DEFAULT_RESTAURANT = [12.299351, 109.205368];
-    /** The owner's straight-line zone (2026-12-01), traced from their map (~150 m). */
+    public const DEFAULT_RESTAURANT = [12.302826, 109.207412];
+    /** The owner's straight-line zone (2026-12-01), traced from their map: 5 control points, ~25 m. */
     public const DEFAULT_ZONE = [
-        [12.298652, 109.201198], [12.299351, 109.205368], [12.298416, 109.226129], [12.266652, 109.221349],
-        [12.260442, 109.194961], [12.268897, 109.196538], [12.28053, 109.18577], [12.289168, 109.202718],
+        [12.303374, 109.203805], [12.295771, 109.225084], [12.262206, 109.21822], [12.263142, 109.195244],
+        [12.271986, 109.197306], [12.287967, 109.189137], [12.292485, 109.20429],
     ];
 
     private const K_FEE   = 'tma_delivery_fee_vnd';
