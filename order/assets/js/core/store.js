@@ -63,7 +63,7 @@ export const store = {
     },
 
     setMenu(data) {
-        for (const p of data.products || []) p.display = dishName(p.name, lang());
+        for (const p of data.products || []) p.display = p.names?.[lang()] || dishName(p.name, lang());
         const byId = new Map((data.products || []).map((p) => [Number(p.id), p]));
         this.menu = { ...data, byId };
         const before = this.cart.length;
@@ -74,7 +74,7 @@ export const store = {
 
     /** Re-derive display names after a language switch. */
     relabelMenu() {
-        for (const p of this.menu?.products || []) p.display = dishName(p.name, lang());
+        for (const p of this.menu?.products || []) p.display = p.names?.[lang()] || dishName(p.name, lang());
     },
 
     add(line) {
