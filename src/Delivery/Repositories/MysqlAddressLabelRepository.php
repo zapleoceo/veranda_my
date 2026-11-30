@@ -45,6 +45,12 @@ final class MysqlAddressLabelRepository implements AddressLabelRepositoryInterfa
     private function ensureSchema(): void
     {
         if (self::$schemaReady) return;
+        SchemaOnce::ensure($this->db->t('tma_address_labels'), __FILE__, fn() => $this->createSchema());
+        self::$schemaReady = true;
+    }
+
+    private function createSchema(): void
+    {
         $this->db->query(
             "CREATE TABLE IF NOT EXISTS {$this->db->t('tma_address_labels')} (
                 client_id  INT UNSIGNED NOT NULL,
@@ -54,6 +60,5 @@ final class MysqlAddressLabelRepository implements AddressLabelRepositoryInterfa
                 PRIMARY KEY (client_id, point_key)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         );
-        self::$schemaReady = true;
     }
 }

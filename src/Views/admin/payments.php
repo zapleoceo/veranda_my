@@ -14,7 +14,7 @@ $originLabel = [
     'none' => ['Не задан — оплата QR выключена', '#dc2626'],
 ][$origin] ?? ['—', '#6b7280'];
 // The same QR guests get (built by us, NAPAS VietQR), 10 000 ₫ «VR0».
-$preview = $account->isComplete() ? '/order/qr.png?am=10000&tn=VR0' : '';
+$preview = $account->isComplete() ? ($qrPreview ?? '/order/qr.png?am=10000&tn=VR0') : '';
 ?>
 <div class="card" style="max-width:760px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1rem">
@@ -67,7 +67,7 @@ $preview = $account->isComplete() ? '/order/qr.png?am=10000&tn=VR0' : '';
             <script>
             (function () {
                 var sel = document.getElementById("sepay"), dl = document.getElementById("vaList");
-                function fill() { var o = sel.options[sel.selectedIndex]; dl.innerHTML = (o.dataset.vas || "").split(",").filter(Boolean).map(function (v) { return "<option value=\"" + v + "\">"; }).join(""); }
+                function fill() { var o = sel.options[sel.selectedIndex]; dl.replaceChildren.apply(dl, (o.dataset.vas || "").split(",").filter(Boolean).map(function (v) { var x = document.createElement("option"); x.value = v; return x; })); }
                 sel.addEventListener("change", fill); fill();
             })();
             </script>
@@ -160,8 +160,8 @@ if ($delivery !== null):
         </div>
     </form>
 </div>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script>
 (function () {
     // Polygon editor: vertex markers you drag, ghost markers on the sides

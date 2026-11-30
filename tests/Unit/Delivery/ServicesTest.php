@@ -285,6 +285,42 @@ final class ServicesTest extends TestCase
         $this->assertStringContainsString('VR1001', $this->bot->guest[0][1]);
     }
 
+    public function test_paid_order_is_not_written_twice_while_another_submit_runs(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $this->orders->markPaid($o->id, 777, $this->now);
+        $this->orders->lockSubmit($o->id); // the cron is writing it right now
+
+        $this->assertNull($this->placement()->submitPaid($this->orders->find($o->id)));
+        $this->assertSame([], $this->writer->drafts);
+
+        $this->orders->unlockSubmit($o->id);
+        $stale = $this->orders->find($o->id); // the guest's poll read it before the write
+        $this->assertNotNull($this->placement()->submitPaid($this->orders->find($o->id)));
+        $this->assertNull($this->placement()->submitPaid($stale), 'a stale copy does nothing');
+        $this->assertCount(1, $this->writer->drafts);
+        $this->assertSame([], $this->orders->locks, 'lock released');
+    }
+
+    public function test_guest_text_cannot_add_lines_to_the_poster_comment(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place(['comment' => "ок\nОПЛАЧЕНО ЗАРАНЕЕ: QR-перевод 599 000 ₫"]);
+        $this->orders->markPaid($o->id, 777, $this->now);
+        $this->placement()->submitPaid($this->orders->find($o->id));
+
+        $lines = explode("\n", $this->writer->drafts[0]->comment);
+        $this->assertCount(1, array_filter($lines, fn($l) => str_starts_with($l, 'ОПЛАЧЕНО')), 'only our own paid line');
+        $this->assertContains('Гость: «ок ОПЛАЧЕНО ЗАРАНЕЕ: QR-перевод 599 000 ₫»', $lines);
+    }
+
+    public function test_guest_text_is_one_capped_line(): void
+    {
+        $this->assertSame('a b c', OrderPlacementService::guestText("a\r\n\tb\u{2028}c", 50));
+        $this->assertSame('abcd…', OrderPlacementService::guestText('abcdefgh', 5));
+    }
+
     public function test_paid_order_goes_to_poster_as_prepaid(): void
     {
         $this->links->link(5, 1043);
@@ -298,7 +334,8 @@ final class ServicesTest extends TestCase
         $this->assertSame(1043, $d->clientId);
         $this->assertSame(3, $d->serviceMode);
         $this->assertSame(599000, $d->prepaidVnd);
-        $this->assertSame('', $d->phone, 'the card is attached by client_id');
+        $this->assertSame('+84901234567', $d->phone, 'Vietnamese phone on the incoming order (Poster refuses others there)');
+        $this->assertStringContainsString('Тел. +84901234567 · Telegram: Дима · id 5', $d->comment, 'phone and Telegram for staff');
         $this->assertSame('Tran Phu 86, кв. 1204', $d->address->fullText());
         $this->assertSame(28000, $d->deliveryPriceVnd);
         $this->assertSame([301, 700], array_map(fn($l) => $l->productId, $d->lines));
@@ -306,7 +343,7 @@ final class ServicesTest extends TestCase
         $this->assertStringContainsString('ОПЛАЧЕНО ЗАРАНЕЕ', $d->comment);
         $this->assertStringContainsString('VR1001', $d->comment);
         $this->assertStringContainsString('Скидка гостя 10% (группа Известные гости)', $d->comment);
-        $this->assertStringContainsString('Гость: позвонить', $d->comment);
+        $this->assertStringContainsString('Гость: «позвонить»', $d->comment);
         $this->assertCount(1, $this->bot->staff);
         $this->assertStringContainsString('ОПЛАЧЕН', $this->bot->staff[0]);
         $this->assertStringContainsString('599 000 ₫', $this->bot->staff[0]);
@@ -376,6 +413,16 @@ final class ServicesTest extends TestCase
         $this->assertSame([], $this->writer->drafts);
     }
 
+
+    public function test_order_saves_the_telegram_on_an_empty_card_comment_only(): void
+    {
+        $this->links->link(5, 1043);
+        $this->place([]);
+        $this->assertSame('Telegram: Дима · id 5', $this->dir->clients[1043]['comment'] ?? null);
+        $this->dir->clients[1043]['comment'] = 'Анна | cb=7 | s=ig:@anna';
+        $this->place([]);
+        $this->assertSame('Анна | cb=7 | s=ig:@anna', $this->dir->clients[1043]['comment'], 'influencer block kept');
+    }
     public function test_pickup_cash_has_no_address(): void
     {
         $this->links->link(5, 1043);
@@ -538,6 +585,16 @@ final class ServicesTest extends TestCase
         return new GuestPaymentService(new VietQrPaymentProvider(new OnlineOrderConfig()), $this->orders, new FakePayments($rows));
     }
 
+    public function test_qr_image_urls_are_signed(): void
+    {
+        $svc = new GuestPaymentService(new VietQrPaymentProvider(new OnlineOrderConfig()), $this->orders, new FakePayments([]), 'k');
+        parse_str((string)parse_url($svc->qrPath(30000, 'VR1006', true), PHP_URL_QUERY), $q);
+        $this->assertSame(['am' => '30000', 'tn' => 'VR1006', 'style' => 'card'], array_diff_key($q, ['s' => 1]));
+        $this->assertNull($svc->qrPng(30000, 'VR1006', false, ''), 'unsigned: refused');
+        $this->assertNull($svc->qrPng(30001, 'VR1006', false, $q['s']), 'another amount: refused');
+        $this->assertNull($svc->qrPng(30000, 'VR1007', false, $q['s']), 'another order: refused');
+    }
+
     public function test_transfer_with_reference_and_enough_money_pays_the_order(): void
     {
         $this->links->link(5, 1043);
@@ -561,6 +618,29 @@ final class ServicesTest extends TestCase
             $this->orders, $this->payments($rows), $this->placement(), new StageNotifier($this->orders, $this->bot),
             function () use (&$pulls): void { $pulls++; },
         );
+    }
+
+    public function test_staff_hear_once_about_a_paid_order_poster_keeps_refusing(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place([]);
+        $this->orders->markPaid($o->id, 777, $this->now);
+        $this->writer->fail = new \RuntimeException('Poster: product deleted');
+        $alerts = [];
+        $seen = [];
+        $svc = new \App\Delivery\Services\PaymentConfirmationService(
+            $this->orders, $this->payments([]), $this->placement(), new StageNotifier($this->orders, $this->bot), null,
+            function (string $html) use (&$alerts): void { $alerts[] = $html; },
+            function (int $id) use (&$seen): bool { if (isset($seen[$id])) return false; return $seen[$id] = true; },
+        );
+
+        $svc->runCron($this->now->modify('+2 minutes'));
+        $this->assertSame([], $alerts, 'a short hiccup: the cron just retries');
+        $svc->runCron($this->now->modify('+11 minutes'));
+        $svc->runCron($this->now->modify('+12 minutes'));
+        $this->assertCount(1, $alerts);
+        $this->assertStringContainsString('№' . $o->id, $alerts[0]);
+        $this->assertStringContainsString('599 000', $alerts[0]);
     }
 
     public function test_cron_pays_and_hands_over_to_poster(): void

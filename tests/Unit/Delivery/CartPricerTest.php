@@ -30,6 +30,12 @@ final class CartPricerTest extends TestCase
         $this->assertSame('Бургер (Well)', $cart->lines[2]->label, 'the chosen variant replaces the base price');
     }
 
+    public function test_a_dish_priced_only_by_its_variants_needs_one(): void
+    {
+        $this->expectExceptionMessage('unknown_modifier:0');
+        (new CartPricer())->price([$this->line(['product_id' => 204, 'count' => 50])], CartPricer::catalog(Fakes::menu()));
+    }
+
     public function test_discount_skips_no_discount_items(): void
     {
         $cart = (new CartPricer())->price([

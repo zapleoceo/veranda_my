@@ -94,6 +94,9 @@ function bindEvents() {
         ctx.go(b.dataset.tab);
     });
     root.addEventListener('click', (e) => {
+        // Links out (the site) open outside the Mini App, never inside its web view.
+        const ext = e.target.closest('a[data-ext]');
+        if (ext) { e.preventDefault(); tg.openLink(ext.href); return; }
         const go = e.target.closest('[data-go]');
         if (go) { ctx.go(go.dataset.go); return; }
         const { name, params } = top();

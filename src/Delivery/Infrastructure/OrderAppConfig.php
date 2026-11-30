@@ -72,6 +72,8 @@ final class OrderAppConfig
             'pickup'          => $this->pickupEnabled(),
             'cash'            => $this->cashEnabled(),
             'deposit'         => $this->depositEnabled(),
+            // Working hours as on the site, and the link to them.
+            'site_hours'      => SiteHours::frontend(),
             // Fee, free threshold, cash limit and the zone polygon.
             'delivery'        => $this->rules?->frontend(),
             'min_order_vnd'   => $this->shop->minOrderVnd(),

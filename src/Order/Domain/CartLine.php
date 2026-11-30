@@ -47,7 +47,7 @@ final class CartLine
             count:         (float)$count,
             modificatorId: (int)($r['modificator_id'] ?? 0),
             modifications: $mods,
-            comment:       trim((string)($r['comment'] ?? '')),
+            comment:       mb_substr(trim((string)($r['comment'] ?? '')), 0, 300),
         );
     }
 

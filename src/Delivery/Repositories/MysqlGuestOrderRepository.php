@@ -93,6 +93,23 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
         );
     }
 
+    public function lockSubmit(int $id): bool
+    {
+        // Connection-scoped: a crashed PHP process releases it by itself.
+        $row = $this->db->query('SELECT GET_LOCK(?, 0) AS l', [$this->lockName($id)])->fetch();
+        return (int)($row['l'] ?? 0) === 1;
+    }
+
+    public function unlockSubmit(int $id): void
+    {
+        $this->db->query('SELECT RELEASE_LOCK(?)', [$this->lockName($id)]);
+    }
+
+    private function lockName(int $id): string
+    {
+        return $this->t() . '_submit_' . $id;
+    }
+
     public function markFailed(int $id): void
     {
         $this->db->query("UPDATE {$this->t()} SET state = 'failed' WHERE id = ? AND state = 'creating'", [$id]);
@@ -129,7 +146,7 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
         // Closed (2) or deleted (3) checks and rejected incoming orders (7)
         // no longer hold anything; a closed one is already off the balance.
         $row = $this->db->query(
-            "SELECT COALESCE(SUM(amount_vnd), 0) AS s FROM {$this->t()}
+            "SELECT COALESCE(SUM(amount_vnd + delivery_fee_vnd), 0) AS s FROM {$this->t()}
              WHERE client_id = ? AND pay_method = 'wallet' AND state IN ('creating', 'placed') AND created_at >= ?
                AND COALESCE(incoming_status, 0) <> 7 AND COALESCE(transaction_status, 1) NOT IN (2, 3)",
             [$clientId, $since->format('Y-m-d H:i:s')]
@@ -241,6 +258,12 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
     private function ensureSchema(): void
     {
         if (self::$schemaReady) return;
+        SchemaOnce::ensure($this->t(), __FILE__, fn() => $this->createSchema());
+        self::$schemaReady = true;
+    }
+
+    private function createSchema(): void
+    {
         $this->db->getPdo()->exec(
             "CREATE TABLE IF NOT EXISTS {$this->t()} (
                 id                 INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -281,6 +304,5 @@ final class MysqlGuestOrderRepository implements GuestOrderRepositoryInterface
                 $this->db->getPdo()->exec("ALTER TABLE {$this->t()} ADD COLUMN {$col} {$type}");
             }
         }
-        self::$schemaReady = true;
     }
 }

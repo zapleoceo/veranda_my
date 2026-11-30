@@ -73,7 +73,7 @@ final class PosterGuestDirectory implements GuestDirectoryInterface
      */
     public function update(int $clientId, array $fields): void
     {
-        $fields = array_intersect_key($fields, array_flip(['name', 'email', 'birthday']));
+        $fields = array_intersect_key($fields, array_flip(['name', 'email', 'birthday', 'comment']));
         if ($fields === []) return;
 
         $rows = $this->poster->client()->request('clients.getClient', ['client_id' => $clientId], 'GET');
@@ -121,6 +121,9 @@ final class PosterGuestDirectory implements GuestDirectoryInterface
         }
         if (array_key_exists('birthday', $fields)) {
             $params['birthday'] = (string)($fields['birthday'] ?? '');
+        }
+        if (array_key_exists('comment', $fields)) {
+            $params['comment'] = PosterIncomingOrderWriter::posterSafe((string)$fields['comment']);
         }
         return $params;
     }

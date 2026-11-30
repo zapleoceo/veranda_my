@@ -12,6 +12,7 @@ use App\Delivery\Domain\OrderAppError;
 use App\Delivery\Domain\OrderLine;
 use App\Delivery\Domain\PaymentReference;
 use App\Delivery\Domain\PlaceOrderRequest;
+use App\Delivery\Domain\TelegramContact;
 use App\Delivery\Domain\TelegramUser;
 use App\Delivery\Infrastructure\OrderAppConfig;
 use App\Infrastructure\Logger;
@@ -161,10 +162,12 @@ final class OrderPlacementService
 
         $lines = array_map(fn(PricedLine $l) => $this->snapshot($l), $priced->lines);
         $serviceMode = $req->mode === GuestOrder::MODE_DELIVERY ? IncomingOrderDraft::MODE_DELIVERY : IncomingOrderDraft::MODE_PICKUP;
-        $tail = $this->commentTail($req, $priced, $profile, $amount, $feeVnd, $scheduledAt, $address?->point);
+        $tail = $this->commentTail($req, $priced, $profile, $amount, $feeVnd, $scheduledAt, $address?->point, $user);
         // The order is attached to the card by client_id; the name on the
         // incoming order is only what the cashier reads, so it goes whole.
         $guestName = $profile->displayName() !== '' ? $profile->displayName() : $user->displayName();
+        // Phone and Telegram on the card too (comment: empty or ours only).
+        $this->accounts->rememberTelegram($profile, $user);
 
         // The guest's name for a new address goes with its point; Poster
         // adds the address itself to the card when the order is written.
@@ -211,7 +214,7 @@ final class OrderPlacementService
             GuestOrder::STATE_CREATING, null, $address?->point?->lat, $address?->point?->lng,
         );
         $incomingId = $this->writeToPoster($id, new IncomingOrderDraft(
-            phone:            '',
+            phone:            self::posterPhone($profile->phone),
             firstName:        $guestName,
             lastName:         '',
             serviceMode:      $serviceMode,
@@ -242,16 +245,30 @@ final class OrderPlacementService
     public function submitPaid(GuestOrder $o): ?GuestOrder
     {
         if (!$o->isReadyToSubmit()) return null;
+        // The cron and the guest's poll can both see «paid, not submitted»:
+        // only the lock holder writes, and it re-reads the order first.
+        if (!$this->orders->lockSubmit($o->id)) return null;
+        try {
+            $fresh = $this->orders->find($o->id);
+            return $fresh !== null && $fresh->isReadyToSubmit() ? $this->submitLocked($fresh) : null;
+        } finally {
+            $this->orders->unlockSubmit($o->id);
+        }
+    }
+
+    private function submitLocked(GuestOrder $o): ?GuestOrder
+    {
         $d = $this->orders->draft($o->id);
         if ($d === null) {
             $this->log('prepaid order has no draft', ['order' => $o->id]);
             return null;
         }
-        $guestName = $this->accounts->card($o->clientId)?->displayName() ?? '';
+        $card = $this->accounts->card($o->clientId);
+        $guestName = $card?->displayName() ?? '';
         $address = is_array($d['address'] ?? null) ? DeliveryAddress::fromInput($d['address']) : null;
 
         $incomingId = $this->writeToPoster($o->id, new IncomingOrderDraft(
-            phone:            '',
+            phone:            self::posterPhone($card?->phone ?? ''),
             firstName:        $guestName !== '' ? $guestName : 'Гость Telegram',
             lastName:         '',
             serviceMode:      (int)($d['service_mode'] ?? IncomingOrderDraft::MODE_PICKUP),
@@ -331,6 +348,15 @@ final class OrderPlacementService
         }, $priced->lines);
     }
 
+    /**
+     * The phone field of a Poster incoming order: Vietnamese numbers only —
+     * Poster refuses others there (error 155); the comment always carries it.
+     */
+    private static function posterPhone(string $phone): string
+    {
+        return str_starts_with($phone, '+84') ? $phone : '';
+    }
+
     /** Second line of the Poster comment: how it is paid. */
     private function payLine(string $mode, string $payMethod, int $amount, int $id, int $depositLeft = 0): string
     {
@@ -346,10 +372,13 @@ final class OrderPlacementService
     }
 
     /** The rest of the comment the manager and the kitchen read in Poster. */
-    private function commentTail(PlaceOrderRequest $req, PricedCart $priced, GuestProfile $p, int $amount, int $fee, ?\DateTimeImmutable $at, ?\App\OnlineOrder\Domain\GeoPoint $point = null): string
+    private function commentTail(PlaceOrderRequest $req, PricedCart $priced, GuestProfile $p, int $amount, int $fee, ?\DateTimeImmutable $at, ?\App\OnlineOrder\Domain\GeoPoint $point = null, ?TelegramUser $user = null): string
     {
         $money = static fn(int $v) => number_format($v, 0, '.', ' ') . ' ₫';
         $parts = [];
+        // How to reach the guest: phone and Telegram (nick + id) for every order.
+        $contact = array_filter([$p->phone !== '' ? 'Тел. ' . $p->phone : '', $user !== null ? TelegramContact::line($user) : '']);
+        if ($contact) $parts[] = implode(' · ', $contact);
         if ($p->discountPct() > 0) {
             $parts[] = sprintf('Скидка гостя %s%% (%s) уже учтена в сумме: %s → %s',
                 rtrim(rtrim(number_format($p->discountPct(), 2, '.', ''), '0'), '.'),
@@ -369,11 +398,20 @@ final class OrderPlacementService
             $parts[] = 'САМОВЫВОЗ';
         }
         if ($at !== null) $parts[] = 'КО ВРЕМЕНИ: ' . $at->format('d.m H:i');
-        if ($req->comment !== '') $parts[] = 'Гость: ' . $req->comment;
+        // Guest text goes on one line behind a label: a newline in it could
+        // otherwise fake our own lines («ОПЛАЧЕНО…») for the cashier.
+        if ($req->comment !== '') $parts[] = 'Гость: «' . self::guestText($req->comment, PlaceOrderRequest::MAX_COMMENT) . '»';
         foreach ($priced->lines as $l) {
-            if ($l->line->comment !== '') $parts[] = $l->label . ': ' . $l->line->comment;
+            if ($l->line->comment !== '') $parts[] = $l->label . ' — гость: «' . self::guestText($l->line->comment, 200) . '»';
         }
         return implode("\n", $parts);
+    }
+
+    /** One line, no control characters, at most $max characters. */
+    public static function guestText(string $text, int $max): string
+    {
+        $text = trim(preg_replace('/[\p{C}\s]+/u', ' ', $text) ?? '');
+        return mb_strlen($text) > $max ? rtrim(mb_substr($text, 0, $max - 1)) . '…' : $text;
     }
 
     private function log(string $msg, array $ctx): void

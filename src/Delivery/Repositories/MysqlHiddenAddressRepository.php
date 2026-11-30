@@ -37,6 +37,12 @@ final class MysqlHiddenAddressRepository implements HiddenAddressRepositoryInter
     private function ensureSchema(): void
     {
         if (self::$schemaReady) return;
+        SchemaOnce::ensure($this->db->t('tma_hidden_addresses'), __FILE__, fn() => $this->createSchema());
+        self::$schemaReady = true;
+    }
+
+    private function createSchema(): void
+    {
         $this->db->query(
             "CREATE TABLE IF NOT EXISTS {$this->db->t('tma_hidden_addresses')} (
                 client_id  INT UNSIGNED NOT NULL,
@@ -45,6 +51,5 @@ final class MysqlHiddenAddressRepository implements HiddenAddressRepositoryInter
                 PRIMARY KEY (client_id, address_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4"
         );
-        self::$schemaReady = true;
     }
 }

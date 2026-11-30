@@ -29,6 +29,8 @@ final class GuestPaymentService
         private readonly PaymentQrProviderInterface    $qr,
         private readonly GuestOrderRepositoryInterface $orders,
         private readonly IncomingPaymentsInterface     $payments,
+        /** Signs QR image URLs so /order/qr.png renders only amounts we issued ('' = unsigned, dev/tests). */
+        private readonly string                        $signKey = '',
     ) {}
 
     /** @return ?array payment block for the guest, null when QR isn't configured */
@@ -41,8 +43,8 @@ final class GuestPaymentService
             'reference'    => $ref,
             'amount_vnd'   => $o->payableVnd(),
             // Our own PNG (img.vietqr.io now serves SVG, which Telegram can't send).
-            'qr_plain_url' => self::qrPath($o->payableVnd(), $ref),
-            'qr_url'       => self::qrPath($o->payableVnd(), $ref),
+            'qr_plain_url' => $this->qrPath($o->payableVnd(), $ref),
+            'qr_url'       => $this->qrPath($o->payableVnd(), $ref),
             'account'      => $qr['account'],
             'account_name' => $qr['account_name'],
         ];
@@ -52,9 +54,11 @@ final class GuestPaymentService
      * PNG of the VietQR code for our account (built here, see VietQrPayload);
      * null when payments aren't configured or the input is not ours to show.
      */
-    public function qrPng(int $amountVnd, string $reference, bool $card = false): ?string
+    public function qrPng(int $amountVnd, string $reference, bool $card = false, string $sig = ''): ?string
     {
         if ($amountVnd <= 0 || $amountVnd > 100_000_000 || !preg_match('/^VR\d{1,10}$/', $reference)) return null;
+        // Unsigned URLs would let anyone make us render cards for any amount (CPU drain).
+        if ($this->signKey !== '' && !hash_equals($this->sign($amountVnd, $reference), $sig)) return null;
         $qr = $this->qr->qrFor($amountVnd, $reference);
         if ($qr === null) return null;
         try {
@@ -69,9 +73,16 @@ final class GuestPaymentService
     }
 
     /** Our QR image URL (relative; prefix the site for Telegram); $card = the styled card. */
-    public static function qrPath(int $amountVnd, string $reference, bool $card = false): string
+    public function qrPath(int $amountVnd, string $reference, bool $card = false): string
     {
-        return '/order/qr.png?' . http_build_query(['am' => $amountVnd, 'tn' => $reference] + ($card ? ['style' => 'card'] : []));
+        $q = ['am' => $amountVnd, 'tn' => $reference] + ($card ? ['style' => 'card'] : []);
+        if ($this->signKey !== '') $q['s'] = $this->sign($amountVnd, $reference);
+        return '/order/qr.png?' . http_build_query($q);
+    }
+
+    private function sign(int $amountVnd, string $reference): string
+    {
+        return substr(hash_hmac('sha256', 'qr|' . $amountVnd . '|' . $reference, $this->signKey), 0, 20);
     }
 
 

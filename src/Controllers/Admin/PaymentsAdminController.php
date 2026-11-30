@@ -27,6 +27,7 @@ final class PaymentsAdminController
         private readonly OrderAppConfig                $config,
         private readonly ?\App\Delivery\Infrastructure\DeliveryRules $rules = null,
         private readonly ?\App\Delivery\Infrastructure\SepayAccounts $sepay = null,
+        private readonly ?\App\Delivery\Services\GuestPaymentService $qrUrls = null,
     ) {}
 
     public function index(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -67,6 +68,7 @@ final class PaymentsAdminController
 
         $delivery = $this->rules?->frontend();
         $deliveryCash = $this->rules?->cashEnabled() ?? false;
+        $qrPreview = $this->qrUrls?->qrPath(10000, 'VR0') ?? '/order/qr.png?am=10000&tn=VR0';
 
         ob_start();
         require __DIR__ . '/../../Views/admin/payments.php';
@@ -93,6 +95,7 @@ final class PaymentsAdminController
             foreach ($list as $a) if ($a['id'] === (string)$body['sepay']) $pick = $a;
             if ($pick === null) { $flash['err'] = 'Выберите счёт из SePay.'; return null; }
             $va = strtoupper(preg_replace('/\s+/', '', (string)($body['va'] ?? '')) ?? '');
+            if ($va !== '' && !preg_match('/^[A-Z0-9]{4,24}$/', $va)) { $flash['err'] = 'VA — только латинские буквы и цифры.'; return null; }
             $body = ['bank_bin' => $pick['bin'], 'account_no' => $va !== '' ? $va : $pick['number'], 'account_name' => $pick['holder']];
         }
         $form = [

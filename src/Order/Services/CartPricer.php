@@ -57,6 +57,10 @@ final class CartPricer
                 }
                 $unit = (int)$opt['price'];
                 $name .= ' (' . $opt['name'] . ')';
+            } elseif ($item->modifierGroups !== [] && $unit <= 0) {
+                // A dish priced only through its variants: without one it
+                // would reach Poster for 0 ₫.
+                throw new \InvalidArgumentException('unknown_modifier:0');
             }
 
             $addons = 0;

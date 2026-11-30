@@ -31,6 +31,8 @@ final class GuestProfile
         public readonly int     $loyaltyType = 2,
         /** Poster deposit (ewallet) balance, VND; staff top it up at the till. */
         public readonly int     $depositVnd = 0,
+        /** The card's comment (shared with other modules — see TelegramContact). */
+        public readonly string  $comment = '',
     ) {}
 
     public static function fromPoster(array $r): self
@@ -72,6 +74,7 @@ final class GuestProfile
             loyaltyType:      (int)($r['loyalty_type'] ?? 2),
             // ewallet is in Poster minor units (VND × 100) like every Poster sum.
             depositVnd:       (int)floor(((float)($r['ewallet'] ?? 0)) / 100),
+            comment:          trim((string)($r['comment'] ?? '')),
         );
     }
 
@@ -101,23 +104,20 @@ final class GuestProfile
         if ($labels === []) return $this;
         $addrs = array_map(static fn(GuestAddress $a) => $a->hasPin() && isset($labels[$key((float)$a->lat, (float)$a->lng)])
             ? $a->withLabel($labels[$key((float)$a->lat, (float)$a->lng)]) : $a, $this->addresses);
-        return new self(
-            $this->clientId, $this->firstName, $this->lastName, $this->phone, $this->email, $this->birthday,
-            $this->personalDiscount, $this->groupId, $this->groupName, $this->groupDiscount, $this->spentVnd,
-            $addrs, $this->loyaltyType, $this->depositVnd,
-        );
+        return $this->withAddresses($addrs);
     }
 
     /** The same card without the addresses the guest removed in the app. */
     public function withoutAddresses(array $hiddenIds): self
     {
         if ($hiddenIds === []) return $this;
-        $keep = array_values(array_filter($this->addresses, static fn(GuestAddress $a) => !in_array($a->id, $hiddenIds, true)));
-        return new self(
-            $this->clientId, $this->firstName, $this->lastName, $this->phone, $this->email, $this->birthday,
-            $this->personalDiscount, $this->groupId, $this->groupName, $this->groupDiscount, $this->spentVnd,
-            $keep, $this->loyaltyType, $this->depositVnd,
-        );
+        return $this->withAddresses(array_values(array_filter($this->addresses, static fn(GuestAddress $a) => !in_array($a->id, $hiddenIds, true))));
+    }
+
+    /** @param GuestAddress[] $addresses */
+    private function withAddresses(array $addresses): self
+    {
+        return new self(...array_merge(get_object_vars($this), ['addresses' => $addresses]));
     }
 
     public function address(int $id): ?GuestAddress

@@ -32,6 +32,18 @@ final class GuestAccountService
         private readonly ?AddressLabelRepositoryInterface $labels = null,
     ) {}
 
+    /**
+     * Put the guest's Telegram (nick, id) into the Poster card's comment,
+     * when that comment is empty or ours (see TelegramContact). Never fails
+     * an order.
+     */
+    public function rememberTelegram(GuestProfile $profile, TelegramUser $user): void
+    {
+        $comment = \App\Delivery\Domain\TelegramContact::forCard($profile->comment, $user);
+        if ($comment === null) return;
+        try { $this->directory->update($profile->clientId, ['comment' => $comment]); } catch (\Throwable) {}
+    }
+
     /** Remember the guest's name for a point («Дом»…); never fails an order. */
     public function rememberLabel(int $clientId, ?float $lat, ?float $lng, string $label): void
     {
