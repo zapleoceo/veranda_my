@@ -5,10 +5,9 @@
 // taps a spot, then confirms. GPS and Google Maps links only re-centre the
 // map; the confirmed centre is the one point everything else uses.
 //
-// openOnMap(): the same point opened elsewhere — HTTPS links to Google /
-// Apple Maps (work from any Telegram client), the Android system chooser
-// (geo:) only where the client can hand it over, and «copy coordinates»
-// as the fallback that never dead-ends.
+// openOnMap(): the same point in a maps app — the Google Maps https link
+// (opens the Maps app on Android), Apple Maps or Google on iPhone, and
+// «copy coordinates» there as the fallback that never dead-ends.
 
 'use strict';
 
@@ -75,13 +74,17 @@ export async function mountPicker(el, { lat, lng, zoom = 16 }) {
  */
 export function openOnMap(p, { title = '' } = {}) {
     if (!p) return;
-    const android = tg.platform === 'android';
+    // A Mini App can open only https (Telegram Android shows
+    // ERR_UNKNOWN_URL_SCHEME for geo: and kills the page), so there is no
+    // system «choose a map app» from here. The Google Maps https link opens
+    // the Maps app itself on Android: one tap, no menu. Only iPhone, where
+    // Apple Maps is the default, gets the choice.
+    if (tg.platform !== 'ios' && tg.platform !== 'macos') { tg.openLink(p.google); return; }
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(title || t('openOnMap'))}</h2>
         <p class="muted small num">${esc(p.text)}</p>
         <div class="group">
-            <button class="rowbtn" type="button" data-open="google"><span class="v"><b>Google Maps</b></span></button>
             <button class="rowbtn" type="button" data-open="apple"><span class="v"><b>Apple Maps</b></span></button>
-            ${android ? `<button class="rowbtn" type="button" data-open="geo"><span class="v"><b>${esc(t('otherMapApp'))}</b><span>${esc(t('otherMapAppHint'))}</span></span></button>` : ''}
+            <button class="rowbtn" type="button" data-open="google"><span class="v"><b>Google Maps</b></span></button>
             <button class="rowbtn" type="button" data-open="copy"><span class="v"><b>${esc(t('copyCoords'))}</b><span class="num">${esc(p.text)}</span></span></button>
         </div>
         <div class="manual-copy" id="mcBox" hidden><p class="muted small">${esc(t('copyByHand'))}</p>
@@ -100,9 +103,6 @@ export function openOnMap(p, { title = '' } = {}) {
             tg.haptic('warning');
             return;
         }
-        // HTTPS opens in the browser / maps app from any client; geo: is an
-        // Android-only extra the client may pass to the system chooser.
-        if (how === 'geo') { try { window.location.href = p.geo; } catch (_) { tg.openLink(p.google); } return; }
         tg.openLink(how === 'apple' ? p.apple : p.google);
     });
 }

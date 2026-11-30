@@ -15,7 +15,7 @@ export const tg = {
     initData: inTelegram ? W.initData : '',
     user: inTelegram ? (W.initDataUnsafe && W.initDataUnsafe.user) || null : null,
     colorScheme: (W && W.colorScheme) || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'),
-    platform: (W && W.platform) || 'web',
+    get platform() { return (W && W.platform) || 'web'; },
 
     ready(bg) {
         if (!W) return;
