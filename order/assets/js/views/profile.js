@@ -12,6 +12,7 @@ import { t, errorText, lang, setLang, LANGS } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 import { openOnMap } from '../core/map.js';
 import { openLogin } from './login.js';
+import { openNewAddress } from './checkout.js';
 
 export function renderProfile(root, ctx) {
     tg.mainButton(null);
@@ -27,6 +28,7 @@ export function renderProfile(root, ctx) {
     }
     const row = (k, label, v, empty) => `<button class="rowbtn" type="button" data-edit="${k}"><span class="k">${esc(label)}</span><span class="v"><b class="normal${v ? '' : ' muted'}">${esc(v || empty)}</b></span>${icon.chevR}</button>`;
     const bday = p.birthday ? new Date(p.birthday + 'T00:00:00').toLocaleDateString({ ru: 'ru-RU', en: 'en-GB', vi: 'vi-VN' }[lang()], { day: 'numeric', month: 'long' }) : '';
+    const pending = store.checkout.newAddress;
 
     root.innerHTML = `<h1 class="pad-top">${esc(t('profile'))}</h1>
         <div class="card-guest">
@@ -44,7 +46,9 @@ export function renderProfile(root, ctx) {
         </div>
         <div><div class="eyebrow pad-x">${esc(t('deliveryAddresses'))}</div>
             <div class="group">${(p.addresses || []).length ? p.addresses.map((a) => `<div class="rowbtn static addr-row"><span class="v"><b>${esc(a.label || (isMapsLink(a.line) ? t('mapPinAddress') : a.line))}</b><span>${esc([a.label ? (isMapsLink(a.line) ? t('mapPinAddress') : a.line) : '', a.details, a.comment].filter(Boolean).join(' · ') || ' ')}</span></span>${a.point ? `<button class="icon-btn" type="button" data-map-addr="${a.id}" aria-label="${esc(t('openOnMap'))}">${icon.pin}</button>` : ''}<button class="icon-btn" type="button" data-del-addr="${a.id}" aria-label="${esc(t('removeAddress'))}">${icon.close}</button></div>`).join('')
-                : `<div class="rowbtn static"><span class="v"><span>${esc(t('noAddresses'))}</span></span></div>`}</div>
+                : (pending ? '' : `<div class="rowbtn static"><span class="v"><span>${esc(t('noAddresses'))}</span></span></div>`)}
+                ${pending ? `<div class="rowbtn static addr-row"><span class="v"><b>${esc(pending.label || pending.address)}</b><span>${esc([pending.label ? pending.address : '', pending.apartment].filter(Boolean).join(' · '))}</span><span class="small accent wrap">${esc(t('pendingAddress'))}</span></span><button class="icon-btn" type="button" data-act="addaddr" aria-label="${esc(t('newAddress'))}">${icon.pin}</button><button class="icon-btn" type="button" data-act="dropaddr" aria-label="${esc(t('removeAddress'))}">${icon.close}</button></div>` : ''}
+                <button class="rowbtn" type="button" data-act="addaddr"><span class="v"><b class="accent">+ ${esc(t('addAddress2'))}</b></span>${icon.chevR}</button></div>
             <p class="note">${esc(t('addressesNote'))}</p></div>
         ${langRow}${contact}`;
     return null;
@@ -84,6 +88,10 @@ export function onProfileClick(e, root, ctx) {
     if (ed) { openEdit(ctx, ed.dataset.edit); return true; }
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'login') { openLogin(ctx); return true; }
+    // A new address lives with the next order until Poster saves it to the
+    // card (Poster's client API can only replace a card's address, not add one).
+    if (act === 'addaddr') { openNewAddress(ctx, () => ctx.rerender()); return true; }
+    if (act === 'dropaddr') { store.checkout.newAddress = null; store.save(); ctx.rerender(); return true; }
     const onMap = e.target.closest('[data-map-addr]');
     if (onMap) {
         const a = (store.profile?.addresses || []).find((x) => x.id === Number(onMap.dataset.mapAddr));
