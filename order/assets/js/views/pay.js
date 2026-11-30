@@ -1,9 +1,9 @@
-// Payment by bank transfer. The guest pays from the same phone the Mini App
-// is open on, so the main action opens their banking app with the amount
-// and reference filled in (VietQR deeplink). The QR is for paying from
-// another phone; «Save QR» lets a banking app import it from the gallery.
-// The screen polls the order and moves on by itself when SePay sees the
-// transfer.
+// Payment by bank transfer, all inside the Mini App. No Vietnamese bank
+// app takes a transfer from a link (dl.vietqr.io only opens the app, and a
+// Mini App can open https only), so the QR is the payment: the guest saves
+// it with Telegram's own download and scans it from the gallery in their
+// bank. The screen polls the order and moves on by itself when SePay sees
+// the transfer.
 
 'use strict';
 
@@ -23,9 +23,10 @@ export function renderPay(root, ctx, params) {
     if (order.stage !== 'await_payment') { ctx.go('track', { id: order.id, order }, { replace: true }); return null; }
     const p = order.payment;
 
-    // One screen, top to bottom in the order the guest needs it: what and how
-    // much, how long, the one button that pays, «we're waiting», the details
-    // for paying by hand, the QR for another phone, and a way out.
+    // Everything inside the Mini App: no bank app takes a transfer from a
+    // link (checked), so the QR itself is the payment. The guest saves it
+    // with Telegram's own download and scans it from the gallery in their
+    // bank — amount, account and reference fill in by themselves.
     root.innerHTML = `
         <div class="pay-head pad-top">
             <span class="muted small">${esc(t('orderNo', { id: order.id }))} · ${esc(t('transfer'))}</span>
@@ -33,22 +34,20 @@ export function renderPay(root, ctx, params) {
             ${order.pay_until ? `<span class="pill warn num" id="payLeft">${icon.clock} ${esc(t('payLeft', { t: '…' }))}</span>` : ''}
         </div>
         ${p ? `
-        ${bankButtons(p)}
-        ${tg.platform === 'android' ? `<button class="btn ghost block" type="button" data-act="saveqr">${icon.download || ''} ${esc(t('saveQrGallery'))}</button>` : ''}
+        <div class="qr-card">
+            <div class="qr-frame"><img src="${esc(p.qr_plain_url || p.qr_url)}" alt="${esc(t('qrAlt'))}" width="200" height="200"><span class="qr-logo" aria-hidden="true">V</span></div>
+            <div class="qr-meta"><span class="num">${esc(p.reference)} · ${esc(p.account_name || '')}</span><span class="vietqr">VietQR · NAPAS 247</span></div>
+        </div>
+        <button class="btn primary block" type="button" data-act="saveqr">${esc(t('saveQr'))}</button>
+        <ol class="pay-steps"><li>${esc(t('payStep1'))}</li><li>${esc(t('payStep2'))}</li><li>${esc(t('payStep3'))}</li></ol>
         <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b><div class="small muted">${esc(t('waitingHint'))}</div></div></div>
         <button class="btn ghost block" type="button" data-act="check">${esc(t('checkPayment'))}</button>
-        <div><div class="eyebrow pad-x">${esc(t('payDetails'))}</div>
+        <details class="pay-qr"><summary>${esc(t('payDetails'))}</summary>
         <div class="group">
             <div class="copyrow"><div class="v"><small>${esc(t('reference'))}</small><b class="num">${esc(p.reference)}</b></div><button class="copy" type="button" data-copy="${esc(p.reference)}">${icon.copy} ${esc(t('copy'))}</button></div>
             <div class="copyrow"><div class="v"><small>${esc(t('account'))} · ${esc(p.account_name || '')}</small><b class="num">${esc(p.account)}</b></div><button class="copy" type="button" data-copy="${esc(p.account)}">${icon.copy} ${esc(t('copy'))}</button></div>
             <div class="copyrow"><div class="v"><small>${esc(t('amount'))}</small><b class="num">${vnd(order.amount_vnd)}</b></div><button class="copy" type="button" data-copy="${order.amount_vnd}">${icon.copy} ${esc(t('copy'))}</button></div>
-        </div></div>
-        <details class="pay-qr"><summary>${esc(t('qrOtherPhone'))}</summary>
-            <div class="qr-card">
-                <div class="qr-frame"><img src="${esc(p.qr_plain_url || p.qr_url)}" alt="${esc(t('qrAlt'))}" width="200" height="200" loading="lazy"><span class="qr-logo" aria-hidden="true">V</span></div>
-                <div class="qr-meta"><b class="num">${vnd(order.amount_vnd)}</b><span class="num">${esc(p.reference)} · ${esc(p.account_name || '')}</span><span class="vietqr">VietQR · NAPAS 247</span></div>
-                <small>${esc(t('qrHint'))}</small></div>
-            <button class="btn ghost block" type="button" data-act="saveqr">${esc(t('saveQr'))}</button></details>`
+        </div></details>`
         : `<p class="note">${esc(t('qrNotConfigured'))}</p>
         <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b></div></div>`}
         ${order.can_cancel ? `<button class="link small center-link muted-link" type="button" data-act="cancel">${esc(t('changeOrder'))}</button>` : ''}`;
@@ -144,72 +143,10 @@ export function onPayClick(e, root, ctx, params) {
     }
     const act = e.target.closest('[data-act]')?.dataset.act;
     const p = params.order?.payment;
-    if (act === 'banks' && p) { openBanks(p, ctx); return true; }
-    if (act === 'mybank' && p) {
-        const b = myBank(p);
-        if (b) openBank(b, ctx); else openBanks(p, ctx);
-        return true;
-    }
     if (act === 'saveqr' && p) { saveQr(p, ctx); return true; }
     if (act === 'cancel' && params.order) { cancelOrder(e.target.closest('[data-act]'), ctx, params.order); return true; }
     if (act === 'check' && params.order) { checkNow(e.target.closest('[data-act]'), ctx, params.order); return true; }
     return false;
-}
-
-// There is no VietQR scheme every bank app registers, so the phone can't
-// offer «apps that pay this»; each bank has its own link. The bank the guest
-// picked once is remembered and opened in one tap next time.
-const BANK_KEY = 'vr_bank';
-const COLORS = { vcb: '#0b7a3e', tcb: '#d8262e', mb: '#1b3f94', bidv: '#1a6c7a', icb: '#0a4f9c', acb: '#1d4fa0', vpb: '#0e8a4f', tpb: '#6a2c8c', ocb: '#e3741d', vba: '#a51d36' };
-
-function myBank(p) {
-    let id = '';
-    try { id = localStorage.getItem(BANK_KEY) || ''; } catch (_) { /* private mode */ }
-    return (p.banks || []).find((b) => b.app === id) || null;
-}
-
-function bankButtons(p) {
-    const b = myBank(p);
-    if (!b) return `<button class="btn primary block" type="button" data-act="banks">${icon.bank} ${esc(t('payInBank'))}</button>`;
-    return `<button class="btn primary block" type="button" data-act="mybank">${icon.bank} ${esc(t('payIn', { bank: b.name }))}</button>
-        <button class="link small center-link" type="button" data-act="banks">${esc(t('otherBank'))}</button>`;
-}
-
-function openBank(b, ctx) {
-    try { localStorage.setItem(BANK_KEY, b.app); } catch (_) { /* private mode */ }
-    if (tg.platform === 'android') {
-        // A Mini App can only open https; /order/bank hands the transfer to
-        // the app by its package (dl.vietqr.io alone loses it on Android).
-        const u = new URL(b.url);
-        const q = new URLSearchParams({ app: b.app, am: u.searchParams.get('am') || '', tn: u.searchParams.get('tn') || '' });
-        tg.openLink(`${location.origin}/order/bank?${q}`);
-        return;
-    }
-    tg.openLink(b.url);
-    if (!b.autofill) ctx.toast(t('enterByHand'));
-}
-
-function bankTile(b) {
-    return `<button class="bank" type="button" data-app="${esc(b.app)}">
-        <i style="background:${COLORS[b.app] || '#555'}">${esc(b.app.replace(/-\d+$/, '').toUpperCase())}</i>${esc(b.name)}</button>`;
-}
-
-function openBanks(p, ctx) {
-    const banks = p.banks || [];
-    const auto = banks.filter((b) => b.autofill);
-    const manual = banks.filter((b) => !b.autofill);
-    const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('chooseBank'))}</h2>
-        ${banks.length ? `
-            ${auto.length ? `<p class="muted small">${esc(t('banksAutofill'))}</p><div class="banks">${auto.map(bankTile).join('')}</div>` : ''}
-            ${manual.length ? `<p class="muted small banks-gap">${esc(t('banksManual'))}</p><div class="banks">${manual.map(bankTile).join('')}</div>` : ''}`
-            : `<p class="note">${esc(t('noBankLinks'))}</p>`}`, { onClose: () => ctx.rerender?.() });
-    sheet.addEventListener('click', (e) => {
-        const el = e.target.closest('[data-app]');
-        const b = el && banks.find((x) => x.app === el.dataset.app);
-        if (!b) return;
-        openBank(b, ctx); // remembers the bank before the screen redraws on close
-        closeSheet();
-    });
 }
 
 
