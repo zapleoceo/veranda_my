@@ -49,6 +49,36 @@ final class GuestPaymentService
     }
 
     /**
+     * What /order/bank needs to hand the transfer to one banking app on
+     * Android. $step 'pay' gives the app the transfer; when that intent
+     * can't be resolved the page comes back with 'open', which only starts
+     * the app (and goes to Google Play when it isn't installed).
+     */
+    public function handoff(string $app, int $amountVnd, string $reference, string $selfUrl, string $step = 'pay'): ?array
+    {
+        if (!isset(BankLinks::APPS[$app]) || $amountVnd <= 0 || !preg_match('/^VR\d{1,10}$/', $reference)) return null;
+        $qr = $this->qr->qrFor($amountVnd, $reference);
+        if ($qr === null) return null;
+        $https = BankLinks::https($app, (string)$qr['account'], $this->bankCode, $amountVnd, $reference);
+        if ($https === null) return null;
+        $store = (string)BankLinks::storeUrl($app);
+        $openUrl = $selfUrl . (str_contains($selfUrl, '?') ? '&' : '?') . 'step=open';
+        [$name, $autofill] = BankLinks::APPS[$app];
+        return [
+            'app'          => $app,
+            'name'         => $name,
+            'autofill'     => $autofill && $step === 'pay',
+            'intent'       => $step === 'open' ? BankLinks::openIntent($app, $store) : BankLinks::androidIntent($app, $https, $openUrl),
+            'https'        => $https,
+            'store'        => $store,
+            'account'      => (string)$qr['account'],
+            'account_name' => (string)$qr['account_name'],
+            'amount_vnd'   => $amountVnd,
+            'reference'    => $reference,
+        ];
+    }
+
+    /**
      * Mark every waiting QR order whose transfer arrived.
      *
      * @param GuestOrder[]|null $only limit to these orders (one guest's poll)

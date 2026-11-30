@@ -150,4 +150,19 @@ final class DomainTest extends TestCase
         $this->assertSame([], BankLinks::for('', 'bidv', 1, 'VR1'));
         $this->assertSame([], BankLinks::for('x', 'bidv', 0, 'VR1'));
     }
+
+    public function test_android_intent_gives_the_transfer_to_the_bank_package(): void
+    {
+        $https = BankLinks::https('bidv', '96247VQ9UU', 'bidv', 30000, 'VR1006');
+        $this->assertSame(
+            'intent://dl.vietqr.io/pay?app=bidv&ba=96247VQ9UU%40bidv&am=30000&tn=VR1006#Intent;scheme=https;package=com.vnpay.bidv;S.browser_fallback_url=https%3A%2F%2Fx%2Fopen;end',
+            BankLinks::androidIntent('bidv', $https, 'https://x/open'),
+            'autofill app gets the dl.vietqr.io link itself, by package');
+        $this->assertSame(
+            'intent://#Intent;scheme=vietcombankmobile;package=com.VCB;S.browser_fallback_url=https%3A%2F%2Fx%2Fopen;end',
+            BankLinks::androidIntent('vcb', (string)BankLinks::https('vcb', 'a', 'bidv', 1, 'VR1'), 'https://x/open'),
+            'an app that ignores the link is just opened');
+        $this->assertNull(BankLinks::androidIntent('evil', 'https://x', 'https://x'));
+        $this->assertSame('https://play.google.com/store/apps/details?id=com.mbmobile', BankLinks::storeUrl('mb'));
+    }
 }

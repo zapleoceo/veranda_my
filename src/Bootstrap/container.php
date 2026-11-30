@@ -828,6 +828,7 @@ return [
     \App\Delivery\Http\OrderPageController::class => fn($c) =>
         new \App\Delivery\Http\OrderPageController(
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
+            $c->get(\App\Delivery\Services\GuestPaymentService::class),
         ),
 
     // The bot webhook also links Mini App guests who share their contact in
