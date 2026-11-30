@@ -34,6 +34,7 @@ export function renderPay(root, ctx, params) {
         </div>
         ${p ? `
         ${bankButtons(p)}
+        ${tg.platform === 'android' ? `<button class="btn ghost block" type="button" data-act="saveqr">${icon.download || ''} ${esc(t('saveQrGallery'))}</button>` : ''}
         <div class="group wait"><span class="dot" aria-hidden="true"></span><div><b>${esc(t('waitingTransfer'))}</b><div class="small muted">${esc(t('waitingHint'))}</div></div></div>
         <button class="btn ghost block" type="button" data-act="check">${esc(t('checkPayment'))}</button>
         <div><div class="eyebrow pad-x">${esc(t('payDetails'))}</div>
@@ -149,7 +150,7 @@ export function onPayClick(e, root, ctx, params) {
         if (b) openBank(b, ctx); else openBanks(p, ctx);
         return true;
     }
-    if (act === 'saveqr' && p) { tg.openLink(p.qr_url); ctx.toast(t('saveQrHint')); return true; }
+    if (act === 'saveqr' && p) { saveQr(p, ctx); return true; }
     if (act === 'cancel' && params.order) { cancelOrder(e.target.closest('[data-act]'), ctx, params.order); return true; }
     if (act === 'check' && params.order) { checkNow(e.target.closest('[data-act]'), ctx, params.order); return true; }
     return false;
@@ -211,3 +212,21 @@ function openBanks(p, ctx) {
     });
 }
 
+
+/**
+ * Save the QR to the phone (Telegram's own download, Bot API 8.0+), so any
+ * banking app can scan it «from gallery» on this same phone. Older clients
+ * open the image instead.
+ */
+function saveQr(p, ctx) {
+    const url = new URL(p.qr_url + '&dl=1', location.origin).href;
+    const W = window.Telegram?.WebApp;
+    if (W?.downloadFile && W.isVersionAtLeast?.('8.0')) {
+        try {
+            W.downloadFile({ url, file_name: `veranda-${p.reference}.png` }, (ok) => { if (ok) ctx.toast(t('qrSavedHint')); });
+            return;
+        } catch (_) { /* fall back to opening it */ }
+    }
+    tg.openLink(url);
+    ctx.toast(t('saveQrHint'));
+}

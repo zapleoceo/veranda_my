@@ -26,6 +26,7 @@ final class PaymentsAdminController
         private readonly StaffNotifySettings           $staff,
         private readonly OrderAppConfig                $config,
         private readonly ?\App\Delivery\Infrastructure\DeliveryRules $rules = null,
+        private readonly ?\App\Delivery\Infrastructure\SepayAccounts $sepay = null,
     ) {}
 
     public function index(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -52,6 +53,8 @@ final class PaymentsAdminController
         $origin  = $this->accounts->origin();
         $change  = $this->accounts->lastChange();
         $banks   = PaymentAccount::BANKS;
+        // Only accounts connected to SePay: SePay is what confirms the transfer.
+        try { $sepayAccounts = $this->sepay?->list() ?? []; } catch (\Throwable) { $sepayAccounts = []; }
         $csrf    = Csrf::token();
         $form  ??= ['bin' => $account->bankBin, 'acc' => $account->accountNo, 'name' => $account->accountName];
         $staff = [
@@ -81,6 +84,17 @@ final class PaymentsAdminController
 
     private function saveAccount(array $body, string $userEmail, array &$flash): ?array
     {
+        // The form now picks a SePay account (+ optional VA); bank, number and
+        // holder come from SePay, never typed by hand.
+        if (isset($body['sepay'])) {
+            $list = [];
+            try { $list = $this->sepay?->list() ?? []; } catch (\Throwable) {}
+            $pick = null;
+            foreach ($list as $a) if ($a['id'] === (string)$body['sepay']) $pick = $a;
+            if ($pick === null) { $flash['err'] = 'Выберите счёт из SePay.'; return null; }
+            $va = strtoupper(preg_replace('/\s+/', '', (string)($body['va'] ?? '')) ?? '');
+            $body = ['bank_bin' => $pick['bin'], 'account_no' => $va !== '' ? $va : $pick['number'], 'account_name' => $pick['holder']];
+        }
         $form = [
             'bin'  => (string)($body['bank_bin'] ?? ''),
             'acc'  => (string)($body['account_no'] ?? ''),
@@ -99,7 +113,6 @@ final class PaymentsAdminController
         return $form;
     }
 
-    /** Checks the bot can see the group, saves, optionally sends a test message. */
     /** Fee, free threshold, cash limit, the zone polygon and the restaurant point. */
     private function saveDelivery(array $body, array &$flash): void
     {
@@ -123,6 +136,7 @@ final class PaymentsAdminController
         }
     }
 
+    /** Checks the bot can see the group, saves, optionally sends a test message. */
     private function saveStaff(array $body, array &$flash): ?array
     {
         $input = trim((string)($body['target'] ?? ''));

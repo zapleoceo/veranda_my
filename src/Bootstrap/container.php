@@ -763,8 +763,11 @@ return [
             $c->get(\App\Delivery\Contracts\GuestOrderRepositoryInterface::class),
             $c->get(\App\Delivery\Contracts\GuestNotifierInterface::class),
             // The guest gets the QR right in the bot chat.
+            // Our own PNG (Telegram fetches it; img.vietqr.io now serves SVG).
             static fn(\App\Delivery\Domain\GuestOrder $o): ?string =>
-                $c->get(\App\Delivery\Services\GuestPaymentService::class)->view($o)['qr_url'] ?? null,
+                $c->get(\App\Delivery\Services\GuestPaymentService::class)->view($o) === null ? null
+                    : preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/'))
+                        . \App\Delivery\Services\GuestPaymentService::qrPath($o->payableVnd(), $o->reference()),
             preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/')) . '/order/',
         ),
     \App\Delivery\Services\GuestPaymentService::class => fn($c) =>
