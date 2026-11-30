@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Delivery\Services;
 
 use App\Delivery\Contracts\KitchenStatsInterface;
+use App\Delivery\Contracts\SiteMenuLayoutInterface;
 use App\Infrastructure\Logger;
 use App\Order\Contracts\PosterMenuProviderInterface;
 use App\Order\Domain\Category;
@@ -34,6 +35,7 @@ final class GuestMenuService
         private readonly KitchenStatsInterface        $stats,
         private readonly int                          $defaultPrepMin,
         private readonly ?PosterMenuProviderInterface $live = null,
+        private readonly ?SiteMenuLayoutInterface     $site = null,
     ) {}
 
     /** @return array<int, MenuItem> sellable products keyed by id (browsing copy) */
@@ -71,6 +73,50 @@ final class GuestMenuService
     }
 
     public function view(): array
+    {
+        $layout = $this->site === null ? [] : $this->safe(fn() => $this->site->layout(), []);
+        return $layout ? $this->siteView($layout) : $this->posterView();
+    }
+
+    /**
+     * The menu exactly as the site shows it: its sections (Кухня, Бар), its
+     * categories and names in every language, only dishes published there,
+     * in its order. Prices and options still come from Poster.
+     */
+    private function siteView(array $layout): array
+    {
+        $catalog = $this->catalog();
+        $products = [];
+        $categories = [];
+        $taken = [];
+        foreach ($layout as $cat) {
+            $n = 0;
+            foreach ($cat['poster_ids'] as $pid) {
+                if (isset($taken[$pid]) || !isset($catalog[$pid])) continue;
+                $taken[$pid] = true;
+                [$prep, $tracked] = $this->prepFor($catalog[$pid]);
+                $j = $catalog[$pid]->toJson();
+                unset($j['hidden'], $j['sort']);
+                $j['category_id'] = $cat['category_id'];
+                $j['prep_min'] = $prep;
+                $j['tracked']  = $tracked;
+                $products[] = $j;
+                $n++;
+            }
+            if ($n === 0) continue;
+            $categories[] = [
+                'id'         => $cat['category_id'],
+                'name'       => $cat['category']['ru'],
+                'names'      => $cat['category'],
+                'section_id' => $cat['section_id'],
+                'section'    => $cat['section'],
+            ];
+        }
+        return ['categories' => $categories, 'products' => $products, 'popular' => []];
+    }
+
+    /** Fallback when the site layout can't be read: raw Poster categories. */
+    private function posterView(): array
     {
         $catalog = $this->catalog();
 

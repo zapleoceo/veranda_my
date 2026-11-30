@@ -1,5 +1,5 @@
 // Menu: opens without login. One compact header row (how you get the
-// food · discount · search), sticky categories, «Popular» with photos,
+// food · discount · search), one scrolling row of categories as the site menu has them (Кухня, Бар),
 // then every category. Cart total lives in the Telegram MainButton.
 
 'use strict';
@@ -67,9 +67,12 @@ export function renderMenu(root, ctx) {
         ? (s.restaurant || 'Veranda')
         : (addr ? addr.line : c.newAddress ? c.newAddress.address : t('addAddress'));
 
-    const cats = store.menu.categories || [];
     const products = store.menu.products || [];
-    const popular = (store.menu.popular || []).map((id) => store.product(id)).filter(Boolean);
+    // Categories as the site menu has them; sections (Кухня, Бар) when given.
+    const cats = (store.menu.categories || []).filter((cat) => products.some((p) => Number(p.category_id) === Number(cat.id)));
+    const catName = (cat) => cat.names?.[lang()] || dishName(cat.name || '', lang());
+    const secName = (cat) => cat.section?.[lang()] || '';
+    const multiSection = new Set(cats.map((x) => x.section_id ?? 0)).size > 1;
     const q = query.trim().toLowerCase();
 
     let list;
@@ -79,24 +82,15 @@ export function renderMenu(root, ctx) {
             ? `<div class="items">${found.map(itemHtml).join('')}</div>`
             : `<div class="empty">${esc(t('nothingFound', { q: query }))}</div>`;
     } else {
-        list = (popular.length
-            ? `<h2 class="cat-title" id="cat-popular">${esc(t('popular'))}</h2>
-               <div class="hits">${popular.map((p) => `
-                    <div class="hit" data-open="${p.id}" role="button" tabindex="0" aria-label="${esc(p.display || p.name)}">
-                        ${thumb(p)}
-                        <span class="cap"><b>${esc(p.display || p.name)}</b><span class="num">${vnd(priceOf(p))}</span></span>
-                        <button class="add" type="button" data-add="${p.id}" aria-label="${esc(t('addItem', { name: p.display || p.name }))}">+</button>
-                    </div>`).join('')}</div>`
-            : '')
-            + cats.map((cat) => {
-                const items = products.filter((p) => Number(p.category_id) === Number(cat.id));
-                return items.length
-                    ? `<h2 class="cat-title" id="cat-${cat.id}">${esc(dishName(cat.name, lang()))}</h2><div class="items">${items.map(itemHtml).join('')}</div>`
-                    : '';
-            }).join('');
+        list = cats.map((cat, i) => {
+            const items = products.filter((p) => Number(p.category_id) === Number(cat.id));
+            const newSection = multiSection && (i === 0 || cats[i - 1].section_id !== cat.section_id);
+            return (newSection ? `<div class="sec-title">${esc(secName(cat))}</div>` : '')
+                + `<h2 class="cat-title" id="cat-${cat.id}">${esc(catName(cat))}</h2><div class="items">${items.map(itemHtml).join('')}</div>`;
+        }).join('');
     }
 
-    const chipIds = [...(popular.length ? ['popular'] : []), ...cats.filter((cat) => products.some((p) => Number(p.category_id) === Number(cat.id))).map((cat) => String(cat.id))];
+    const chipIds = cats.map((cat) => String(cat.id));
     if (!activeCat || !chipIds.includes(activeCat)) activeCat = chipIds[0] || null;
 
     root.innerHTML = `
@@ -113,9 +107,10 @@ export function renderMenu(root, ctx) {
                 <button type="button" data-act="search-close" aria-label="${esc(t('close'))}">${icon.close}</button>
             </div>
             <div class="chips" ${q ? 'hidden' : ''} role="tablist">
-                ${chipIds.map((id) => {
-                    const name = id === 'popular' ? t('popular') : dishName(cats.find((x) => String(x.id) === id)?.name || '', lang());
-                    return `<button class="chip" type="button" role="tab" data-cat="${id}" aria-selected="${id === activeCat}">${esc(name)}</button>`;
+                ${cats.map((cat, i) => {
+                    const sep = multiSection && (i === 0 || cats[i - 1].section_id !== cat.section_id)
+                        ? `<span class="chip-sec" aria-hidden="true">${esc(secName(cat))}</span>` : '';
+                    return `${sep}<button class="chip" type="button" role="tab" data-cat="${cat.id}" aria-selected="${String(cat.id) === activeCat}">${esc(catName(cat))}</button>`;
                 }).join('')}
             </div>
         </div>

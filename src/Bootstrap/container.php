@@ -735,7 +735,11 @@ return [
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->defaultPrepMin(),
             // Checkout prices against the live menu, never the cache.
             $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
+            // Sections, categories and dishes as the site menu (/links/menu) shows them.
+            $c->get(\App\Delivery\Contracts\SiteMenuLayoutInterface::class),
         ),
+    \App\Delivery\Contracts\SiteMenuLayoutInterface::class => fn($c) =>
+        new \App\Delivery\Repositories\MysqlSiteMenuLayout(fn() => $c->get(Database::class)),
     \App\Delivery\Services\GuestAccountService::class => fn($c) =>
         new \App\Delivery\Services\GuestAccountService(
             $c->get(\App\Delivery\Contracts\GuestDirectoryInterface::class),
