@@ -145,7 +145,8 @@ final class DomainTest extends TestCase
     {
         $links = BankLinks::for('96247VQ9UU', 'BIDV', 361000, 'VR1001');
         $this->assertCount(count(BankLinks::APPS), $links);
-        $this->assertSame('https://dl.vietqr.io/pay?app=vcb&ba=96247VQ9UU%40bidv&am=361000&tn=VR1001', $links[0]['url']);
+        $this->assertSame('https://dl.vietqr.io/pay?app=mb&ba=96247VQ9UU%40bidv&am=361000&tn=VR1001', $links[0]['url']);
+        $this->assertSame(['mb', 'icb', 'bidv', 'acb', 'ocb'], array_column(array_filter($links, fn($l) => $l['autofill']), 'app'), 'apps that fill amount and reference come first');
         $this->assertSame([], BankLinks::for('', 'bidv', 1, 'VR1'));
         $this->assertSame([], BankLinks::for('x', 'bidv', 0, 'VR1'));
     }
