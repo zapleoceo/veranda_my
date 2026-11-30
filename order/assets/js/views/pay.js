@@ -131,6 +131,14 @@ function bankButtons(p) {
 
 function openBank(b, ctx) {
     try { localStorage.setItem(BANK_KEY, b.app); } catch (_) { /* private mode */ }
+    if (tg.platform === 'android') {
+        // A Mini App can only open https; /order/bank hands the transfer to
+        // the app by its package (dl.vietqr.io alone loses it on Android).
+        const u = new URL(b.url);
+        const q = new URLSearchParams({ app: b.app, am: u.searchParams.get('am') || '', tn: u.searchParams.get('tn') || '' });
+        tg.openLink(`${location.origin}/order/bank?${q}`);
+        return;
+    }
     tg.openLink(b.url);
     if (!b.autofill) ctx.toast(t('enterByHand'));
 }
