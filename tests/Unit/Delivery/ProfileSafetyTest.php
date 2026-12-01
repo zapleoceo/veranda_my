@@ -54,6 +54,40 @@ final class ProfileSafetyTest extends TestCase
         $this->assertSame('', GuestProfile::fromPoster(['client_id' => 6, 'phone' => '', 'phone_number' => '0'])->phone);
     }
 
+    public function test_explicit_missing_card_is_returned_as_null(): void
+    {
+        $dir = $this->directoryFailingWith(
+            'Poster API Error: 12: Client not found (http=200, method=clients.getClient, params={"client_id":6})',
+        );
+        $this->assertNull($dir->get(6));
+    }
+
+    public function test_poster_outage_does_not_remove_the_guest_link(): void
+    {
+        $failure = 'Poster API Error: http=503 method=clients.getClient';
+        $links = new FakeLinks();
+        $links->link(5, 6);
+        $accounts = new GuestAccountService($this->directoryFailingWith($failure), $links, new InitDataValidator('1:t'));
+        try {
+            $accounts->profile(new TelegramUser(5, 'Guest'));
+            $this->fail('The outage must not be mistaken for a missing card');
+        } catch (\Exception $e) {
+            $this->assertSame($failure, $e->getMessage());
+        }
+        $this->assertSame(6, $links->clientIdFor(5));
+    }
+
+    private function directoryFailingWith(string $message): PosterGuestDirectory
+    {
+        $api = $this->createMock(\App\Classes\PosterAPI::class);
+        $api->expects($this->once())->method('request')
+            ->with('clients.getClient', ['client_id' => 6], 'GET')
+            ->willThrowException(new \Exception($message));
+        $provider = $this->createStub(\App\Payday3\Contracts\PosterApiProviderInterface::class);
+        $provider->method('client')->willReturn($api);
+        return new PosterGuestDirectory($provider, 1);
+    }
+
     // ─── hidden addresses ─────────────────────────────────────────
 
     private function accounts(FakeDirectory $dir, FakeLinks $links, HiddenAddressRepositoryInterface $hidden): GuestAccountService

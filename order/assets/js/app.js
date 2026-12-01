@@ -114,18 +114,34 @@ function bindEvents() {
     tg.onTheme((scheme) => { document.documentElement.dataset.theme = scheme; });
 }
 
-function fatal(title, text, retry) {
+function fatal(title, text, retry, recoverPhone = false) {
     tg.mainButton(null);
     document.getElementById('tabs').hidden = true;
     root.innerHTML = `<div class="empty fatal"><div class="logo">V</div><h2>${esc(title)}</h2><p class="muted">${esc(text)}</p>
         ${retry ? `<button class="btn primary sm" type="button" id="retryBtn">${esc(t('retry'))}</button>` : ''}
+        ${recoverPhone ? `<button class="btn ghost sm" type="button" id="recoverPhoneBtn">${esc(t('sharePhone'))}</button>` : ''}
         ${store.settings.bot ? `<a class="btn ghost sm" href="https://t.me/${esc(store.settings.bot)}">${esc(t('openBot'))}</a>` : ''}</div>`;
     root.querySelector('#retryBtn')?.addEventListener('click', () => { boot(); });
+    root.querySelector('#recoverPhoneBtn')?.addEventListener('click', () => {
+        openLogin(ctx, { then: boot });
+    });
 }
 
 async function boot() {
     try {
-        const [session, menu] = await Promise.all([api.session(), api.menu()]);
+        // Keep the profile failure distinct from a menu/POS outage. If the
+        // linked card cannot be read, the guest can still reverify their own
+        // Telegram contact without erasing the link on an ambiguous error.
+        const [guest, menu] = await Promise.all([
+            api.session().then((session) => ({ session }), (error) => ({ error })),
+            api.menu(),
+        ]);
+        if (guest.error?.code === 'poster_unavailable') {
+            fatal(t('err_internal'), errorText(guest.error.code), true, true);
+            return;
+        }
+        if (guest.error) throw guest.error;
+        const { session } = guest;
         store.setSession(session);
         const dropped = store.setMenu(menu);
         if (!tg.user && session.user?.language && !(await tg.get('lang'))) setLang(initLang(null, session.user.language));
