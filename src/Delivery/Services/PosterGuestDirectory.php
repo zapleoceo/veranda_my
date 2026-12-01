@@ -41,7 +41,18 @@ final class PosterGuestDirectory implements GuestDirectoryInterface
     public function get(int $clientId): ?GuestProfile
     {
         if ($clientId <= 0) return null;
-        $resp = $this->poster->client()->request('clients.getClient', ['client_id' => $clientId], 'GET');
+        try {
+            $resp = $this->poster->client()->request('clients.getClient', ['client_id' => $clientId], 'GET');
+        } catch (\Exception $e) {
+            // The legacy client wraps a 2xx Poster API error with this envelope.
+            // Only an explicit missing/deleted client is equivalent to no card.
+            // An auth, HTTP or transport failure must keep the existing link.
+            if (preg_match(
+                '~^Poster API Error: (?:\d+: )?(?:client (?:not found|does not exist|(?:was )?deleted)|клиент не найден|клієнта не знайдено)\.? \(http=2\d{2}, method=clients\.getClient, params=~iu',
+                $e->getMessage(),
+            ) === 1) return null;
+            throw $e;
+        }
         $row = is_array($resp) && isset($resp[0]) && is_array($resp[0]) ? $resp[0] : $resp;
         if (!is_array($row) || (int)($row['client_id'] ?? 0) !== $clientId) return null;
         if ((string)($row['delete'] ?? '0') === '1') return null;

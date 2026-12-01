@@ -86,3 +86,22 @@ test('old Telegram without requestContact asks to update', async () => {
         (e) => e.code === 'telegram_required',
     );
 });
+
+test('fresh signed contact wins over an existing profile during recovery', async () => {
+    const c = clock();
+    const old = { name: 'Stale guest', discount_pct: 0 };
+    let resolveContact;
+    const profile = await shareAndLink({
+        ...c,
+        request: () => new Promise((resolve) => { resolveContact = resolve; }),
+        session: async () => {
+            resolveContact({ shared: true, signed: 'fresh' });
+            return { profile: old };
+        },
+        contact: async (signed) => {
+            assert.equal(signed, 'fresh');
+            return { profile: PROFILE };
+        },
+    });
+    assert.deepEqual(profile, PROFILE);
+});

@@ -108,12 +108,13 @@ export async function shareAndLink(deps = {}) {
             // Shared, but the contact went to the bot chat only: keep polling.
         }
         await wait(POLL_EVERY_MS);
+        if (answer && (!answer.shared || answer.signed)) continue;
         // While the popup is open nothing to look up yet; once shared (or if
         // the client never answers) the webhook may already have linked us.
         if (!answer || answer.shared) {
             let s = null;
             try { s = await session(); } catch (_) { /* transient: next tick */ }
-            if (s && s.profile) return s.profile;
+            if (s && s.profile && (!answer || (answer.shared && !answer.signed))) return s.profile;
         }
     }
     const e = new Error('timeout'); e.code = 'contact_timeout'; throw e;

@@ -167,6 +167,20 @@ final class ServicesTest extends TestCase
         $this->assertSame([], $this->dir->created);
     }
 
+    public function test_deleted_poster_card_is_replaced_after_fresh_contact(): void
+    {
+        $this->links->link(5, 9999);
+        $accounts = $this->accounts();
+
+        $this->assertNull($accounts->profile($this->user));
+        $this->assertNull($this->links->clientIdFor(5));
+        $profile = $accounts->linkWithSignedContact($this->user, $this->contact(5));
+        $this->assertSame(1043, $profile->clientId);
+        $this->assertSame(10.0, $profile->discountPct());
+        $this->assertSame(1043, $this->links->clientIdFor(5));
+        $this->assertSame([], $this->dir->created);
+    }
+
     public function test_login_with_someone_elses_contact_is_refused(): void
     {
         try {
