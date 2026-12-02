@@ -105,3 +105,17 @@ test('fresh signed contact wins over an existing profile during recovery', async
     });
     assert.deepEqual(profile, PROFILE);
 });
+
+test('recovery does not accept a cached profile before the guest shares the phone', async () => {
+    const c = clock();
+    let polled = 0;
+    await assert.rejects(
+        shareAndLink({
+            ...c, reverify: true, request: () => new Promise(() => {}),
+            session: async () => { polled++; return { profile: PROFILE }; },
+            timeoutMs: 5000,
+        }),
+        (e) => e.code === 'contact_timeout',
+    );
+    assert.equal(polled, 0);
+});

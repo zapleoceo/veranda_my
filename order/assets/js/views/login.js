@@ -24,10 +24,10 @@ export const CONTACT_WAIT_MS = 25000;
 const POLL_EVERY_MS = 2500;
 
 /**
- * @param {{then?: Function|null, auto?: boolean}} opts auto: ask at once,
+ * @param {{then?: Function|null, auto?: boolean, reverify?: boolean}} opts auto: ask at once,
  *        without waiting for a tap (first launch).
  */
-export function openLogin(ctx, { then = null, auto = false } = {}) {
+export function openLogin(ctx, { then = null, auto = false, reverify = false } = {}) {
     const sheet = openSheet(`<div class="grab"></div>
         <h2>${esc(t('loginTitle'))}</h2>
         <p class="muted">${esc(t('loginText'))}</p>
@@ -55,7 +55,7 @@ export function openLogin(ctx, { then = null, auto = false } = {}) {
         btn.disabled = true;
         btn.classList.add('loading');
         try {
-            const profile = await shareAndLink();
+            const profile = await shareAndLink({ reverify });
             if (!profile) {
                 idle();
                 // Declined the first-launch popup: let them look at the menu;
@@ -72,7 +72,7 @@ export function openLogin(ctx, { then = null, auto = false } = {}) {
             if (then) then(); else ctx.rerender();
         } catch (e) {
             idle();
-            if (e.code === 'contact_timeout' && store.settings.bot) { help.hidden = false; return; }
+            if (['contact_timeout', 'telegram_required'].includes(e.code) && store.settings.bot) { help.hidden = false; return; }
             ctx.toast(errorText(e.code || 'internal'), 'error');
         }
     };
@@ -94,7 +94,7 @@ export function openLogin(ctx, { then = null, auto = false } = {}) {
  */
 export async function shareAndLink(deps = {}) {
     const { request = () => tg.requestContact(), contact = (s) => api.contact(s), session = () => api.session(),
-        wait = sleep, now = () => Date.now(), timeoutMs = CONTACT_WAIT_MS } = deps;
+        wait = sleep, now = () => Date.now(), timeoutMs = CONTACT_WAIT_MS, reverify = false } = deps;
 
     let answer = null;
     request().then((r) => { answer = r; }, () => { answer = { shared: false, signed: null }; });
@@ -111,10 +111,10 @@ export async function shareAndLink(deps = {}) {
         if (answer && (!answer.shared || answer.signed)) continue;
         // While the popup is open nothing to look up yet; once shared (or if
         // the client never answers) the webhook may already have linked us.
-        if (!answer || answer.shared) {
+        if (answer?.shared || (!answer && !reverify)) {
             let s = null;
             try { s = await session(); } catch (_) { /* transient: next tick */ }
-            if (s && s.profile && (!answer || (answer.shared && !answer.signed))) return s.profile;
+            if (s && s.profile && ((!answer && !reverify) || (answer?.shared && !answer.signed))) return s.profile;
         }
     }
     const e = new Error('timeout'); e.code = 'contact_timeout'; throw e;
