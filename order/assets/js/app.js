@@ -109,7 +109,7 @@ function bindEvents() {
     });
     bindScrim();
     document.addEventListener('visibilitychange', () => {
-        if (!document.hidden && ['menu', 'checkout', 'profile'].includes(top().name) && !sheetIsOpen()) ctx.reloadSession();
+        if (!document.hidden && root.dataset.screen !== 'fatal' && ['menu', 'checkout', 'profile'].includes(top().name) && !sheetIsOpen()) ctx.reloadSession();
     });
     tg.onTheme((scheme) => { document.documentElement.dataset.theme = scheme; });
 }
@@ -117,32 +117,46 @@ function bindEvents() {
 function fatal(title, text, retry, recoverPhone = false) {
     tg.mainButton(null);
     document.getElementById('tabs').hidden = true;
+    root.dataset.screen = "fatal";
     root.innerHTML = `<div class="empty fatal"><div class="logo">V</div><h2>${esc(title)}</h2><p class="muted">${esc(text)}</p>
         ${retry ? `<button class="btn primary sm" type="button" id="retryBtn">${esc(t('retry'))}</button>` : ''}
         ${recoverPhone ? `<button class="btn ghost sm" type="button" id="recoverPhoneBtn">${esc(t('sharePhone'))}</button>` : ''}
         ${store.settings.bot ? `<a class="btn ghost sm" href="https://t.me/${esc(store.settings.bot)}">${esc(t('openBot'))}</a>` : ''}</div>`;
     root.querySelector('#retryBtn')?.addEventListener('click', () => { boot(); });
     root.querySelector('#recoverPhoneBtn')?.addEventListener('click', () => {
-        openLogin(ctx, { then: boot });
+        recoverLogin();
     });
 }
 
-async function boot() {
+function recoverLogin() {
+    openLogin(ctx, { auto: true, reverify: true, then: () => boot({ autoPhone: false }) });
+}
+
+async function boot({ autoPhone = true } = {}) {
     try {
-        // Keep the profile failure distinct from a menu/POS outage. If the
-        // linked card cannot be read, the guest can still reverify their own
-        // Telegram contact without erasing the link on an ambiguous error.
-        const [guest, menu] = await Promise.all([
-            api.session().then((session) => ({ session }), (error) => ({ error })),
-            api.menu(),
-        ]);
-        if (guest.error?.code === 'poster_unavailable') {
-            fatal(t('err_internal'), errorText(guest.error.code), true, true);
+        // A menu error must not hide the session outcome: the guest may
+        // still be able to submit a fresh, Telegram-signed contact.
+        const [guest, catalog] = await Promise.allSettled([api.session(), api.menu()]);
+        const session = guest.value;
+        const guestError = guest.reason;
+        const menuError = catalog.reason;
+        if (guestError?.code === 'auth_required' || menuError?.code === 'auth_required') {
+            fatal(t('openInTelegram'), t('openInTelegramText'), false);
             return;
         }
-        if (guest.error) throw guest.error;
-        const { session } = guest;
-        store.setSession(session);
+        if (session) store.setSession(session);
+        if (guestError || menuError) {
+            const needsPhone = Boolean(session && !session.profile);
+            const profileFailed = guestError?.code === 'poster_unavailable';
+            const recover = needsPhone || profileFailed || (Boolean(guestError) && !menuError);
+            fatal(t('err_internal'), errorText((menuError || guestError).code), true, recover);
+            // Auto-prompt for a confirmed missing card or when the session
+            // failed independently of a healthy menu. On a wider outage,
+            // keep manual recovery available without interrupting the guest.
+            if (autoPhone && (needsPhone || (profileFailed && !menuError))) recoverLogin();
+            return;
+        }
+        const menu = catalog.value;
         const dropped = store.setMenu(menu);
         if (!tg.user && session.user?.language && !(await tg.get('lang'))) setLang(initLang(null, session.user.language));
         const start = String(window.Telegram?.WebApp?.initDataUnsafe?.start_param || '');
@@ -154,7 +168,7 @@ async function boot() {
         // We're inside Telegram: ask for the number right away (one native
         // popup) on every launch until the guest shares it — the owner wants
         // every guest known; «Not now» still lets them look at the menu.
-        if (!session.profile && !m) openLogin(ctx, { auto: true });
+        if (autoPhone && !session.profile && !m) openLogin(ctx, { auto: true });
         if (dropped > 0) toast(t('menuChanged'));
     } catch (e) {
         if (e.code === 'auth_required') fatal(t('openInTelegram'), t('openInTelegramText'), false);
