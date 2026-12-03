@@ -10,6 +10,12 @@ function tr3_api_tg_state_create(array $ctx): void {
   if (!($db instanceof \App\Classes\Database)) api_error(500, 'DB не настроена');
 
   $payload = api_read_payload();
+  // Save the explicit international number verbatim; Telegram only links the account.
+  $phone = trim((string)($payload['phone'] ?? ''));
+  if (!preg_match('/^\+[1-9][0-9]{6,14}$/D', $phone)) {
+    api_error(400, 'Invalid international phone number');
+  }
+  $payload['phone'] = $phone;
 
   $posterTableId = isset($payload['poster_table_id']) ? (int)$payload['poster_table_id'] : 0;
   $guests = (int)($payload['guests'] ?? 0);
