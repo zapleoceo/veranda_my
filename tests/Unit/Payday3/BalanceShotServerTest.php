@@ -38,7 +38,16 @@ final class BalanceShotServerTest extends TestCase
         $notifier->expects(self::once())->method('sendPhoto')->with(
             self::callback(static function (string $png): bool {
                 $meta = getimagesizefromstring($png);
-                return $meta !== false && $meta['mime'] === 'image/png' && $meta[0] === 960;
+                if ($meta === false || $meta['mime'] !== 'image/png' || $meta[0] !== 660 || $meta[1] !== 301) {
+                    return false;
+                }
+                $im = imagecreatefromstring($png);
+                if ($im === false) return false;
+                // New server card borrows the same two theme colours as the original site.
+                $valid = (imagecolorat($im, 0, 0) & 0xFFFFFF) === 0x0F1117
+                    && (imagecolorat($im, 320, 35) & 0xFFFFFF) === 0x1A1D27;
+                imagedestroy($im);
+                return $valid;
             }),
             'image/png',
             'Итоговый баланс',
