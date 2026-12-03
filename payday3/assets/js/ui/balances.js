@@ -6,7 +6,7 @@
 //
 // Header buttons:
 //   ↻  reload Poster balances + accounts list
-//   ✈  send html2canvas screenshot of the card to Telegram
+//   ✈  generate balance image on the server and send it to Telegram
 //
 // Below the 4-row grid we render every Poster account with its
 // balance — populated from the same /poster/balances payload.
@@ -19,7 +19,6 @@ import { coalesce }             from './coalesce.js';
 import { createActualGate }     from './actualGate.js';
 import { withBusy, setStatus as setStatusOf } from './busy.js';
 import { splitDateTime }        from './rowCreateTx.js';
-import { loadHtml2Canvas }      from './html2canvasLoader.js';
 
 // Rows of the card. Факт. Total = sum of ROW_KEYS; Poster Total = every
 // Poster account — so a Poster account without a row skews Δ Total
@@ -130,7 +129,7 @@ async function loadActual(state) {
     actualGate.startLoading();
     let data;
     try {
-        data = await api.get('/payday3/api/balances?date=' + encodeURIComponent(targetDate(state)));
+        data = await api.get('/payday3/api/balances?date=' + encodeURIComponent(targetDate(state)), { timeoutMs: 12000 });
     } catch (e) {
         actualGate.markFailed();
         setStatus('Факт: ' + (e.message || 'error'), 'error');
@@ -217,7 +216,7 @@ const saveActualNow = coalesce(async (state) => {
     lastSentKeys = keysOf(body);
     setStatus('Сохраняю…');
     try {
-        await api.post('/payday3/api/balances', body);
+        await api.post('/payday3/api/balances', body, { timeoutMs: 12000 });
         lastSavedKeys = keysOf(body);
         notifyChanged();
         setStatus('Сохранено в ' + date, 'ok');
@@ -307,7 +306,7 @@ async function runUpld(state) {
 
 // ─── Telegram screenshot ───────────────────────────────────────
 
-// Дата и время по Вьетнаму — печатаются прямо на карточке, чтобы попасть в снимок.
+// Дата и время по Вьетнаму — печатаются прямо на карточке, показывается оператору на карточке.
 const STAMP_FMT = new Intl.DateTimeFormat('ru-RU', {
     timeZone: 'Asia/Ho_Chi_Minh',
     day: '2-digit', month: '2-digit', year: 'numeric',
@@ -322,11 +321,9 @@ function updateStamp() {
 async function sendBalancesToTelegram(state) {
     const card = document.getElementById('pd3Balances');
     if (!card) return;
-    setStatus('Готовлю снимок…');
+    const date = targetDate(state);
+    setStatus('Проверяю сохранённый баланс…');
     try {
-        // Снимок — это то, что сохранено на сервере. Сначала поля должны
-        // загрузиться (иначе снимок пустой), потом подтвердиться сохранение.
-        // Если что-то из этого не вышло — не отправляем и говорим почему.
         if (!(await ensureActualLoaded(state))) {
             throw new Error('Факт. не загружен, снимок не отправлен');
         }
@@ -334,45 +331,19 @@ async function sendBalancesToTelegram(state) {
         if (!saved.ok) {
             throw new Error('не сохранено (' + saved.error + '), снимок не отправлен');
         }
-        // Ставим время в момент снимка, чтобы оно было на PNG.
+        if (targetDate(state) !== date) throw new Error('Дата изменилась, снимок не отправлен');
         updateStamp();
-
-        const html2canvas = await loadHtml2Canvas();
-
-        // Swap inputs → divs so html2canvas doesn't mis-baseline text.
-        const inputs = Array.from(card.querySelectorAll('input.pd3-bal-input'));
-        const swaps = inputs.map((inp) => {
-            const fake = document.createElement('div');
-            fake.className = 'pd3-bal-input pd3-bal-input--ghost';
-            fake.textContent = inp.value;
-            inp.parentNode.insertBefore(fake, inp);
-            inp.style.display = 'none';
-            return { inp, fake };
-        });
+        setStatus('Сервер готовит и отправляет снимок…');
         try {
-            const canvas = await html2canvas(card, {
-                // scale: 1.5 keeps the screenshot crisp on retina
-                // displays without blowing up the base64 payload — a
-                // 2× scale was producing ~2 MB requests that
-                // pressured PHP-FPM memory on the origin.
-                scale: 1.5,
-                useCORS: true,
-                backgroundColor: getComputedStyle(document.body).backgroundColor || '#0f172a',
-            });
-            // JPEG at q≈0.92 is ~4× smaller than PNG for the kind of
-            // anti-aliased text we have here; visually
-            // indistinguishable for the Telegram preview.
-            const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-            setStatus('Отправка…');
-            await api.post('/payday3/api/balances/telegram', { image: dataUrl });
-            setStatus('Отправлено в Telegram', 'ok');
-            document.dispatchEvent(new CustomEvent('pd3:shot-saved'));
-        } finally {
-            for (const { inp, fake } of swaps) {
-                fake.remove();
-                inp.style.display = '';
+            await api.post('/payday3/api/balances/telegram', { target_date: date }, { timeoutMs: 50000 });
+        } catch (e) {
+            if (e.name === 'TimeoutError') {
+                throw new Error('Нет подтверждения отправки. Проверьте Telegram перед повтором.');
             }
+            throw e;
         }
+        setStatus('Отправлено в Telegram', 'ok');
+        document.dispatchEvent(new CustomEvent('pd3:shot-saved'));
     } catch (e) {
         setStatus('Telegram: ' + (e.message || 'error'), 'error');
     }
@@ -437,7 +408,6 @@ export function initBalances({ state, onChanged = () => {} }) {
     // load, and vice versa.
     Promise.allSettled([reloadPoster(), loadActual(state)]).finally(syncBtnRefresh);
 
-    // html2canvas is loaded lazily on the first ✈ click (html2canvasLoader.js).
 
     return { reload };
 }

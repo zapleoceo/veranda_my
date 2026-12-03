@@ -430,6 +430,8 @@ return [
         $c->get(TelegramNotifierInterface::class),
         $c->get(LoggerInterface::class),
         new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir()),
+        $c->get(ActualBalanceRepositoryInterface::class),
+        $c->get(PosterBalanceServiceInterface::class),
     ),
     BalanceShotsAction::class     => fn() => new BalanceShotsAction(new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir())),
     BalanceShotFileAction::class  => fn() => new BalanceShotFileAction(new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir())),

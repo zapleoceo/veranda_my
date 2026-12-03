@@ -41,6 +41,7 @@ function setupDom() {
     globalThis.HTMLElement = w.HTMLElement;
     globalThis.HTMLInputElement = w.HTMLInputElement;
     globalThis.Event = w.Event;
+    globalThis.CustomEvent = w.CustomEvent;
     return dom;
 }
 
@@ -109,6 +110,11 @@ test('ранний клик Telegram до загрузки не шлёт POST /b
     assert.equal(document.getElementById('pd3BalActual_vietnam').value, '0', 'явный 0 — это значение, не пусто');
     // Ни одного POST с null: снимок после загрузки сохранять нечего.
     assert.equal(stub.calls.filter((c) => c.method === 'POST' && c.url === '/payday3/api/balances').length, 0);
+    await answer(stub, (c) => c.url.endsWith('/balances/telegram'), ok(null));
+    const shot = stub.calls.find((c) => c.url.endsWith('/balances/telegram'));
+    assert.deepEqual(shot.body, { target_date: '2026-11-27' });
+    assert.equal(document.querySelector('script[src*="html2canvas"]'), null);
+    assert.equal(document.getElementById('pd3BalancesTelegramBtn').disabled, false);
 });
 
 test('сбой сохранения: снимок не отправляется, причина показана', async () => {
@@ -157,5 +163,15 @@ test('повтор сохранения после сбоя проходит, и
     const posts = stub.calls.filter((c) => c.url === '/payday3/api/balances' && c.method === 'POST');
     assert.equal(posts.length, 2, 'сбой и успешный повтор');
     assert.equal(posts.at(-1).body.bal_andrey, 2000);
+    await answer(stub, (c) => c.url.endsWith('/balances/telegram'), ok(null));
+    assert.match(document.getElementById('pd3BalancesStatus').textContent, /Отправлено/);
     assert.equal(document.getElementById('pd3BalancesStatus').textContent.includes('не сохранено'), false);
+});
+
+test('ограниченный запрос отменяется, а не ждёт бесконечно', async () => {
+    const { api } = await import('../../../payday3/assets/js/api.js');
+    globalThis.fetch = (_url, { signal }) => new Promise((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    await assert.rejects(api.post('/test-only', {}, { timeoutMs: 5 }), { name: 'TimeoutError' });
 });

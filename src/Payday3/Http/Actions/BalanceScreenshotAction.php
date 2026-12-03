@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Payday3\Http\Actions;
 
+use App\Payday3\Contracts\ActualBalanceRepositoryInterface;
+use App\Payday3\Contracts\PosterBalanceServiceInterface;
 use App\Payday3\Contracts\TelegramNotifierInterface;
 use App\Payday3\Http\JsonResponder;
 use App\Payday3\Services\BalanceShotStore;
+use App\Payday3\Services\BalanceShotRenderer;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
@@ -14,14 +17,8 @@ use Psr\Log\LoggerInterface;
 /**
  * POST /payday3/api/balances/telegram
  *
- * Receives a base64 PNG of the balance card (rendered client-side
- * via html2canvas) and forwards it to the configured Telegram
- * chat/thread as a sendPhoto. Mirrors payday2's
- * `?ajax=poster_balances_telegram_screenshot`.
- *
- * Slim's BodyParsingMiddleware decodes the JSON before we run, so we
- * prefer getParsedBody() and only fall back to the raw stream when
- * (for whatever reason) the middleware didn't populate it.
+ * Renders a snapshot using saved actual balances and current Poster balances.
+ * Also accepts legacy image uploads from tabs opened before this release.
  */
 final class BalanceScreenshotAction
 {
@@ -32,6 +29,8 @@ final class BalanceScreenshotAction
         private readonly TelegramNotifierInterface $tg,
         private readonly ?LoggerInterface          $log = null,
         private readonly ?BalanceShotStore         $store = null,
+        private readonly ?ActualBalanceRepositoryInterface $actual = null,
+        private readonly ?PosterBalanceServiceInterface $poster = null,
     ) {}
 
     public function __invoke(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -64,10 +63,30 @@ final class BalanceScreenshotAction
             $raw     = (string)$request->getBody();
             $payload = json_decode($raw, true);
         }
-        $img = is_array($payload) ? (string)($payload['image'] ?? '') : '';
-        $bytes = self::decodeImage($img);   // throws InvalidArgumentException → 400
-
-        $mime   = self::sniffMime($bytes);
+        if (is_array($payload) && array_key_exists('target_date', $payload)) {
+            $date = $payload['target_date'];
+            if (!is_string($date) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts)
+                || !checkdate((int)$parts[2], (int)$parts[3], (int)$parts[1])) {
+                return JsonResponder::error($response, 'Некорректная дата снимка.', 400);
+            }
+            if ($this->actual === null || $this->poster === null) {
+                return JsonResponder::error($response, 'Создание снимка недоступно.', 503);
+            }
+            $values = $this->actual->latestFor($date);
+            if ($values === null) {
+                return JsonResponder::error($response, 'Нет сохранённого баланса на выбранную дату.', 409);
+            }
+            $reported = $this->poster->snapshot();
+            if (($reported['total'] ?? null) === null) {
+                return JsonResponder::error($response, 'Poster не вернул баланс. Снимок не отправлен.', 502);
+            }
+            $bytes = BalanceShotRenderer::png($values, $reported);
+            $mime = 'image/png';
+        } else {
+            $img = is_array($payload) && is_string($payload['image'] ?? null) ? $payload['image'] : '';
+            $bytes = self::decodeImage($img);
+            $mime = self::sniffMime($bytes);
+        }
         // Keep every shot, even when Telegram refuses it — the gallery at
         // the bottom of the page and the 08:00 daily send read from here.
         try {

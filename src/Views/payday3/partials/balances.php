@@ -14,7 +14,7 @@ declare(strict_types=1);
  * Δ             → Факт − Poster (client-side, red/green)
  *
  * Header buttons mirror payday2:
- *   ✈ Telegram  — sends an html2canvas screenshot of the card to the
+ *   ✈ Telegram  — sends a server-rendered balance snapshot to the
  *                 configured chat/thread (POST /api/balances/telegram)
  *   ↻ Reload    — refresh Poster balances + accounts list
  *
@@ -52,7 +52,7 @@ declare(strict_types=1);
             </button>
         </div>
     </header>
-    <!-- Дата и время снимка: видны в карточке и попадают в PNG (html2canvas).
+    <!-- Дата и время: видны в карточке. Сервер ставит своё время на PNG.
          Текст выставляет balances.js — время по Вьетнаму, в момент снимка. -->
     <div class="pd3-bal-stamp" id="pd3BalStamp">—</div>
     <table class="pd3-table pd3-bal-table">
