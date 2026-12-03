@@ -15,8 +15,8 @@ interface TelegramNotifierInterface
 
     /**
      * Send a binary photo (raw bytes) with optional caption. Used by the
-     * "send balance screenshot to Telegram" button — the client renders
-     * the card to PNG via html2canvas and POSTs the data URL.
+     * "send balance screenshot to Telegram" button — the server renders
+     * the card as a PNG from saved and current balances.
      *
      * @return array{ok:bool, error?:string}
      */
