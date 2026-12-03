@@ -687,18 +687,32 @@
         return false;
       }
     };
+    // The booking draft, not browser autofill or Telegram's profile, owns a restored phone.
+    const reqEditPhone = document.getElementById('reqEditPhone');
+    let lockedTelegramPhone = '';
+    const phoneFieldValue = () => lockedTelegramPhone || String(reqPhone?.value || '');
+    const setTelegramPhoneLock = (phone) => {
+      lockedTelegramPhone = /^\+[1-9]\d{6,14}$/.test(phone) ? phone : '';
+      if (reqPhone) {
+        reqPhone.readOnly = !!lockedTelegramPhone;
+        if (lockedTelegramPhone) reqPhone.value = lockedTelegramPhone;
+      }
+      if (reqEditPhone) reqEditPhone.hidden = !lockedTelegramPhone;
+    };
     let applyPhoneMask = null;
     if (reqPhone) {
       applyPhoneMask = () => {
-        const digits = phoneDigits(reqPhone.value);
-        const base = digits ? ('+' + digits) : '';
+        const raw = phoneFieldValue().split('|')[0].trim();
+        const explicitPlus = raw.startsWith('+');
+        const digits = phoneDigits(raw);
+        const base = (explicitPlus ? '+' : '') + digits;
         const un = (messengerLinked.telegram && linkedTg && linkedTg.user_id) ? formatTgUsername(linkedTg.username) : '';
-        const suffix = (base && un) ? (' | ' + un) : '';
+        const suffix = (digits && un) ? (' | ' + un) : '';
         const next = base + suffix;
         if (reqPhone.value !== next) reqPhone.value = next;
         if (reqPhone.selectionStart != null && reqPhone.selectionEnd != null) {
           const maxPos = base.length;
-          const minPos = base ? 1 : 0;
+          const minPos = explicitPlus ? 1 : 0;
           let pos = reqPhone.selectionStart;
           if (pos < minPos) pos = minPos;
           if (pos > maxPos) pos = maxPos;
@@ -716,6 +730,14 @@
       reqPhone.addEventListener('input', () => {
         applyPhoneMask();
         syncSubmitState();
+      });
+      if (reqEditPhone) reqEditPhone.addEventListener('click', () => {
+        if (!lockedTelegramPhone) return;
+        const phone = lockedTelegramPhone;
+        setTelegramPhoneLock('');
+        reqPhone.value = phone;
+        applyPhoneMask();
+        reqPhone.focus();
       });
     }
     if (reqGuests) {
@@ -934,7 +956,7 @@
         const d = {
           ts: Date.now(),
           name: String(reqName.value || ''),
-          phone: String(reqPhone.value || ''),
+          phone: phoneFieldValue(),
           comment: String(reqComment.value || ''),
           guests: String(reqGuests.value || ''),
           preorder: (typeof preorderCounts === 'object' && preorderCounts) ? preorderCounts : {},
@@ -1567,14 +1589,11 @@
     };
 
       const getPhoneE164 = () => {
-        if (!reqPhone) return '';
-        try {
-          if (typeof libphonenumber !== 'undefined') {
-            const parsed = libphonenumber.parsePhoneNumber(String(reqPhone.value || '').split('|')[0].trim());
-            if (parsed && parsed.isValid()) return parsed.format('E.164');
-          }
-        } catch (e) {}
-        const digits = phoneDigits(String(reqPhone.value || '').split('|')[0]);
+        if (lockedTelegramPhone) return lockedTelegramPhone;
+        const raw = phoneFieldValue().split('|')[0].trim();
+        // Never infer a country from the browser's locale or a local number.
+        if (!raw.startsWith('+')) return '';
+        const digits = phoneDigits(raw);
         return digits ? ('+' + digits) : '';
       };
 
@@ -1582,7 +1601,7 @@
         if (!reqSubmit) return;
         const linked = !!(messengerLinked.telegram || messengerLinked.whatsapp || messengerLinked.zalo);
         const nameOk = !!(reqName && String(reqName.value || '').trim());
-        const phoneOk = !!(reqPhone && isPhoneValid(reqPhone.value));
+        const phoneOk = !!(reqPhone && isPhoneValid(getPhoneE164()));
         const startOk = !!(reqStart && String(reqStart.value || '').trim());
         const guestsOk = !!(reqGuests && (Number(reqGuests.value || 0) || 0) > 0);
         const guests = reqGuests ? (Number(reqGuests.value || 0) || 0) : 0;
@@ -1602,7 +1621,7 @@
         reqSubmit.setAttribute('aria-disabled', canSubmit ? 'false' : 'true');
         reqSubmit.disabled = !!submitBusy;
       };
-    const openRequestForm = ({ tableLabel, posterTableId, spotId, hallId, guests, start, name, phone, comment, preorder, keepFields }) => {
+    const openRequestForm = ({ tableLabel, posterTableId, spotId, hallId, guests, start, name, phone, comment, preorder, keepFields, lockTelegramPhone = false }) => {
       if (reqHint) {
         reqHint.hidden = true;
         reqHint.textContent = '';
@@ -1686,6 +1705,7 @@
         }
       }
       syncStartIsoAndEnd();
+      setTelegramPhoneLock('');
       if (!keepFields) {
         const d = loadDraft();
         if (reqName) reqName.value = d && typeof d.name === 'string' ? d.name : '';
@@ -1696,6 +1716,7 @@
       } else {
         if (reqName) reqName.value = String(name || '');
         if (reqPhone) reqPhone.value = String(phone || '');
+        if (lockTelegramPhone) setTelegramPhoneLock(String(phone || ''));
         if (reqComment) reqComment.value = String(comment || '');
         preorderCounts = parsePreorderTextToCounts(preorder);
       }
@@ -1857,6 +1878,8 @@
     };
 
     const unlinkAllMessengers = (hintMsg) => {
+      if (lockedTelegramPhone && reqPhone) reqPhone.value = lockedTelegramPhone;
+      setTelegramPhoneLock('');
       messengerLinked.whatsapp = false;
       messengerLinked.telegram = false;
       messengerLinked.zalo = false;
@@ -3164,7 +3187,7 @@
             await loadFree(true).catch(() => null);
           }
 
-          openRequestForm({ tableLabel, posterTableId: pid, spotId: Number(p.spot_id || 1) || 1, hallId: Number(p.hall_id || activeHallId) || activeHallId, guests, start, name, phone, comment, preorder: preorderRu || preorder, keepFields: true });
+          openRequestForm({ tableLabel, posterTableId: pid, spotId: Number(p.spot_id || 1) || 1, hallId: Number(p.hall_id || activeHallId) || activeHallId, guests, start, name, phone, comment, preorder: preorderRu || preorder, keepFields: true, lockTelegramPhone: !!(linkedTg && linkedTg.user_id) });
           setMsgrHint('');
           syncSubmitState();
           updateReqGuestsHint().catch(() => null);

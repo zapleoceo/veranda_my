@@ -35,7 +35,7 @@
       };
       return loadScript('/tr3/assets/plan-presentation.js?v=20260921_0008')
         .catch(() => { /* Optional artwork: retain the legacy plan on failure. */ })
-        .then(() => loadScript('/tr3/assets/app.js?v=20260921_0008'))
+        .then(() => loadScript('/tr3/assets/app.js?v=20261203_0001'))
         .then(() => loadScript('/tr3/assets/gazebo-preview.js?v=20260921_0008')
           .then(() => window.TR3GazeboPreview.init(document, window))
           .catch(() => { /* Optional preview must never block booking. */ }));
