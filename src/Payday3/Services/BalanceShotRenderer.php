@@ -24,9 +24,12 @@ final class BalanceShotRenderer
         $tz = new \DateTimeZone(BalanceShotStore::TZ);
         $stamp = ($now ?? new \DateTimeImmutable('now', $tz))->setTimezone($tz)->format('d.m.Y H:i');
         $font = null;
-        if (function_exists('imagettftext')) {
+        if (function_exists('imagettftext') && (gd_info()['FreeType Support'] ?? false)) {
             foreach (self::FONTS as $candidate) {
-                if (is_readable($candidate)) { $font = $candidate; break; }
+                if (is_readable($candidate) && @imagettfbbox(13, 0, $candidate, 'A') !== false) {
+                    $font = $candidate;
+                    break;
+                }
             }
         }
         $accounts = $poster['accounts'] ?? [];
