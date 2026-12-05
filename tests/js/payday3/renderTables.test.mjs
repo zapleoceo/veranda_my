@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs';
 // Минимальная подмена document: renderers только ищут tbody и пишут innerHTML.
 const tbodies = new Map();
 globalThis.document = {
+    getElementById: (id) => document.querySelector('#' + id),
     querySelector: (sel) => {
         if (!tbodies.has(sel)) tbodies.set(sel, { innerHTML: '' });
         return tbodies.get(sel);
@@ -23,7 +24,7 @@ globalThis.document = {
 beforeEach(() => tbodies.clear());
 
 const { renderSepay }   = await import('../../../payday3/assets/js/in/renderTables.js');
-const { renderOutMail } = await import('../../../payday3/assets/js/out/renderTables.js');
+const { renderOutMail, renderOutFinance, updateOutFooter } = await import('../../../payday3/assets/js/out/renderTables.js');
 const { BANK_COLUMNS, SEPAY_TBODY, MAIL_TBODY } = await import('../../../payday3/assets/js/ui/bankTable.js');
 
 const sepay = (id, amount, date) => ({
@@ -43,6 +44,7 @@ test('поступление рисуется в блок поступлений
     assert.match(row, /class="pd3-row-create"/);
     assert.match(row, /data-tx-type="1"/);
     assert.match(row, /data-amount="350000"/);
+    assert.match(row, /pd3-col--sum[^"]*">350000<\/td>/);
     assert.match(row, /data-date="2026-09-18 14:05:09"/);
     assert.match(row, /class="pd3-row row-red"/, 'без связей строка красная — CSS покажет «+»');
 });
@@ -53,8 +55,41 @@ test('расход рисуется в блок расходов, «+» созд
 
     assert.match(row, /class="pd3-row-create"/);
     assert.match(row, /data-tx-type="2"/);
+    assert.match(row, /pd3-col--sum[^"]*">-120 000<\/td>/);
+    assert.match(row, /<tr[^>]*data-sum="120000"/);
+    assert.match(row, /<input[^>]*data-mail-uid="11" data-sum="120000"/);
     assert.match(row, /data-amount="120000"/);
     assert.match(row, /data-date="2026-09-18 09:15:00"/);
+});
+
+test('знак расхода не удваивается, ноль без минуса; авто- и ручные связи сохранены', () => {
+    const date = '2026-09-18 08:30:00';
+    renderOutMail([mail(1, -6000, date), mail(2, 0, date)], [
+        { mail_uid: 1, link_type: 'auto', is_manual: 0 },
+        { mail_uid: 2, link_type: 'manual', is_manual: 1 },
+    ]);
+    const [linked, manual] = rowsOf(document.querySelector(MAIL_TBODY).innerHTML, 'pd3-out-mail-');
+    assert.match(linked, /row-green/);
+    assert.match(linked, /pd3-col--sum[^"]*">-6 000<\/td>/);
+    assert.match(manual, /row-gray/);
+    assert.match(manual, /pd3-col--sum[^"]*">0<\/td>/);
+});
+
+test('минус только у итога расходов банка, суммы и знаки Poster не меняются', () => {
+    const items = [
+        { transaction_id: 10, amount: -7000, amount_fmt: '-7 000' },
+        { transaction_id: 11, amount: 4000, amount_fmt: '4 000' },
+    ];
+    renderOutFinance(items, []);
+    const [debit, credit] = rowsOf(document.querySelector('#pd3OutFinanceTable tbody').innerHTML, 'pd3-out-finance-');
+    assert.match(debit, /<strong>-7 000<\/strong>/);
+    assert.match(credit, /<strong>4 000<\/strong>/);
+    updateOutFooter([{ amount: 12000 }, { amount: 500 }], items);
+    assert.equal(document.getElementById('pd3OutMailTotal').textContent, '-12 500');
+    assert.equal(document.getElementById('pd3OutMailCount').textContent, '2');
+    assert.equal(document.getElementById('pd3OutFinanceTotal').textContent, '11 000');
+    updateOutFooter([], []);
+    assert.equal(document.getElementById('pd3OutMailTotal').textContent, '0');
 });
 
 test('расходы идут по времени: самый ранний — сразу под разделителем', () => {
