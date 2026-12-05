@@ -21,6 +21,7 @@ use App\Infrastructure\AiBrokerClient;
 use App\Infrastructure\Config;
 use App\Infrastructure\Database;
 use App\Infrastructure\TelegramBotClient;
+use App\Infrastructure\TelegramRoutes;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
@@ -360,7 +361,7 @@ class WebhookController
         if (!AfishaUpdater::isCandidate($msg)) {
             return;
         }
-        $updater = new AfishaUpdater(new AfishaStore(), AiBrokerClient::fromConfig(), $this->bot, $this->logger);
+        $updater = new AfishaUpdater(new AfishaStore(), AiBrokerClient::fromConfig(), $this->bot, $this->logger, new TelegramRoutes($this->db));
         $logger  = $this->logger;
         register_shutdown_function(static function () use ($updater, $msg, $logger): void {
             if (function_exists('fastcgi_finish_request')) {
@@ -421,7 +422,7 @@ class WebhookController
         if ($chatId === '') {
             return false;
         }
-        $routes = new \App\Infrastructure\TelegramRoutes($this->db);
+        $routes = new TelegramRoutes($this->db);
         $to = $routes->get('afisha')['chat'];
         if ($to === '' || $chatId !== $to) {
             return false;
