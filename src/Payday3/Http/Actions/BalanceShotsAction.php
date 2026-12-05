@@ -12,7 +12,8 @@ use Psr\Http\Message\ServerRequestInterface;
 /**
  * GET /payday3/api/balances/shots
  *   → every saved balance screenshot, newest first, plus the latest one
- *     (the one the 08:00 daily send will post).
+ *     (the candidate for the 08:00 send), confirmed daily-send and discrepancy flags.
+ *     A null discrepancy means the saved image has no complete comparison.
  */
 final class BalanceShotsAction
 {

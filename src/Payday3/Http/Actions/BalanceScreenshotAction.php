@@ -8,6 +8,7 @@ use App\Payday3\Contracts\ActualBalanceRepositoryInterface;
 use App\Payday3\Contracts\PosterBalanceServiceInterface;
 use App\Payday3\Contracts\TelegramNotifierInterface;
 use App\Payday3\Http\JsonResponder;
+use App\Payday3\Domain\ActualBalances;
 use App\Payday3\Services\BalanceShotStore;
 use App\Payday3\Services\BalanceShotRenderer;
 use Psr\Http\Message\ResponseInterface;
@@ -63,6 +64,7 @@ final class BalanceScreenshotAction
             $raw     = (string)$request->getBody();
             $payload = json_decode($raw, true);
         }
+        $discrepancy = null;
         if (is_array($payload) && array_key_exists('target_date', $payload)) {
             $date = $payload['target_date'];
             if (!is_string($date) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $parts)
@@ -82,6 +84,7 @@ final class BalanceScreenshotAction
             }
             $bytes = BalanceShotRenderer::png($values, $reported);
             $mime = 'image/png';
+            $discrepancy = self::discrepancy($values, $reported);
         } else {
             $img = is_array($payload) && is_string($payload['image'] ?? null) ? $payload['image'] : '';
             $bytes = self::decodeImage($img);
@@ -90,7 +93,7 @@ final class BalanceScreenshotAction
         // Keep every shot, even when Telegram refuses it — the gallery at
         // the bottom of the page and the 08:00 daily send read from here.
         try {
-            $this->store?->save($bytes, $mime);
+            $this->store?->save($bytes, $mime, $discrepancy);
         } catch (\Throwable $e) {
             $this->log?->warning('payday3 balance shot not saved', ['error' => $e->getMessage()]);
         }
@@ -107,6 +110,31 @@ final class BalanceScreenshotAction
             return JsonResponder::error($response, 'Telegram: ' . $err, 502);
         }
         return JsonResponder::ok($response);
+    }
+
+    /**
+     * An observed mismatch is conclusive. An incomplete comparison is not a match.
+     * Store just this status, never Poster or actual amounts in archive metadata.
+     */
+    public static function discrepancy(ActualBalances $actual, array $poster): ?bool
+    {
+        $amounts = [
+            'andrey' => $actual->andrey?->amount,
+            'vietnam' => $actual->vietnam?->amount,
+            'cash' => $actual->cash?->amount,
+            'stash' => $actual->stash?->amount,
+        ];
+        $complete = true;
+        foreach ($amounts as $key => $value) {
+            $reported = $poster[$key] ?? null;
+            if ($value === null || !is_int($reported)) {
+                $complete = false;
+            } elseif ($value !== $reported) {
+                return true;
+            }
+        }
+        if (!$complete || !is_int($poster['total'] ?? null)) return null;
+        return array_sum($amounts) !== $poster['total'];
     }
 
     /**
