@@ -37,6 +37,7 @@ export function groupShots(data) {
         if (!days.has(key)) days.set(key, []);
         days.get(key).push({
             name: it.name, time: timeFmt.format(d), order: d.getTime(),
+            author: typeof it.author === 'string' && it.author.trim() ? it.author.trim() : 'Автор не указан',
             latest: it.name === data.latest, sent: it.daily_sent === true,
             difference: typeof it.discrepancy === 'boolean' ? it.discrepancy : null,
         });
@@ -105,20 +106,14 @@ function drawDay() {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'pd3-shots__entry';
-        const marks = document.createElement('span');
-        marks.className = 'pd3-shots__entrymark';
-        marks.append(mark(row.latest || row.sent ? 'daily' : ''), ...(row.difference ? [mark('diff')] : []));
-        const copy = document.createElement('span');
-        const title = document.createElement('strong');
-        title.textContent = row.time + ' · Снимок баланса';
-        const note = document.createElement('small');
-        note.textContent = [row.difference === true ? 'Есть расхождение' : row.difference === false ? 'Без расхождений' : 'Открыть снимок',
-            row.sent ? 'отправлялся в 08:00' : row.latest ? 'для автоотправки 08:00' : ''].filter(Boolean).join(' · ');
-        copy.append(title, note);
+        const time = document.createElement('strong');
+        time.textContent = row.time;
+        const author = document.createElement('span');
+        author.textContent = row.author;
         const arrow = document.createElement('span');
         arrow.setAttribute('aria-hidden', 'true');
         arrow.textContent = '›';
-        btn.append(marks, copy, arrow);
+        btn.append(time, author, arrow);
         btn.onclick = () => openShot(row);
         list.append(btn);
     }

@@ -7,7 +7,9 @@ namespace App\Payday3\Http\Actions;
 use App\Payday3\Contracts\ActualBalanceRepositoryInterface;
 use App\Payday3\Contracts\PosterBalanceServiceInterface;
 use App\Payday3\Contracts\TelegramNotifierInterface;
+use App\Payday3\Http\CurrentUser;
 use App\Payday3\Http\JsonResponder;
+use App\Payday3\Repositories\BalanceShotAuthors;
 use App\Payday3\Domain\ActualBalances;
 use App\Payday3\Services\BalanceShotStore;
 use App\Payday3\Services\BalanceShotRenderer;
@@ -32,6 +34,7 @@ final class BalanceScreenshotAction
         private readonly ?BalanceShotStore         $store = null,
         private readonly ?ActualBalanceRepositoryInterface $actual = null,
         private readonly ?PosterBalanceServiceInterface $poster = null,
+        private readonly ?BalanceShotAuthors $authors = null,
     ) {}
 
     public function __invoke(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -93,9 +96,16 @@ final class BalanceScreenshotAction
         // Keep every shot, even when Telegram refuses it — the gallery at
         // the bottom of the page and the 08:00 daily send read from here.
         try {
-            $this->store?->save($bytes, $mime, $discrepancy);
+            $saved = $this->store?->save($bytes, $mime, $discrepancy);
         } catch (\Throwable $e) {
             $this->log?->warning('payday3 balance shot not saved', ['error' => $e->getMessage()]);
+        }
+        if (isset($saved['name'])) {
+            try {
+                $this->authors?->record($saved['name'], CurrentUser::displayName());
+            } catch (\Throwable) {
+                $this->log?->warning('payday3 snapshot author not saved');
+            }
         }
         $result = $this->tg->sendPhoto($bytes, $mime, 'Итоговый баланс');
         if (!($result['ok'] ?? false)) {

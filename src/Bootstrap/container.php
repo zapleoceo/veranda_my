@@ -426,14 +426,20 @@ return [
             $c->get(FinanceTransferServiceInterface::class),
             $c->get(\App\Payday3\Contracts\GrabTopUpServiceInterface::class),
         ),
+    \App\Payday3\Repositories\BalanceShotAuthors::class =>
+        fn($c) => new \App\Payday3\Repositories\BalanceShotAuthors(fn() => $c->get(Database::class)),
     BalanceScreenshotAction::class => fn($c) => new BalanceScreenshotAction(
         $c->get(TelegramNotifierInterface::class),
         $c->get(LoggerInterface::class),
         new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir()),
         $c->get(ActualBalanceRepositoryInterface::class),
         $c->get(PosterBalanceServiceInterface::class),
+        $c->get(\App\Payday3\Repositories\BalanceShotAuthors::class),
     ),
-    BalanceShotsAction::class     => fn() => new BalanceShotsAction(new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir())),
+    BalanceShotsAction::class => fn($c) => new BalanceShotsAction(
+        new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir()),
+        $c->get(\App\Payday3\Repositories\BalanceShotAuthors::class), $c->get(LoggerInterface::class),
+    ),
     BalanceShotFileAction::class  => fn() => new BalanceShotFileAction(new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir())),
 
     // ─── Balance UPLD flow (Факт. − Poster → finance.createTransactions)
