@@ -21,6 +21,7 @@ use App\Infrastructure\AiBrokerClient;
 use App\Infrastructure\Config;
 use App\Infrastructure\Database;
 use App\Infrastructure\TelegramBotClient;
+use App\Infrastructure\TelegramRoutes;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
@@ -287,8 +288,9 @@ class WebhookController
         $allowed = match (true) {
             in_array($actionName, self::POSTER_ACTIONS, true) => $perms['canPoster'],
             in_array($actionName, self::IGNORE_ACTIONS, true) => $perms['canIgnore'],
-            // Откат афиши — только из чата, куда бот шлёт отчёты об её обновлении.
-            $actionName === 'afisha_undo' => $chatId !== '' && $chatId === Config::get('AFISHA_NOTIFY_CHAT_ID'),
+            // Откат афиши — только из чата, куда бот шлёт отчёты об её обновлении;
+            // в группе — только админ, а не любой участник.
+            $actionName === 'afisha_undo' => $this->afishaUndoAllowed($chatId, $perms['isAdmin']),
             default                                            => false,
         };
 
@@ -359,7 +361,7 @@ class WebhookController
         if (!AfishaUpdater::isCandidate($msg)) {
             return;
         }
-        $updater = new AfishaUpdater(new AfishaStore(), AiBrokerClient::fromConfig(), $this->bot, $this->logger);
+        $updater = new AfishaUpdater(new AfishaStore(), AiBrokerClient::fromConfig(), $this->bot, $this->logger, new TelegramRoutes($this->db));
         $logger  = $this->logger;
         register_shutdown_function(static function () use ($updater, $msg, $logger): void {
             if (function_exists('fastcgi_finish_request')) {
@@ -415,9 +417,23 @@ class WebhookController
         }
     }
 
+    private function afishaUndoAllowed(string $chatId, bool $isAdmin): bool
+    {
+        if ($chatId === '') {
+            return false;
+        }
+        $routes = new TelegramRoutes($this->db);
+        $to = $routes->get('afisha')['chat'];
+        if ($to === '' || $chatId !== $to) {
+            return false;
+        }
+
+        return !str_starts_with($chatId, '-') || $isAdmin;
+    }
+
     private function _permissions(string $username): array
     {
-        $perms = ['canIgnore' => false, 'canPoster' => false];
+        $perms = ['canIgnore' => false, 'canPoster' => false, 'isAdmin' => false];
         if ($username === '') {
             return $perms;
         }
@@ -427,6 +443,7 @@ class WebhookController
         $p   = is_array($row) ? (json_decode((string) ($row['permissions_json'] ?? '{}'), true) ?? []) : [];
 
         $isAdmin        = !empty($p['admin']);
+        $perms['isAdmin']  = $isAdmin;
         $perms['canIgnore'] = $isAdmin || !empty($p['telegram_ack']) || !empty($p['exclude_toggle']);
         $perms['canPoster'] = $isAdmin || !empty($p['vposter_button']);
 

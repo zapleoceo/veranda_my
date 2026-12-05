@@ -51,6 +51,7 @@ final class AfishaUpdater
         private readonly AiBrokerClient $ai,
         private readonly TelegramBotClient $bot,
         private readonly LoggerInterface $logger,
+        private readonly ?\App\Infrastructure\TelegramRoutes $routes = null,
     ) {
     }
 
@@ -136,7 +137,7 @@ final class AfishaUpdater
             'msg_id' => $messageId, 'week' => $weekStart, 'kind' => $plan['kind'], 'days' => array_keys($plan['days']),
         ]);
 
-        $this->notify($this->report($plan, $msg), [[[
+        $this->notify($this->report($plan, $msg) . $this->filmCall($plan), [[[
             'text' => '↩️ Откатить это изменение',
             'callback_data' => 'afisha_undo:' . str_replace('-', '', $weekStart),
         ]]]);
@@ -238,15 +239,69 @@ TXT;
         return implode("\n", $lines);
     }
 
+    /**
+     * A film needs the file downloaded in time: the owner (or whoever is set
+     * on /admin/telegram) is tagged with the titles.
+     *
+     * @param array<string,mixed> $plan
+     */
+    private function filmCall(array $plan): string
+    {
+        $mention = $this->routes?->get('afisha')['mention'] ?? '';
+        $films = self::films($plan);
+        if ($mention === '' || $films === []) {
+            return '';
+        }
+
+        return "
+
+🎬 " . self::esc($mention) . ' — в афише кино, скачай фильм: ' . self::esc(implode(', ', $films));
+    }
+
+    /**
+     * Titles of the film sessions in the changed days («Дюна (2021) — 19:00»).
+     *
+     * @param array<string,mixed> $plan
+     * @return string[]
+     */
+    public static function films(array $plan): array
+    {
+        $out = [];
+        foreach ([1, 2, 3, 4, 5, 6, 0] as $wd) {
+            $day = $plan['days'][$wd] ?? null;
+            if (!is_array($day) || ($day['type'] ?? '') !== 'film') {
+                continue;
+            }
+            $named = false;
+            foreach ((array) ($day['ru']['sessions'] ?? []) as $s) {
+                $t = trim((string) ($s['text'] ?? ''));
+                if ($t !== '') {
+                    $out[] = self::DAY_SHORT[$wd] . ' ' . $t;
+                    $named = true;
+                }
+            }
+            if (!$named) {
+                $out[] = self::DAY_SHORT[$wd] . ' ' . trim((string) ($day['ru']['title'] ?? 'кино'));
+            }
+        }
+
+        return array_values(array_unique($out));
+    }
+
     /** @param array<array<array<string,string>>> $keyboard */
     private function notify(string $text, array $keyboard): void
     {
-        $chatId = Config::get('AFISHA_NOTIFY_CHAT_ID');
-        if ($chatId === '') {
+        $to = $this->routes !== null
+            ? $this->routes->target('afisha')
+            : (($c = Config::get('AFISHA_NOTIFY_CHAT_ID')) !== '' ? ['chat' => $c, 'thread' => null] : null);
+        if ($to === null) {
             return;
         }
+        $chatId = $to['chat'];
         $bot = $this->bot->withChatId($chatId);
-        $ok = $keyboard === [] ? $bot->sendMessage($text) : $bot->sendMessageWithKeyboard($text, $keyboard) !== null;
+        $ok = $keyboard === []
+            ? $bot->sendMessage($text, $to['thread'])
+            : $bot->sendMessageWithKeyboard($text, $keyboard, $to['thread']) !== null;
         if (!$ok) {
             $this->logger->warning('afisha.notify_failed', ['chat' => $chatId]);
         }
