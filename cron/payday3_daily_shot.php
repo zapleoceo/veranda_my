@@ -81,6 +81,6 @@ if (!($result['ok'] ?? false)) {
     exit(1);
 }
 
-$store->markDailySent($today);
+$store->markDailySent($today, $latest['name']);
 $log("отправлено: {$latest['name']} → {$cfg->dailyChatId} / тема {$cfg->dailyThreadId}");
 exit(0);

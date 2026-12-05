@@ -1,67 +1,198 @@
-// Gallery of saved balance screenshots at the bottom of the payday3 page.
-// Data: GET /payday3/api/balances/shots → { items: [{name, at, bytes, mime}], latest }.
-// Images: GET /payday3/api/balances/shots/<name>. Refreshes when balances.js
-// fires 'pd3:shot-saved' after a successful send.
-
 import { api } from '../api.js';
 
-const DATE_FMT = new Intl.DateTimeFormat('ru-RU', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    day: '2-digit', month: '2-digit', year: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-});
+const TZ = 'Asia/Ho_Chi_Minh';
+const LANG = 'ru-RU';
+const NAME = /^\d{8}_\d{6}_(?:\d{6}_)?[0-9a-f]{6}\.(?:jpg|png)$/;
+const keyFmt = new Intl.DateTimeFormat('en', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+const timeFmt = new Intl.DateTimeFormat(LANG, { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
+const dayFmt = new Intl.DateTimeFormat(LANG, { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' });
+const monthFmt = new Intl.DateTimeFormat(LANG, { timeZone: 'UTC', month: 'long', year: 'numeric' });
+const countFmt = new Intl.PluralRules(LANG);
+const $ = id => document.getElementById(id);
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const pad = n => String(n).padStart(2, '0');
+const keyOf = (y, m, d) => y + '-' + pad(m + 1) + '-' + pad(d);
+const fromKey = key => new Date(key + 'T00:00:00Z');
+const fileUrl = name => '/payday3/api/balances/shots/' + encodeURIComponent(name);
+const count = n => n + ' ' + ({ one: 'снимок', few: 'снимка' }[countFmt.select(n)] || 'снимков');
 
-function esc(s) {
-    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let grouped = new Map();
+let selected = null;
+let month = null;
+let revision = 0;
+let mounted = false;
+
+export function vietnamDay(d) {
+    const parts = Object.fromEntries(keyFmt.formatToParts(d).map(x => [x.type, x.value]));
+    return parts.year + '-' + parts.month + '-' + parts.day;
 }
 
-function fmtAt(iso) {
-    if (!iso) return '';
-    const d = new Date(iso);
-    return Number.isNaN(d.getTime()) ? iso : DATE_FMT.format(d);
-}
-
-function setStatus(text) {
-    const el = document.getElementById('pd3ShotsStatus');
-    if (el) el.textContent = text || '';
-}
-
-function render(data) {
-    const grid = document.getElementById('pd3ShotsGrid');
-    const empty = document.getElementById('pd3ShotsEmpty');
-    if (!grid) return;
-    const items = Array.isArray(data?.items) ? data.items : [];
-    // Keep the empty-state paragraph node, drop everything else.
-    grid.querySelectorAll('.pd3-shot').forEach((n) => n.remove());
-    if (empty) empty.hidden = items.length > 0;
-    for (const it of items) {
-        const isLatest = it.name === data.latest;
-        const fig = document.createElement('figure');
-        fig.className = 'pd3-shot' + (isLatest ? ' pd3-shot--latest' : '');
-        fig.innerHTML = `
-            <a href="/payday3/api/balances/shots/${esc(it.name)}" target="_blank" rel="noopener">
-                <img loading="lazy" alt="Снимок баланса" src="/payday3/api/balances/shots/${esc(it.name)}">
-            </a>
-            <figcaption>
-                ${esc(fmtAt(it.at))}
-                ${isLatest ? '<span class="pd3-shot__badge">в 08:00</span>' : ''}
-            </figcaption>`;
-        grid.appendChild(fig);
+export function groupShots(data) {
+    const days = new Map();
+    for (const it of Array.isArray(data?.items) ? data.items : []) {
+        if (typeof it?.name !== 'string' || !NAME.test(it.name) || typeof it.at !== 'string') continue;
+        const d = new Date(it.at);
+        if (Number.isNaN(d.getTime())) continue;
+        const key = vietnamDay(d);
+        if (!days.has(key)) days.set(key, []);
+        days.get(key).push({
+            name: it.name, time: timeFmt.format(d), order: d.getTime(),
+            latest: it.name === data.latest, sent: it.daily_sent === true,
+            difference: typeof it.discrepancy === 'boolean' ? it.discrepancy : null,
+        });
     }
-    setStatus(items.length ? `Всего: ${items.length}` : '');
+    for (const rows of days.values()) rows.sort((a, b) => b.order - a.order || b.name.localeCompare(a.name));
+    return days;
+}
+
+function mark(kind = '') {
+    const i = document.createElement('i');
+    i.className = 'pd3-shot-mark' + (kind ? ' pd3-shot-mark--' + kind : '');
+    i.setAttribute('aria-hidden', 'true');
+    return i;
+}
+
+function drawMonth() {
+    const y = month.getUTCFullYear(), m = month.getUTCMonth();
+    $('pd3ShotsMonth').textContent = cap(monthFmt.format(month).replace(/\sг\.$/, ''));
+    const days = $('pd3ShotsDays');
+    days.replaceChildren();
+    for (let i = 0; i < (month.getUTCDay() + 6) % 7; i++) {
+        const blank = document.createElement('span');
+        blank.setAttribute('aria-hidden', 'true');
+        days.append(blank);
+    }
+    for (let d = 1; d <= new Date(Date.UTC(y, m + 1, 0)).getUTCDate(); d++) {
+        const key = keyOf(y, m, d), list = grouped.get(key) || [];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.day = key;
+        btn.className = 'pd3-shots__date' + (list.length ? ' pd3-shots__date--has' : '');
+        btn.setAttribute('aria-label', dayFmt.format(fromKey(key)) + ': ' + (list.length ? count(list.length) : 'снимков нет')
+            + (list.some(x => x.difference) ? ', есть расхождение' : ''));
+        btn.setAttribute('aria-pressed', String(key === selected && !$('pd3ShotsDay').hidden));
+        const number = document.createElement('span');
+        number.textContent = String(d);
+        const marks = document.createElement('span');
+        marks.className = 'pd3-shots__marks';
+        if (list.some(x => x.latest || x.sent)) marks.append(mark('daily'));
+        if (list.some(x => !x.latest && !x.sent)) marks.append(mark());
+        if (list.some(x => x.difference)) marks.append(mark('diff'));
+        btn.append(number, marks);
+        btn.onclick = () => {
+            selected = key;
+            drawDay();
+            drawMonth();
+            days.querySelector('[data-day="' + key + '"]')?.focus({ preventScroll: true });
+            const panel = $('pd3ShotsDay');
+            if (panel.getBoundingClientRect().top > window.innerHeight - 120) {
+                panel.scrollIntoView({ block: 'nearest' });
+            }
+        };
+        days.append(btn);
+    }
+}
+
+function drawDay() {
+    const panel = $('pd3ShotsDay');
+    panel.hidden = false;
+    $('pd3ShotsDayTitle').textContent = cap(dayFmt.format(fromKey(selected)));
+    const rows = grouped.get(selected) || [];
+    $('pd3ShotsCount').textContent = rows.length ? count(rows.length) : 'Снимков нет';
+    const list = $('pd3ShotsList');
+    list.replaceChildren();
+    for (const row of rows) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'pd3-shots__entry';
+        const marks = document.createElement('span');
+        marks.className = 'pd3-shots__entrymark';
+        marks.append(mark(row.latest || row.sent ? 'daily' : ''), ...(row.difference ? [mark('diff')] : []));
+        const copy = document.createElement('span');
+        const title = document.createElement('strong');
+        title.textContent = row.time + ' · Снимок баланса';
+        const note = document.createElement('small');
+        note.textContent = [row.difference === true ? 'Есть расхождение' : row.difference === false ? 'Без расхождений' : 'Открыть снимок',
+            row.sent ? 'отправлялся в 08:00' : row.latest ? 'для автоотправки 08:00' : ''].filter(Boolean).join(' · ');
+        copy.append(title, note);
+        const arrow = document.createElement('span');
+        arrow.setAttribute('aria-hidden', 'true');
+        arrow.textContent = '›';
+        btn.append(marks, copy, arrow);
+        btn.onclick = () => openShot(row);
+        list.append(btn);
+    }
+}
+
+function openShot(row) {
+    const dialog = $('pd3ShotDialog');
+    const url = fileUrl(row.name);
+    if (typeof dialog.showModal !== 'function') {
+        window.open(url, '_blank', 'noopener,noreferrer');
+        return;
+    }
+    $('pd3ShotTitle').textContent = cap(dayFmt.format(fromKey(selected))) + ' · ' + row.time;
+    const img = $('pd3ShotImage');
+    img.hidden = false;
+    $('pd3ShotError').hidden = true;
+    $('pd3ShotOpen').href = url;
+    img.src = url;
+    dialog.showModal();
+}
+
+function moveMonth(offset) {
+    month = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + offset, 1));
+    const prefix = month.toISOString().slice(0, 7);
+    selected = [...grouped.keys()].sort().reverse().find(k => k.startsWith(prefix)) || prefix + '-01';
+    drawDay();
+    drawMonth();
 }
 
 export async function loadShots() {
-    if (!document.getElementById('pd3Shots')) return;
+    if (!$('pd3Shots')) return;
+    const version = ++revision;
     try {
-        render(await api.get('/payday3/api/balances/shots'));
-    } catch (e) {
-        setStatus('Не удалось загрузить снимки: ' + (e.message || 'error'));
+        const data = await api.get('/payday3/api/balances/shots');
+        if (version !== revision) return;
+        grouped = groupShots(data);
+        const visible = !$('pd3ShotsDay').hidden;
+        if (!month) {
+            selected = [...grouped.keys()].sort().at(-1) ?? vietnamDay(new Date());
+            month = fromKey(selected.slice(0, 7) + '-01');
+        }
+        if (visible || version === 1 || !$('pd3ShotsDayTitle').textContent) drawDay();
+        drawMonth();
+        const total = [...grouped.values()].reduce((n, rows) => n + rows.length, 0);
+        $('pd3ShotsStatus').textContent = total ? 'Всего: ' + total : 'Снимков пока нет';
+    } catch {
+        if (version === revision) $('pd3ShotsStatus').textContent = 'Не удалось загрузить снимки';
     }
 }
 
 export function initShots() {
-    if (!document.getElementById('pd3Shots')) return;
+    if (mounted || !$('pd3Shots')) return;
+    mounted = true;
+    $('pd3ShotsPrev').onclick = () => { if (month) moveMonth(-1); };
+    $('pd3ShotsNext').onclick = () => { if (month) moveMonth(1); };
+    $('pd3ShotsClose').onclick = () => {
+        $('pd3ShotsDay').hidden = true;
+        drawMonth();
+        $('pd3ShotsDays').querySelector('[data-day="' + selected + '"]')?.focus();
+    };
+    const dialog = $('pd3ShotDialog');
+    const img = $('pd3ShotImage');
+    img.addEventListener('error', () => {
+        if (dialog.open) {
+            img.hidden = true;
+            $('pd3ShotError').hidden = false;
+        }
+    });
+    dialog.addEventListener('close', () => img.removeAttribute('src'));
+    dialog.addEventListener('click', e => {
+        if (e.target !== dialog) return;
+        const r = dialog.getBoundingClientRect();
+        if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+    });
     loadShots();
-    document.addEventListener('pd3:shot-saved', () => loadShots());
+    document.addEventListener('pd3:shot-saved', loadShots);
 }
