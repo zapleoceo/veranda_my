@@ -679,6 +679,35 @@ class EmployeesModel {
     exit;
     }
 
+    /**
+     * Resolve the existing Poster expense, never guess an ID or use Salary.
+     * Finance categories are a flat list with parent_id links.
+     * @return array{id:int,name:string}|null
+     */
+    public static function findPayExtraBonusCategory(array $categories): ?array {
+        $payrollIds = [];
+        foreach ($categories as $row) {
+            if (!is_array($row)) continue;
+            $id = (int)($row['category_id'] ?? 0);
+            if ($id > 0 && strtolower(trim((string)($row['name'] ?? ''))) === 'payroll') {
+                $payrollIds[$id] = true;
+            }
+        }
+
+        $matches = [];
+        foreach ($categories as $row) {
+            if (!is_array($row)) continue;
+            $id = (int)($row['category_id'] ?? 0);
+            $parentId = (int)($row['parent_id'] ?? 0);
+            $name = trim((string)($row['name'] ?? ''));
+            if ($id <= 0 || $id === 4 || $id === 6 || !isset($payrollIds[$parentId])) continue;
+            if (strtolower($name) !== 'bonus' || (((int)($row['operations'] ?? 0)) & 2) === 0) continue;
+            if ((int)($row['delete'] ?? $row['deleted'] ?? 0) !== 0) continue;
+            $matches[$id] = ['id' => $id, 'name' => $name];
+        }
+        return count($matches) === 1 ? reset($matches) : null;
+    }
+
     public function payExtra() {
 
     header('Content-Type: application/json; charset=utf-8');
@@ -704,7 +733,7 @@ class EmployeesModel {
         $empName = trim((string)$empName);
         if (mb_strlen($empName, 'UTF-8') > 60) $empName = mb_substr($empName, 0, 60, 'UTF-8');
     }
-    if ($waiterId <= 0 || $amountVnd <= 0 || $accountFrom <= 0 || ($kind !== 'tips' && $kind !== 'salary')) {
+    if ($waiterId <= 0 || $amountVnd <= 0 || $accountFrom <= 0 || !in_array($kind, ['tips', 'salary', 'bonus'], true)) {
         http_response_code(400);
         echo json_encode(['ok' => false, 'error' => 'Bad request'], JSON_UNESCAPED_UNICODE);
         exit;
@@ -714,9 +743,25 @@ class EmployeesModel {
         $api = new \App\Classes\PosterAPI($this->posterToken);
         $now = date('Y-m-d H:i:s');
         $by = trim((string)($_SESSION['user_email'] ?? $_SESSION['user_name'] ?? ''));
-        $prefix = $kind === 'salary' ? 'SLR' : 'TIPS';
+        $prefix = match ($kind) {
+            'salary' => 'SLR',
+            'bonus' => 'BONUS',
+            default => 'TIPS',
+        };
         $comment = $prefix . ($empName !== '' ? (' ' . $empName) : '') . ' ID=' . $waiterId . ($by !== '' ? (' by ' . $by) : '');
         $categoryId = $kind === 'salary' ? 6 : 4;
+        if ($kind === 'bonus') {
+            try {
+                $categories = $api->request('finance.getCategories', [], 'GET');
+                $bonus = is_array($categories) ? self::findPayExtraBonusCategory($categories) : null;
+            } catch (\Throwable $e) {
+                employees_json_exit(['ok' => false, 'error' => 'Не удалось проверить категорию Payroll → Bonus в Poster. Выплата не проведена.'], 503);
+            }
+            if ($bonus === null) {
+                employees_json_exit(['ok' => false, 'error' => 'В Poster не найдена однозначная статья расходов Payroll → Bonus. Выплата не проведена.'], 409);
+            }
+            $categoryId = $bonus['id'];
+        }
         $res = $api->request('finance.createTransactions', [
             'id' => (int)(time() * 1000 + random_int(0, 999)),
             'type' => 0,
@@ -1243,9 +1288,11 @@ class EmployeesModel {
 
         $catTipsName = '';
         $catSalaryName = '';
+        $catBonus = null;
         try {
             $cats = $api->request('finance.getCategories', [], 'GET');
             if (is_array($cats)) {
+                $catBonus = self::findPayExtraBonusCategory($cats);
                 foreach ($cats as $c) {
                     if (!is_array($c)) continue;
                     $cid = (int)($c['category_id'] ?? 0);
@@ -1261,6 +1308,7 @@ class EmployeesModel {
             'categories' => [
                 'tips' => ['id' => 4, 'name' => $catTipsName],
                 'salary' => ['id' => 6, 'name' => $catSalaryName],
+                'bonus' => $catBonus,
             ],
             'payer' => ['id' => 10, 'name' => $payerName],
             'accounts' => $accounts,
