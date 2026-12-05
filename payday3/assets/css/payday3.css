@@ -1469,15 +1469,15 @@ html.pd3-scale-1-5 .pd3-modal-host { zoom: 1.5; }
 }
 .pd3-shots__date.pd3-shots__date--has { color: var(--text, #f6f4ef); }
 .pd3-shots .pd3-shots__date[aria-pressed="true"] { background: #3b3028; border-color: #ae8857; color: #ffe2ad; }
-.pd3-shots__marks, .pd3-shots__entrymark { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 7px; }
+.pd3-shots__marks { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 7px; }
 .pd3-shot-mark { display: inline-block; width: 6px; height: 6px; flex: 0 0 auto; border-radius: 50%; background: #aab7ff; }
 .pd3-shot-mark--daily { background: #75d8ba; }
 .pd3-shot-mark--diff { background: #ffaba4; border-radius: 1px; transform: rotate(45deg) scale(.9); }
 .pd3-shots__legend { display: flex; flex-wrap: wrap; gap: 7px 11px; border-top: 1px solid var(--border, #30313c); padding-top: 9px; margin-top: 10px; color: var(--muted, #abaebd); font-size: 11px; }
 .pd3-shots__legend span { display: flex; align-items: center; gap: 5px; }
-.pd3-shots__entry { display: grid; width: 100%; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 9px; text-align: left; margin: 0 0 6px; }
-.pd3-shots__entry strong, .pd3-shots__entry small { display: block; }
-.pd3-shots__entry small { color: var(--muted, #abaebd); margin-top: 2px; }
+.pd3-shots__entry { display: grid; width: 100%; grid-template-columns: max-content minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 9px; text-align: left; margin: 0 0 6px; }
+.pd3-shots__entry strong { font-variant-numeric: tabular-nums; }
+.pd3-shots__entry > span { overflow-wrap: anywhere; }
 .pd3-shots .pd3-shots__note { padding: 0 12px 12px; font-size: 11px; }
 .pd3-shots__dialog { width: min(704px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 26px); padding: 15px; border: 1px solid var(--border, #30313c); border-radius: 15px; color: var(--text, #f6f4ef); background: var(--card, #191b23); }
 .pd3-shots__dialog::backdrop { background: #090a10c9; }
