@@ -734,6 +734,9 @@ return [
     },
     \App\Delivery\Infrastructure\StaffNotifySettings::class => fn($c) =>
         new \App\Delivery\Infrastructure\StaffNotifySettings(fn() => $c->get(Database::class)),
+    // Where the bot's reports go (/admin/telegram → «Куда что отправлять»).
+    \App\Infrastructure\TelegramRoutes::class => fn($c) =>
+        new \App\Infrastructure\TelegramRoutes(fn() => $c->get(Database::class)),
     // Whether the Mini App takes orders (open cash shift, from 10:00, staff pause) + the group status message.
     \App\Delivery\Services\OrderIntake::class => fn($c) =>
         new \App\Delivery\Services\OrderIntake(
