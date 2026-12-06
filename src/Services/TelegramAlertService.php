@@ -13,7 +13,7 @@ use App\Repositories\MetaRepository;
 class TelegramAlertService
 {
     private const EDIT_COOLDOWN_SECONDS = 60;
-    private const STATUS_LOCK_NAME      = 'tg_status_msg';
+    public const STATUS_LOCK_NAME       = 'tg_status_msg';
     private const STATUS_MSG_HISTORY    = 10;
     private const RUN_LOCK_NAME         = 'tg_alerts_run';
 
@@ -48,6 +48,35 @@ class TelegramAlertService
             . "Игноры: {$ignores['items']}|{$ignores['tx']} ⚙️ {$autoClosed}\n"
             . "В тайминге: 🍸{$m->onTimeBar} / 🍔{$m->onTimeKitchen}"
             . ($srvTag !== '' ? "\nSrv: {$srvTag}" : '');
+    }
+
+    /**
+     * The board plus what is on the stop list right now, one line per dish
+     * (HTML-escaped). No stops — no block.
+     *
+     * @param array<int,array{dish_name:string,mode:string,until_ts:int|string}> $stops
+     */
+    public static function withStops(string $board, array $stops, ?int $now = null): string
+    {
+        if ($stops === []) return $board;
+        $tz = new \DateTimeZone('Asia/Ho_Chi_Minh');
+        $today = (new \DateTimeImmutable('@' . ($now ?? time())))->setTimezone($tz)->format('Y-m-d');
+        $lines = [];
+        foreach ($stops as $s) {
+            $until = (new \DateTimeImmutable('@' . (int)$s['until_ts']))->setTimezone($tz);
+            $lines[] = '⛔ ' . htmlspecialchars((string)$s['dish_name'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8')
+                . ' — ' . (($s['mode'] ?? '') === 'not_cooking' ? 'не готовим' : 'не доставляем')
+                . ' до ' . $until->format($until->format('Y-m-d') === $today ? 'H:i' : 'd.m H:i');
+        }
+        return $board . "\n\nСтоп-лист:\n" . implode("\n", $lines);
+    }
+
+    /** «Стоплист» under the board: a t.me link (groups don't allow web_app buttons). */
+    public static function stoplistKeyboard(string $botUsername): array
+    {
+        return $botUsername !== ''
+            ? [[['text' => 'Стоплист', 'url' => \App\Delivery\Http\DishStopController::link($botUsername)]]]
+            : [];
     }
 
     public function run(): void
@@ -286,6 +315,13 @@ class TelegramAlertService
             )->fetchColumn();
 
             $statusText = self::statusText($m, (string)$lastSync, $ignores, $autoClosed, trim((string) (php_uname('n') ?: '')));
+            // Kept so a stop placed between ticks can redraw the board at once (KitchenBoardStops).
+            $this->meta->set('telegram_status_base', $statusText);
+            try {
+                $statusText = self::withStops($statusText, (new \App\Delivery\Services\DishStopService($this->db))->activeList());
+            } catch (\Throwable $e) {
+                Logger::get()->warning('telegram_alerts.stoplist_failed', ['error' => $e->getMessage()]);
+            }
 
             $prevId   = (int) $this->meta->get('telegram_status_msg_id', '0');
             $prevHash = (string) $this->meta->get('telegram_status_msg_hash', '');

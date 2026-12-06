@@ -1,5 +1,5 @@
 // Staff «Стоп-лист»: what is off right now (one tap «Снять»), search a dish
-// and stop it in two taps (sensible defaults for mode, time and reason),
+// and stop it with explicit choices — mode, time, reason (nothing preselected),
 // and a short log. Opened from the kitchen group (startapp=stoplist) or
 // the menu; the server only answers staff with the right in /admin/access.
 
@@ -13,7 +13,6 @@ import { errorText } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 
 const DURATIONS = [[30, '30 мин'], [60, '1 ч'], [120, '2 ч'], [240, '4 ч'], [480, '8 ч'], [1440, 'Сутки']];
-const DEFAULT_MIN = 240;
 const REASONS = ['Закончилось', 'Нет продукта', 'Не успеваем', 'Не для доставки'];
 const MODE = {
     not_cooking: { label: 'Не готовим', hint: 'Скрыть в кассе Poster и в приложении', pill: 'bad' },
@@ -147,37 +146,48 @@ function openStopSheet(id, ctx) {
     const p = store.product(id);
     if (!p) return;
     const name = p.display || p.name;
-    const st = { mode: data.pos ? 'not_cooking' : 'courier', minutes: DEFAULT_MIN, reason: REASONS[0], requestKey: key() };
+    // Nothing is chosen for the manager: mode, time and reason are explicit decisions.
+    const st = { mode: '', minutes: 0, chip: '', custom: '', requestKey: key() };
+    const reason = () => st.custom.trim() || st.chip;
+    const ready = () => Boolean(st.mode && st.minutes && reason());
     const until = () => when(Math.floor(Date.now() / 1000) + st.minutes * 60);
+    const missing = () => [!st.mode && 'режим', !st.minutes && 'срок', !reason() && 'причину'].filter(Boolean);
+    const saveLabel = () => ready() ? `Поставить на стоп до ${until()}` : `Выберите ${missing().join(', ')}`;
     const seg = (items, cur, attr, cls = '') => `<div class="seg ${cls}">${items.map(([v, l]) =>
         `<button type="button" ${attr}="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${esc(l)}</button>`).join('')}</div>`;
     const draw = () => `
         <h2>${esc(name)}</h2>
         <div class="field"><label>Что делаем</label>
-            ${seg(Object.entries(MODE).filter(([k]) => data.pos || k === 'courier').map(([k, m]) => [k, m.label]), st.mode, 'data-mode')}
-            <span class="muted small">${esc(MODE[st.mode].hint)}</span></div>
+            ${seg(Object.entries(MODE).filter(([k]) => data.pos || k === 'courier').map(([k, m]) => [k, m.label]), st.mode, 'data-mode', 'cols2')}
+            ${st.mode ? `<span class="muted small">${esc(MODE[st.mode].hint)}</span>` : ''}</div>
         <div class="field"><label>На сколько</label>${seg(DURATIONS, st.minutes, 'data-min', 'cols3')}</div>
-        <div class="field"><label>Причина</label>${seg(REASONS.map((r) => [r, r]), REASONS.includes(st.reason) ? st.reason : '', 'data-reason', 'cols2')}
-            <input id="stopReason" maxlength="500" placeholder="Или напишите свою" value="${REASONS.includes(st.reason) ? '' : esc(st.reason)}"></div>
-        <button class="btn primary block" type="button" data-act="save">Поставить на стоп до ${esc(until())}</button>`;
+        <div class="field"><label>Причина</label>${seg(REASONS.map((r) => [r, r]), st.custom.trim() ? '' : st.chip, 'data-reason', 'cols2')}
+            <input id="stopReason" maxlength="500" placeholder="Или напишите свою" value="${esc(st.custom)}"></div>
+        <button class="btn primary block" type="button" data-act="save"${ready() ? '' : ' disabled'}>${esc(saveLabel())}</button>`;
     const sheet = openSheet(draw(), { label: 'Поставить на стоп' });
     sheet.classList.add('stop-sheet');
-    const redraw = () => { const v = sheet.querySelector('#stopReason')?.value; sheet.innerHTML = draw(); if (v && !REASONS.includes(st.reason)) sheet.querySelector('#stopReason').value = v; };
+    const syncSave = () => {
+        const b = sheet.querySelector('[data-act="save"]');
+        b.disabled = !ready();
+        b.textContent = saveLabel();
+    };
     sheet.addEventListener('input', (e) => {
         if (e.target.id !== 'stopReason') return;
-        st.reason = e.target.value.trim() || REASONS[0];
-        sheet.querySelectorAll('[data-reason]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.reason === st.reason)));
+        st.custom = e.target.value;
+        // Own words replace a picked preset; the chips show what will be saved.
+        sheet.querySelectorAll('[data-reason]').forEach((b) => b.setAttribute('aria-pressed', String(!st.custom.trim() && b.dataset.reason === st.chip)));
+        syncSave();
     });
     sheet.addEventListener('click', async (e) => {
         const b = e.target.closest('button');
         if (!b) return;
-        if (b.dataset.mode) { st.mode = b.dataset.mode; redraw(); return; }
-        if (b.dataset.min) { st.minutes = Number(b.dataset.min); redraw(); return; }
-        if (b.dataset.reason) { st.reason = b.dataset.reason; redraw(); return; }
-        if (b.dataset.act !== 'save') return;
+        if (b.dataset.mode) { st.mode = b.dataset.mode; sheet.innerHTML = draw(); return; }
+        if (b.dataset.min) { st.minutes = Number(b.dataset.min); sheet.innerHTML = draw(); return; }
+        if (b.dataset.reason) { st.chip = b.dataset.reason; st.custom = ''; sheet.innerHTML = draw(); return; }
+        if (b.dataset.act !== 'save' || !ready()) return;
         b.disabled = true; b.classList.add('loading');
         try {
-            await api.addStop({ dish_id: id, mode: st.mode, minutes: st.minutes, reason: st.reason, key: st.requestKey });
+            await api.addStop({ dish_id: id, mode: st.mode, minutes: st.minutes, reason: reason(), key: st.requestKey });
             tg.haptic('success');
             closeSheet();
             query = '';

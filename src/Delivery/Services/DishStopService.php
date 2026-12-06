@@ -27,7 +27,21 @@ final class DishStopService
     public function __construct(
         private readonly Database $db,
         private readonly ?DishVisibilityInterface $pos = null,
+        /** Called after a stop is placed or taken off (redraws the kitchen board). */
+        private readonly ?\Closure $onChange = null,
     ) {}
+
+    /** @return array<int,array{dish_id:int|string,dish_name:string,mode:string,until_ts:int|string}> active now, soonest end first */
+    public function activeList(): array
+    {
+        return $this->read('dish_id, dish_name, mode, until_ts', 'WHERE until_ts>? ORDER BY until_ts', [time()]);
+    }
+
+    private function changed(): void
+    {
+        if ($this->onChange === null) return;
+        try { ($this->onChange)(); } catch (\Throwable) {} // the board is a courtesy; the stop is already saved
+    }
 
     public static function allowed(array $row): bool
     {
@@ -122,7 +136,8 @@ final class DishStopService
         // A retry retains the first actor, reason and expiry — no second audit event or extension.
         $ins = $this->db->query("INSERT INTO {$this->table()} (request_id,dish_id,dish_name,actor,reason,started_ts,until_ts,mode) VALUES (?,?,?,?,?,?,?,?)
             ON DUPLICATE KEY UPDATE request_id=request_id", [$requestId,$id,$name,$actor,$reason,$now,$now+$minutes*60,$mode]);
-        if ($mode !== 'not_cooking' || $ins->rowCount() !== 1) return;
+        if ($ins->rowCount() !== 1) return; // a retry
+        if ($mode !== 'not_cooking') { $this->changed(); return; }
 
         try {
             $this->pos->setVisible($id, false);
@@ -132,6 +147,7 @@ final class DishStopService
                 [$now, 'ошибка Poster', mb_substr($e->getMessage(), 0, 250), $requestId]);
             throw new \RuntimeException('Poster не скрыл блюдо: ' . $e->getMessage(), 0, $e);
         }
+        $this->changed();
     }
 
     /** «Снять стоп»: ends an active stop now; a not_cooking dish is shown on the register right away. */
@@ -142,6 +158,7 @@ final class DishStopService
         if (!$rows) throw new \InvalidArgumentException('Стоп уже закончился. Обновите страницу.');
         $this->db->query("UPDATE {$this->table()} SET until_ts=?, ended_by=? WHERE id=? AND until_ts>?", [$now, $actor, $holdId, $now]);
         if (($rows[0]['mode'] ?? '') === 'not_cooking') $this->restoreDue();
+        $this->changed();
     }
 
     /**
