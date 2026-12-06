@@ -1,0 +1,12 @@
+{
+  "enable_downloads": false,
+  "enable_cleanup": false,
+  "station": "https://nas.example:5001",
+  "user": "afisha-worker",
+  "owned_root": "/volume1/Downloads/Afisha",
+  "station_destination": "Downloads/Afisha",
+  "state_dir": "/volume1/afisha-private/state",
+  "catalog": "/volume1/afisha-private/approved.json",
+  "allowed_hosts": [],
+  "library_roots": ["/volume1/Movies","/volume1/Downloads"]
+}
