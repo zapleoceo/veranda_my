@@ -11,7 +11,7 @@ namespace App\Reservations;
  *   6 декабря, суббота
  *
  *   📅 Брони с сайта: 3 (12 гостей)
- *   • 13:00 — 2 гостя, терраса, стол 4
+ *   • 13:00 — 2 гостя, Терраса, стол 4
  *   • 19:00 — 6 гостей, стол 21 — день рождения
  *
  *   🎬 Вечером кино: «Дюна», 19:30        (only on a film day)
@@ -48,7 +48,7 @@ final class MorningDigest
             $lines[] = '📅 Брони с сайта: ' . count($bookings) . ' (' . self::guests($guests) . ')';
             foreach ($bookings as $b) {
                 $where = trim(implode(', ', array_filter([
-                    mb_strtolower(trim((string)($b['hall'] ?? ''))),
+                    trim((string)($b['hall'] ?? '')),
                     trim((string)($b['table'] ?? '')) !== '' ? 'стол ' . trim((string)$b['table']) : '',
                 ])));
                 $comment = self::cleanComment((string)($b['comment'] ?? ''));
