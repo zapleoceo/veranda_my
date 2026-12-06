@@ -7,7 +7,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit, unquote
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from zoneinfo import ZoneInfo
-from reviewed_torrent import MAG, resolve as resolve_torrent
+from reviewed_torrent import MAG, endpoint, resolve as resolve_torrent
 import telegram_report
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 PAGE = "https://veranda.my/ru/"
@@ -113,6 +113,37 @@ def select(catalog,film,hosts,torrent_enabled=False):
         try:return resolve_torrent(c,hosts,fetch)
         except (ValueError,OSError):return None
     return c,name
+class CatalogSearch:
+    """Query an explicitly configured distributor catalog for one public title."""
+    def __init__(self, config, get):
+        self.url=endpoint(config["search_url"],set(config["allowed_hosts"]))
+        self.get=get
+    def find(self,film,hosts):
+        title,year=film.rsplit("|",1)
+        try:
+            payload=json.loads(self.get(self.url,{"title":title,"year":year,"language":"ru"}))
+            rows=payload.get("releases") if isinstance(payload,dict) else None
+            if not isinstance(rows,list) or len(rows)>20:return None
+            eligible=[]
+            for c in rows:
+                if (not isinstance(c,dict) or not isinstance(c.get("title"),str) or
+                    type(c.get("year")) is not int or key(c["title"],c["year"])!=film or
+                    c.get("approved") is not True or "torrent" not in c or
+                    c.get("russian_dub") is not True or c.get("embedded_ads") is not False or
+                    type(c.get("bytes")) is not int or not 1_300_000_000<=c["bytes"]<=4_000_000_000):
+                    continue
+                if type(c.get("resolution")) is not int or c["resolution"] not in (480,576,720,1080,2160):
+                    continue
+                if not isinstance(c.get("torrent"),dict):
+                    continue
+                eligible.append(c)
+            if not eligible:return None
+            # Prefer verified higher resolution; do not guess between tied releases.
+            best=max(c["resolution"] for c in eligible)
+            return select([c for c in eligible if c["resolution"]==best],film,hosts,True)
+        except (OSError,ValueError,KeyError,TypeError):
+            return None
+
 def digest(path):
     with open(path,"rb",opener=lambda p,f:os.open(p,f|os.O_NOFOLLOW)) as f:
         return hashlib.file_digest(f,"sha256").hexdigest() if hasattr(hashlib,"file_digest") else hash_file(f)
@@ -165,13 +196,16 @@ def single_task(tasks,job,user,share):
         or (job["task"] and t.get("id")!=job["task"]) or not re.fullmatch(r'dbid_[0-9]+',str(t.get("id","")))):
         raise ValueError("station ownership mismatch; no action")
     return t
-def tick(db,now,shows,catalog,hosts,root,share,library,station,cleanup=False,torrent_enabled=False,reporter=None):
+def tick(db,now,shows,catalog,hosts,root,share,library,station,cleanup=False,torrent_enabled=False,reporter=None,catalog_search=None):
     init(db);out=[];week=monday(now).isoformat()
     if reporter:telegram_report.init(db)
     if now<cutoff(now):
         for film in sorted({k for when,k,_ in shows if now<when<cutoff(now) and monday(when)==monday(now)}):
             if db.execute("SELECT 1 FROM job WHERE film=? AND stage NOT IN ('purged')",(film,)).fetchone():continue
             got=select(catalog,film,hosts,torrent_enabled)
+            if (got is None and catalog_search and torrent_enabled and
+                not any(key(c["title"],c["year"])==film for c in catalog)):
+                got=catalog_search.find(film,hosts)
             if not got:out.append(("no-approved-source",film));continue
             c,name=got
             if media_present(library,c):out.append(("already-in-library",film));continue
@@ -255,6 +289,9 @@ def main():
     st=checked_root(conf["state_dir"])
     if root==st or root in st.parents:raise ValueError("state must be outside owned root")
     catalog=json.loads(Path(conf["catalog"]).read_text())
+    source=conf.get("catalog_search",{})
+    searcher=(CatalogSearch(source,fetch) if source.get("enabled") is True
+              and conf.get("enable_reviewed_torrents") is True else None)
     tg=conf.get("telegram_reporting",{})
     reporter=(telegram_report.Reporter(tg,os.environ["AFISHA_TELEGRAM_BOT_TOKEN"],fetch)
               if tg.get("enabled") is True and now<cutoff(now) else None)
@@ -267,7 +304,7 @@ def main():
         try:
             with contextlib.closing(sqlite3.connect(st/"afisha.sqlite")) as db:
                 print(json.dumps(tick(db,now,shows,catalog,set(conf["allowed_hosts"]),root,share,roots,station,
-                    conf.get("enable_cleanup") is True,conf.get("enable_reviewed_torrents") is True,reporter),ensure_ascii=False))
+                    conf.get("enable_cleanup") is True,conf.get("enable_reviewed_torrents") is True,reporter,searcher),ensure_ascii=False))
         finally:station.close()
 if __name__=="__main__":
     try:main()
