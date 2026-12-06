@@ -30,14 +30,19 @@ class Reporter:
         # This is intentionally NOT url, lookup_url, torrent_url or a derived link.
         # Explicitly reviewed public SOURCE PAGE, no auth, fragment or direct file.
         candidate=record.get("telegram_public_source")
-        if not isinstance(candidate,str) or len(candidate)>400:return None
-        if ("rutracker.org" in self.hosts and
-            re.fullmatch(r"https://rutracker[.]org/forum/viewtopic[.]php[?]t=[1-9][0-9]*",candidate)):
-            return candidate
+        if (not isinstance(candidate,str) or len(candidate)>400 or
+            not candidate.isascii() or re.search(r"[\x00-\x20\x7f]",candidate)):
+            return None
         try:
-            # Reserve this host for its public topic route. Never emit dl.php,
-            # authentication redirects, other queries, or normalized variants.
-            if urlsplit(candidate).hostname=="rutracker.org":return None
+            source=urlsplit(candidate)
+            if source.hostname=="rutracker.org":
+                # Only the canonical public topic, not a download/login route.
+                if (source.hostname in self.hosts and source.scheme=="https" and
+                    source.netloc==source.hostname and source.path=="/forum/viewtopic.php" and
+                    re.fullmatch(r"t=[1-9][0-9]*",source.query) and "#" not in candidate and
+                    source.geturl()==candidate):
+                    return candidate
+                return None
             url=endpoint(candidate,self.hosts)
         except ValueError:return None
         if re.search(r"\.(torrent|mp4|mkv|avi|mov|m4v)(/|$)",url,re.I):return None
