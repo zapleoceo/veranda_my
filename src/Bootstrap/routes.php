@@ -87,6 +87,16 @@ use Slim\Routing\RouteCollectorProxy;
 
 // Root: админ → /admin, гость → главная на языке браузера (/en/, /ru/, /vi/).
 $app->get('/', function ($req, $res) {
+    // The bot's Main Mini App (BotFather) points at the site root. A launch
+    // with a start parameter — t.me/<bot>?startapp=stoplist, order_<id> —
+    // belongs to the Mini App: hand it over. The browser keeps the
+    // #tgWebAppData fragment across the redirect, so Telegram's launch data
+    // (and the start parameter inside it) reach /order/ intact.
+    $start = (string)($req->getQueryParams()['tgWebAppStartParam'] ?? '');
+    if (preg_match('/^[A-Za-z0-9_-]{1,64}$/', $start)) {
+        return $res->withHeader('Location', '/order/?tgWebAppStartParam=' . $start)
+            ->withHeader('Cache-Control', 'no-store')->withStatus(302);
+    }
     if (!empty($_SESSION['user_email'])) {
         return $res->withHeader('Location', '/admin')->withStatus(302);
     }

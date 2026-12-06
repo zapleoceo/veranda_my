@@ -35,19 +35,19 @@ class TelegramAlertService
     ) {}
 
     /**
-     * The kitchen board: what is happening now, in plain words, one emoji.
-     * $ignores = ['items' => n, 'tx' => n]; $updatedAt — «Y-m-d H:i:s».
+     * The kitchen board, exactly in the layout the kitchen is used to
+     * (the owner asked to keep it). $ignores = ['items' => n, 'tx' => n].
      */
-    public static function statusText(\stdClass $m, string $updatedAt, array $ignores, int $autoClosed): string
+    public static function statusText(\stdClass $m, string $lastSync, array $ignores, int $autoClosed, string $srvTag = ''): string
     {
-        $ts = strtotime($updatedAt);
-        $time = $ts ? date('H:i', $ts) : $updatedAt;
-        return "🍳 <b>Кухня сейчас</b> · обновлено {$time}\n"
-            . "Открытых чеков: {$m->openChecksDisplay}\n"
-            . "Готовится: бар {$m->queueBar}, кухня {$m->queueKitchen}\n"
-            . "Дольше {$m->waitLimitMinutes} мин: бар {$m->overdueBar}, кухня {$m->overdueKitchen}\n"
-            . "Вовремя сегодня: бар {$m->onTimeBar}, кухня {$m->onTimeKitchen}\n"
-            . "Игноры сегодня: блюд {$ignores['items']}, чеков {$ignores['tx']}, закрыто автоматически {$autoClosed}";
+        return "Открыто чеков: {$m->openChecksDisplay}\n"
+            . "Лимит времени: {$m->waitLimitMinutes} мин\n"
+            . "В очереди: 🍸{$m->queueBar} / 🍔{$m->queueKitchen}\n"
+            . "Долгих блюд: 🍸{$m->overdueBar} / 🍔{$m->overdueKitchen}\n"
+            . "Время обновления: {$lastSync}\n"
+            . "Игноры: {$ignores['items']}|{$ignores['tx']} ⚙️ {$autoClosed}\n"
+            . "В тайминге: 🍸{$m->onTimeBar} / 🍔{$m->onTimeKitchen}"
+            . ($srvTag !== '' ? "\nSrv: {$srvTag}" : '');
     }
 
     public function run(): void
@@ -285,7 +285,7 @@ class TelegramAlertService
                 [$today]
             )->fetchColumn();
 
-            $statusText = self::statusText($m, (string)$lastSync, $ignores, $autoClosed);
+            $statusText = self::statusText($m, (string)$lastSync, $ignores, $autoClosed, trim((string) (php_uname('n') ?: '')));
 
             $prevId   = (int) $this->meta->get('telegram_status_msg_id', '0');
             $prevHash = (string) $this->meta->get('telegram_status_msg_hash', '');
