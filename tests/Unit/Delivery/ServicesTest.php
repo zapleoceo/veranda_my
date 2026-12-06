@@ -522,11 +522,11 @@ final class ServicesTest extends TestCase
         $this->assertCount(1, $sent);
         $lines = explode("\n", $sent[0]);
         $this->assertSame("🔔 <b>Новый заказ №{$placed->id}</b> · доставка", $lines[0], 'what happened and the number first');
-        $this->assertSame('Борщ × 2, Кальян × 1', $lines[1]);
-        $this->assertSame(number_format($placed->payableVnd(), 0, '.', ' ') . ' ₫, оплачен переводом', $lines[2]);
-        $this->assertSame('Как можно скорее', $lines[3]);
-        $this->assertSame('Адрес: ' . $placed->addressText, $lines[4]);
-        $this->assertStringContainsString('Tran Phu 99', $lines[4]);
+        $this->assertSame(['• Борщ × 2', '• Кальян × 1'], [$lines[1], $lines[2]], 'dishes one per line');
+        $this->assertSame(number_format($placed->payableVnd(), 0, '.', ' ') . ' ₫, оплачен переводом', $lines[3]);
+        $this->assertSame('Как можно скорее', $lines[4]);
+        $this->assertSame('Адрес: ' . $placed->addressText, $lines[5]);
+        $this->assertStringContainsString('Tran Phu 99', $lines[5]);
         $this->assertSame(1, preg_match_all('/[\x{1F300}-\x{1FAFF}\x{2600}-\x{27BF}]/u', $sent[0]), 'one emoji, at the start');
         foreach (['Дима', 'Poster', 'Mini App', (string)$placed->incomingOrderId] as $noise) {
             $this->assertStringNotContainsString($noise, $sent[0], 'no guest name, ids or technical words');
@@ -537,6 +537,18 @@ final class ServicesTest extends TestCase
         (new StageNotifier($this->orders, $this->bot, null, '', static function (): void { throw new \RuntimeException('telegram down'); }))
             ->placed($placed, 'Дима Z', ['Борщ']);
         $this->assertSame([$before[0] + 1, $before[1] + 1], [count($this->bot->staff), count($this->bot->guest)]);
+    }
+
+    public function test_group_notice_names_whose_deposit_and_keeps_the_russian_name(): void
+    {
+        $this->dir->clients[1043] = Fakes::posterClient(1043, extra: ['ewallet' => '60000000']);
+        $this->links->link(5, 1043);
+        $o = $this->place(['mode' => 'pickup', 'pay' => 'wallet']);
+        $text = StageNotifier::announcement($o, ['Креветка темпура/Tempura shrimp × 1', 'Сет Брускетт/ Bruschetta set × 1', 'Tom yum × 2 (острее)'], 'Анна');
+        $lines = explode("\n", $text);
+        $this->assertSame("🔔 <b>Новый заказ №{$o->id}</b> · самовывоз", $lines[0]);
+        $this->assertSame(['• Креветка темпура × 1', '• Сет Брускетт × 1', '• Tom yum × 2 (острее)'], array_slice($lines, 1, 3));
+        $this->assertStringEndsWith(', списать с депозита: Анна', $lines[4]);
     }
 
     public function test_group_notice_wording_for_pickup_and_cash(): void
