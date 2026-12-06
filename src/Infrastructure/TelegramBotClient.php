@@ -124,6 +124,8 @@ class TelegramBotClient
             'message_id' => $messageId,
             'text'       => $text,
             'parse_mode' => 'HTML',
+            // The board links its server name; no preview card under it.
+            'link_preview_options' => '{"is_disabled":true}',
         ];
         if ($keyboard) {
             $params['reply_markup'] = json_encode(['inline_keyboard' => $keyboard], JSON_UNESCAPED_UNICODE);

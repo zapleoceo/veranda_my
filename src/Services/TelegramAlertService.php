@@ -45,9 +45,11 @@ class TelegramAlertService
     {
         $ts = strtotime($lastSync);
         $when = $ts ? date('d.m H:i', $ts) : $lastSync;
-        // Host name only, no domain: keeps the line on one phone row and
-        // Telegram does not turn it into a link.
-        $srvTag = explode('.', trim($srvTag), 2)[0];
+        // Short name shown, full host behind it: one phone row, still a link.
+        $host = trim($srvTag);
+        $short = explode('.', $host, 2)[0];
+        $srvTag = $host === '' ? '' : '<a href="https://' . htmlspecialchars($host, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '">'
+            . htmlspecialchars($short, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</a>';
         return "Открыто чеков: {$m->openChecksDisplay}\n"
             . "Лимит времени: {$m->waitLimitMinutes} мин\n"
             . "В очереди: 🍸{$m->queueBar} / 🍔{$m->queueKitchen}\n"

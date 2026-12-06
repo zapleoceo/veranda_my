@@ -22,7 +22,7 @@ final class KitchenBoardTextTest extends TestCase
             . "Долгих блюд: 🍸0 / 🍔3\n"
             . "Игноры: 🍸2|🍔0 🤖17\n"
             . "В тайминге: 🍸135 / 🍔98\n"
-            . "🖥 sa133cb80 06.12 18:40",
+            . "🖥 <a href=\"https://sa133cb80.myhosting.works\">sa133cb80</a> 06.12 18:40",
             TelegramAlertService::statusText($m, "2026-12-06 18:40:02", [2, 0], 17, "sa133cb80.myhosting.works")
         );
     }
