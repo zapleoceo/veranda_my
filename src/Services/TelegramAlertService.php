@@ -35,19 +35,23 @@ class TelegramAlertService
     ) {}
 
     /**
-     * The kitchen board, exactly in the layout the kitchen is used to
-     * (the owner asked to keep it). $ignores = ['items' => n, 'tx' => n].
+     * The kitchen board in the owner's layout (2026-12-06):
+     *   Игноры: 🍸 bar | 🍔 kitchen dishes ignored today, 🤖 closed automatically;
+     *   last line — 🖥 server and when Poster was last synced.
+     *
+     * @param array{0:int,1:int} $ignored [bar, kitchen] dishes ignored today
      */
-    public static function statusText(\stdClass $m, string $lastSync, array $ignores, int $autoClosed, string $srvTag = ''): string
+    public static function statusText(\stdClass $m, string $lastSync, array $ignored, int $autoClosed, string $srvTag = ''): string
     {
+        $ts = strtotime($lastSync);
+        $when = $ts ? date('d.m H:i', $ts) : $lastSync;
         return "Открыто чеков: {$m->openChecksDisplay}\n"
             . "Лимит времени: {$m->waitLimitMinutes} мин\n"
             . "В очереди: 🍸{$m->queueBar} / 🍔{$m->queueKitchen}\n"
             . "Долгих блюд: 🍸{$m->overdueBar} / 🍔{$m->overdueKitchen}\n"
-            . "Время обновления: {$lastSync}\n"
-            . "Игноры: {$ignores['items']}|{$ignores['tx']} ⚙️ {$autoClosed}\n"
-            . "В тайминге: 🍸{$m->onTimeBar} / 🍔{$m->onTimeKitchen}"
-            . ($srvTag !== '' ? "\nSrv: {$srvTag}" : '');
+            . "Игноры: 🍸{$ignored[0]}|🍔{$ignored[1]} 🤖{$autoClosed}\n"
+            . "В тайминге: 🍸{$m->onTimeBar} / 🍔{$m->onTimeKitchen}\n"
+            . '🖥 ' . ($srvTag !== '' ? $srvTag . ' ' : '') . $when;
     }
 
     /**
@@ -292,10 +296,14 @@ class TelegramAlertService
             // date('Y-m-d') here is the right "today" for the manager.
             $today      = date('Y-m-d');
             $tomorrow   = date('Y-m-d', strtotime('+1 day'));
-            $ignores    = \App\Actions\IgnoreLog::countBetween(
-                $this->db,
-                $today    . ' 00:00:00',
-                $tomorrow . ' 00:00:00'
+            // Dishes the kitchen pressed «Игнор» on today, by station.
+            $ignored    = $this->_countByStation(
+                "SELECT ks.station, COUNT(DISTINCT l.target_id) AS cnt
+                 FROM {$this->db->t('kitchen_ignore_log')} l
+                 JOIN {$this->db->t('kitchen_stats')} ks ON ks.id = l.target_id
+                 WHERE l.kind = 'item' AND l.created_at >= ? AND l.created_at < ?
+                 GROUP BY ks.station",
+                [$today . ' 00:00:00', $tomorrow . ' 00:00:00']
             );
 
             // Auto-closed dishes today: items that the kitchen NEVER pressed
@@ -314,7 +322,7 @@ class TelegramAlertService
                 [$today]
             )->fetchColumn();
 
-            $statusText = self::statusText($m, (string)$lastSync, $ignores, $autoClosed, trim((string) (php_uname('n') ?: '')));
+            $statusText = self::statusText($m, (string)$lastSync, $ignored, $autoClosed, trim((string) (php_uname('n') ?: '')));
             // Kept so a stop placed between ticks can redraw the board at once (KitchenBoardStops).
             $this->meta->set('telegram_status_base', $statusText);
             try {
