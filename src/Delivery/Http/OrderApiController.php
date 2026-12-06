@@ -39,6 +39,7 @@ final class OrderApiController
         private readonly ?\App\Delivery\Services\LocationService $locations = null,
         private readonly ?\App\Delivery\Services\PaymentConfirmationService $confirmations = null,
         private readonly ?\App\Delivery\Services\OrderIntake $intake = null,
+        private readonly ?\App\Delivery\Services\DishStopService $dishStops = null,
     ) {}
 
     /** GET /order/api/session — who am I, my guest card, page settings. */
@@ -58,8 +59,15 @@ final class OrderApiController
                 // Orders on or off (cash shift, from 10:00, staff pause); a guest who
                 // opens the app while off is counted as missed for the staff group.
                 'intake'   => $this->intakeFor($user->id),
+                'can_manage_delivery' => $this->managerLink($user->username),
             ];
         });
+    }
+
+    private function managerLink(string $username): bool
+    {
+        try { return $this->dishStops?->canTelegram($username) ?? false; }
+        catch (\Throwable) { return false; } // Optional link must never break guest login.
     }
 
     private function intakeFor(int $tgUserId): ?array

@@ -745,6 +745,9 @@ return [
             $c->get(\App\Delivery\Infrastructure\StaffNotifySettings::class),
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken(),
         ),
+    \App\Delivery\Services\DishStopService::class => fn($c) => new \App\Delivery\Services\DishStopService($c->get(Database::class)),
+    \App\Delivery\Http\DishStopController::class => fn($c) => new \App\Delivery\Http\DishStopController(
+        $c->get(\App\Delivery\Services\DishStopService::class), $c->get(\App\Delivery\Services\GuestMenuService::class), $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)),
     \App\Delivery\Services\GuestMenuService::class => fn($c) =>
         new \App\Delivery\Services\GuestMenuService(
             new \App\Order\Services\CachingMenuProvider(
@@ -757,6 +760,7 @@ return [
             $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
             // Sections, categories and dishes as the site menu (/links/menu) shows them.
             $c->get(\App\Delivery\Contracts\SiteMenuLayoutInterface::class),
+            $c->get(\App\Delivery\Services\DishStopService::class),
         ),
     \App\Delivery\Contracts\SiteMenuLayoutInterface::class => fn($c) =>
         new \App\Delivery\Repositories\MysqlSiteMenuLayout(fn() => $c->get(Database::class)),
@@ -852,6 +856,7 @@ return [
             $c->get(\App\Delivery\Services\LocationService::class),
             $c->get(\App\Delivery\Services\PaymentConfirmationService::class),
             $c->get(\App\Delivery\Services\OrderIntake::class),
+            $c->get(\App\Delivery\Services\DishStopService::class),
         ),
     \App\Delivery\Services\PaymentConfirmationService::class => fn($c) =>
         new \App\Delivery\Services\PaymentConfirmationService(

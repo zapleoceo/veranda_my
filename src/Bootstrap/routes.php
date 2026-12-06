@@ -337,6 +337,12 @@ $app->group('/payday3', function (RouteCollectorProxy $g) {
     ->add(RequirePermission::for('payday'))
     ->add(AuthMiddleware::class);
 
+// Delivery settings live in the browser; authentication and explicit intake grants are independent.
+$app->group('/delivery-manager', function (RouteCollectorProxy $g) {
+    $g->get('[/]', [\App\Delivery\Http\DishStopController::class,'page']);
+    $g->post('/stops', [\App\Delivery\Http\DishStopController::class,'save'])->add(NewOrderCsrfMiddleware::class);
+})->add(AuthMiddleware::class);
+
 // /neworder — Manager Order. Session authentication and the separately
 // assigned neworder permission cover the page and every API endpoint.
 // Mutations additionally retain CSRF and Origin protection.
