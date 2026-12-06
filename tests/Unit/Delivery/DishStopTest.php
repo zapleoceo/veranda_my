@@ -130,6 +130,22 @@ final class DishStopTest extends TestCase
         self::assertSame(['restored'=>1,'failed'=>0],$s->restoreDue(), 'and shown again in case the hide half-applied');
     }
 
+    public function testKitchenBoardIsRedrawnOnPlaceAndLiftButNotOnARetry(): void
+    {
+        $db=new FakeHoldsDb(); $pos=new FakeRegister(); $n=0;
+        $s=new DishStopService($db,$pos,function () use (&$n): void { $n++; });
+        $s->add(301,'Борщ','@a','courier',30,'r',self::KEY);
+        $s->add(301,'Борщ','@a','courier',30,'r',self::KEY);            // retry of the same form
+        $s->add(302,'Суп','@a','not_cooking',30,'r',self::key(2));
+        self::assertSame(2,$n);
+        $s->end(1,'@b');
+        self::assertSame(3,$n);
+        self::assertSame(['Суп'],array_column($s->activeList(),'dish_name'));
+        $boom=new DishStopService($db,$pos,static function (): void { throw new \RuntimeException('telegram down'); });
+        $boom->add(303,'Чай','@a','courier',30,'r',self::key(3));          // a dead board never fails the stop
+        self::assertCount(2,$boom->activeList());
+    }
+
     public function testMissingTableMeansNoStops(): void
     {
         $db=new FakeHoldsDb(); $db->missing=true;

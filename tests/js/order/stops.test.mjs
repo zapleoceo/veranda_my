@@ -56,7 +56,7 @@ test('a link without the staff right explains itself and shows no data', async (
     assert.ok(!calls.some(([, url]) => url.endsWith('/stops')), 'no stop data requested');
 });
 
-test('stop in two taps with defaults, take back in one', async () => {
+test('stop only after explicit mode, time and reason; take back in one tap', async () => {
     startParam = 'stoplist';
     const calls = await boot({ staff: true });
     const screen = document.getElementById('screen');
@@ -69,18 +69,38 @@ test('stop in two taps with defaults, take back in one', async () => {
     const hit = screen.querySelector('[data-dish="301"]');
     assert.ok(hit, 'search finds the dish');
     assert.ok(screen.querySelector('[data-dish="302"]') === null, 'only matches');
-    hit.click();                                                        // tap 1
-    const save = document.querySelector('#scrim [data-act="save"]');
-    assert.match(save.textContent, /Поставить на стоп до/);
-    const modes = [...document.querySelectorAll('#scrim [data-mode]')].map((b) => b.textContent);
+    hit.click();
+    const sheet = () => document.querySelector('#scrim .sheet');
+    const save = () => sheet().querySelector('[data-act="save"]');
+    const posts = () => calls.filter(([m, url]) => m === 'POST' && url.endsWith('/stops'));
+    const modes = [...sheet().querySelectorAll('[data-mode]')].map((b) => b.textContent);
     assert.deepEqual(modes, ['Не готовим', 'Не доставляем'], 'the two stops say what they stop');
-    save.click();                                                       // tap 2
-    await until(() => calls.some(([m, url]) => m === 'POST' && url.endsWith('/stops')));
-    const [, , body] = calls.find(([m, url]) => m === 'POST' && url.endsWith('/stops'));
+    assert.equal(sheet().querySelectorAll('[aria-pressed="true"]').length, 0, 'nothing is chosen for the manager');
+    assert.ok(save().disabled, 'save waits for explicit choices');
+    assert.match(save().textContent, /Выберите режим, срок, причину/);
+
+    // A stray tap on the button changes nothing in Poster.
+    save().click();
+    await sleep(50);
+    assert.equal(posts().length, 0, 'a random click does not stop the dish');
+
+    sheet().querySelector('[data-mode="not_cooking"]').click();
+    sheet().querySelector('[data-min="60"]').click();
+    assert.ok(save().disabled, 'still no reason');
+    sheet().querySelector('[data-reason="Закончилось"]').click();       // a preset, picked by hand
+    const own = sheet().querySelector('#stopReason');
+    own.value = 'нет свёклы';                                              // own words replace it
+    own.dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.equal(sheet().querySelector('[data-reason="Закончилось"]').getAttribute('aria-pressed'), 'false');
+    assert.ok(!save().disabled);
+    assert.match(save().textContent, /Поставить на стоп до/);
+    save().click();
+    await until(() => posts().length === 1);
+    const [, , body] = posts()[0];
     assert.equal(body.dish_id, 301);
     assert.equal(body.mode, 'not_cooking');
-    assert.equal(body.minutes, 240);
-    assert.equal(body.reason, 'Закончилось');
+    assert.equal(body.minutes, 60);
+    assert.equal(body.reason, 'нет свёклы', 'the reason the manager chose, not a default');
     assert.match(body.key, /^[a-f0-9]{32}$/);
     await until(() => screen.querySelector('[data-end="6"]'));
 

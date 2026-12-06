@@ -752,6 +752,18 @@ return [
             $c->get(PosterApiProviderInterface::class),
             $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class)->spotId(),
         ),
+        // A placed or lifted stop shows on the kitchen board at once.
+        static function () use ($c): void {
+            $token = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken();
+            $chat  = trim((string) Config::get('TELEGRAM_CHAT_ID', ''));
+            if ($token === '' || $chat === '') return;
+            (new \App\Services\KitchenBoardStops(
+                $c->get(Database::class),
+                new \App\Repositories\MetaRepository($c->get(Database::class)),
+                new \App\Infrastructure\TelegramBotClient($token, new \App\Infrastructure\HttpClient(timeoutSeconds: 6), $chat),
+                \App\Services\TelegramAlertService::stoplistKeyboard($c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botUsername()),
+            ))->refresh();
+        },
     ),
     \App\Delivery\Http\DishStopController::class => fn($c) => new \App\Delivery\Http\DishStopController(
         $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)),

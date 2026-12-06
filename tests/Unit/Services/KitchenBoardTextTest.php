@@ -28,6 +28,17 @@ final class KitchenBoardTextTest extends TestCase
         );
     }
 
+    public function test_stop_list_is_listed_under_the_board(): void
+    {
+        $now = strtotime('2026-12-06 18:00:00 +07:00');
+        $text = TelegramAlertService::withStops("Открыто чеков: 1", [
+            ['dish_name' => 'Стейк <лосося>', 'mode' => 'not_cooking', 'until_ts' => strtotime('2026-12-06 20:25:00 +07:00')],
+            ['dish_name' => 'Том ям', 'mode' => 'courier', 'until_ts' => strtotime('2026-12-07 11:00:00 +07:00')],
+        ], $now);
+        $this->assertSame("Открыто чеков: 1\n\nСтоп-лист:\n⛔ Стейк &lt;лосося&gt; — не готовим до 20:25\n⛔ Том ям — не доставляем до 07.12 11:00", $text);
+        $this->assertSame('Открыто чеков: 1', TelegramAlertService::withStops('Открыто чеков: 1', [], $now), 'no stops — no block');
+    }
+
     public function test_stoplist_button_opens_the_mini_app_screen(): void
     {
         $this->assertSame('https://t.me/VerandamyBot?startapp=stoplist', DishStopController::link('VerandamyBot'));
