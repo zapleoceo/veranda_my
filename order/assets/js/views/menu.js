@@ -67,7 +67,8 @@ export function renderMenu(root, ctx) {
         ? (s.restaurant || 'Veranda')
         : (addr ? addr.line : c.newAddress ? c.newAddress.address : t('addAddress'));
 
-    const products = store.menu.products || [];
+    const stops = new Set(c.mode === 'pickup' ? [] : (store.menu.delivery_stop_ids || []).map(Number));
+    const products = (store.menu.products || []).filter(p => !stops.has(Number(p.id)));
     // Categories as the site menu has them; sections (Кухня, Бар) when given.
     const cats = (store.menu.categories || []).filter((cat) => products.some((p) => Number(p.category_id) === Number(cat.id)));
     const catName = (cat) => cat.names?.[lang()] || dishName(cat.name || '', lang());
@@ -95,6 +96,7 @@ export function renderMenu(root, ctx) {
 
     root.innerHTML = `
         <div class="menu-top" id="menuTop">
+            ${store.session?.can_manage_delivery ? '<details class="staff-nav"><summary aria-label="Меню менеджера">☰ Управление</summary><nav><a data-ext href="/delivery-manager/">Настройки доставки</a><a data-ext href="/delivery-manager/#set">Стоп-лист</a><a data-ext href="/delivery-manager/#log">Журнал</a></nav></details>' : ''}
             <div class="top-row">
                 <button class="mode-pill" type="button" data-act="mode">
                     <span class="t"><b>${esc(c.mode === 'pickup' ? t('pickup') : t('delivery'))}</b><span>${esc(modeSub)}</span></span>${icon.chevD}
