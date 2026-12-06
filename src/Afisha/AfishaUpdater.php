@@ -253,9 +253,7 @@ TXT;
             return '';
         }
 
-        return "
-
-🎬 " . self::esc($mention) . ' — в афише кино, скачай фильм: ' . self::esc(implode(', ', $films));
+        return "\n\nСкачать фильм: " . self::esc(implode(', ', $films)) . ' — ' . self::esc($mention);
     }
 
     /**

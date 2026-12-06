@@ -96,7 +96,7 @@ export function renderMenu(root, ctx) {
 
     root.innerHTML = `
         <div class="menu-top" id="menuTop">
-            ${store.session?.can_manage_delivery ? '<details class="staff-nav"><summary aria-label="Меню менеджера">☰ Управление</summary><nav><a data-ext href="/delivery-manager/">Настройки доставки</a><a data-ext href="/delivery-manager/#set">Стоп-лист</a><a data-ext href="/delivery-manager/#log">Журнал</a></nav></details>' : ''}
+            ${store.session?.can_manage_delivery ? `<button class="staff-link" type="button" data-go="stops">Стоп-лист${(store.menu.delivery_stop_ids || []).length ? ` <span class="num">${(store.menu.delivery_stop_ids || []).length}</span>` : ''}</button>` : ''}
             <div class="top-row">
                 <button class="mode-pill" type="button" data-act="mode">
                     <span class="t"><b>${esc(c.mode === 'pickup' ? t('pickup') : t('delivery'))}</b><span>${esc(modeSub)}</span></span>${icon.chevD}

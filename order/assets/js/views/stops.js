@@ -1,0 +1,194 @@
+// Staff «Стоп-лист»: what is off right now (one tap «Снять»), search a dish
+// and stop it in two taps (sensible defaults for mode, time and reason),
+// and a short log. Opened from the kitchen group (startapp=stoplist) or
+// the menu; the server only answers staff with the right in /admin/access.
+
+'use strict';
+
+import { store } from '../core/store.js';
+import { api } from '../core/api.js';
+import { esc } from '../core/format.js';
+import { openSheet, closeSheet, icon } from '../core/ui.js';
+import { errorText } from '../core/i18n.js';
+import { tg } from '../core/tg.js';
+
+const DURATIONS = [[30, '30 мин'], [60, '1 ч'], [120, '2 ч'], [240, '4 ч'], [480, '8 ч'], [1440, 'Сутки']];
+const DEFAULT_MIN = 240;
+const REASONS = ['Закончилось', 'Нет продукта', 'Не успеваем', 'Не для доставки'];
+const MODE = {
+    not_cooking: { label: 'Не готовим', hint: 'Скрыть в кассе Poster и в приложении', pill: 'bad' },
+    courier:     { label: 'Только доставка', hint: 'Убрать из доставки, в зале и на вынос продаём', pill: 'warn' },
+};
+
+let data = null;      // {pos, active, log}
+let query = '';
+let showAllLog = false;
+
+const tz = { timeZone: 'Asia/Ho_Chi_Minh' };
+const dayKey = (d) => d.toLocaleDateString('ru-RU', tz);
+function when(ts) {
+    const d = new Date(ts * 1000);
+    const time = d.toLocaleTimeString('ru-RU', { ...tz, hour: '2-digit', minute: '2-digit' });
+    const now = new Date();
+    if (dayKey(d) === dayKey(now)) return time;
+    if (dayKey(d) === dayKey(new Date(now.getTime() + 864e5))) return 'завтра ' + time;
+    return d.toLocaleDateString('ru-RU', { ...tz, day: '2-digit', month: '2-digit' }) + ' ' + time;
+}
+const key = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+
+async function load(ctx) {
+    try {
+        data = await api.stops();
+    } catch (e) {
+        data = { error: e.code === 'forbidden' ? 'forbidden' : (e.text || errorText(e.code)) };
+    }
+    if (ctx.current() === 'stops') ctx.rerender();
+}
+
+export function renderStops(root, ctx) {
+    tg.mainButton(null);
+    if (!data) {
+        root.innerHTML = `<h1 class="pad-top">Стоп-лист</h1>${'<div class="sk sk-line"></div>'.repeat(3)}`;
+        load(ctx);
+        return null;
+    }
+    if (data.error) {
+        root.innerHTML = `<h1 class="pad-top">Стоп-лист</h1><div class="empty">${data.error === 'forbidden'
+            ? '<b>Только для сотрудников</b><span>Попросите админа выдать право «Стоп-лист» в /admin/access и указать ваш Telegram-ник.</span>'
+            : `<span>${esc(data.error)}</span><button class="btn sm" type="button" data-act="reload">Повторить</button>`}</div>`;
+        return null;
+    }
+    const stopped = new Set(data.active.map((s) => Number(s.dish_id)));
+    root.innerHTML = `
+        <h1 class="pad-top">Стоп-лист</h1>
+        <label class="search stops-search">${icon.search}<input id="stopQ" type="search" enterkeyhint="search" autocomplete="off"
+            placeholder="Найти блюдо" value="${esc(query)}"></label>
+        <div id="stopResults">${results(stopped)}</div>
+        <div class="eyebrow pad-x stops-h">Сейчас на стопе${data.active.length ? ` · ${data.active.length}` : ''}</div>
+        ${data.active.length ? `<div class="group">${data.active.map(activeRow).join('')}</div>`
+            : '<div class="group"><div class="stop-empty muted">Всё в продаже</div></div>'}
+        ${data.log.length ? `<div class="eyebrow pad-x stops-h">Журнал</div><div class="group">${
+            (showAllLog ? data.log : data.log.slice(0, 8)).map(logRow).join('')}${
+            !showAllLog && data.log.length > 8 ? '<button class="rowbtn more-log" type="button" data-act="more">Показать ещё</button>' : ''}</div>` : ''}
+        <p class="muted small stops-foot">«Не готовим» сам вернёт блюдо в кассу, когда выйдет срок.</p>`;
+    return null;
+}
+
+function results(stopped) {
+    const q = query.trim().toLowerCase();
+    if (!q) return '';
+    const hits = (store.menu?.products || [])
+        .filter((p) => (p.display || p.name).toLowerCase().includes(q))
+        .slice(0, 25);
+    if (!hits.length) return '<div class="group"><div class="stop-empty muted">Ничего не нашлось</div></div>';
+    return `<div class="group">${hits.map((p) => {
+        const name = p.display || p.name;
+        const off = stopped.has(Number(p.id));
+        return `<button class="rowbtn" type="button" data-dish="${Number(p.id)}"${off ? ' disabled' : ''}>
+            <span class="v"><b>${esc(name)}</b>${off ? '<span>Уже на стопе</span>' : ''}</span>${off ? '' : '<span class="stop-add">На стоп</span>'}</button>`;
+    }).join('')}</div>`;
+}
+
+function activeRow(s) {
+    const m = MODE[s.mode] || MODE.courier;
+    return `<div class="stop-row">
+        <div class="v"><b>${esc(s.dish)}</b>
+            <span><span class="pill ${m.pill}">${esc(m.label)}</span> до ${esc(when(s.until))}</span>
+            <span class="muted">${esc(s.reason)} · ${esc(s.actor)}</span></div>
+        <button class="btn sm" type="button" data-end="${Number(s.id)}">Снять</button></div>`;
+}
+
+function logRow(s) {
+    const m = MODE[s.mode] || MODE.courier;
+    const back = s.mode === 'not_cooking' && !s.restored ? ' · возвращаем в кассу' : '';
+    return `<div class="stop-row log">
+        <div class="v"><b>${esc(s.dish)}</b>
+            <span class="muted">${esc(m.label)}, ${esc(when(s.from))}–${esc(when(s.until))}${s.ended_by ? ' · снял ' + esc(s.ended_by) : ''}${back}</span>
+            <span class="muted">${esc(s.reason)} · ${esc(s.actor)}</span>
+            ${s.error ? `<span class="stop-err">Poster: ${esc(s.error)}</span>` : ''}</div></div>`;
+}
+
+export function onStopsInput(e, root) {
+    if (e.target.id !== 'stopQ') return;
+    query = e.target.value;
+    root.querySelector('#stopResults').innerHTML = results(new Set(data.active.map((s) => Number(s.dish_id))));
+}
+
+export function onStopsClick(e, root, ctx) {
+    if (e.target.closest('[data-act="reload"]')) { data = null; ctx.rerender(); return; }
+    if (e.target.closest('[data-act="more"]')) { showAllLog = true; ctx.rerender(); return; }
+    const end = e.target.closest('[data-end]');
+    if (end) { endStop(end, ctx); return; }
+    const dish = e.target.closest('[data-dish]');
+    if (dish && !dish.disabled) openStopSheet(Number(dish.dataset.dish), ctx);
+}
+
+async function endStop(btn, ctx) {
+    const s = data.active.find((x) => x.id === Number(btn.dataset.end));
+    btn.disabled = true; btn.classList.add('loading');
+    try {
+        await api.endStop(btn.dataset.end);
+        tg.haptic('success');
+        ctx.toast(`${s ? s.dish : 'Блюдо'} снова в продаже`);
+        refresh(ctx);
+    } catch (e) {
+        btn.disabled = false; btn.classList.remove('loading');
+        ctx.toast(e.text || errorText(e.code), 'bad');
+    }
+}
+
+function refresh(ctx) {
+    load(ctx);
+    // The guest menu hides stopped dishes from the fresh stop ids.
+    ctx.reloadMenu?.().catch(() => {});
+}
+
+function openStopSheet(id, ctx) {
+    const p = store.product(id);
+    if (!p) return;
+    const name = p.display || p.name;
+    const st = { mode: data.pos ? 'not_cooking' : 'courier', minutes: DEFAULT_MIN, reason: REASONS[0], requestKey: key() };
+    const until = () => when(Math.floor(Date.now() / 1000) + st.minutes * 60);
+    const seg = (items, cur, attr, cls = '') => `<div class="seg ${cls}">${items.map(([v, l]) =>
+        `<button type="button" ${attr}="${esc(v)}" aria-pressed="${String(v) === String(cur)}">${esc(l)}</button>`).join('')}</div>`;
+    const draw = () => `
+        <h2>${esc(name)}</h2>
+        <div class="field"><label>Что делаем</label>
+            ${seg(Object.entries(MODE).filter(([k]) => data.pos || k === 'courier').map(([k, m]) => [k, m.label]), st.mode, 'data-mode')}
+            <span class="muted small">${esc(MODE[st.mode].hint)}</span></div>
+        <div class="field"><label>На сколько</label>${seg(DURATIONS, st.minutes, 'data-min', 'cols3')}</div>
+        <div class="field"><label>Причина</label>${seg(REASONS.map((r) => [r, r]), REASONS.includes(st.reason) ? st.reason : '', 'data-reason', 'cols2')}
+            <input id="stopReason" maxlength="500" placeholder="Или напишите свою" value="${REASONS.includes(st.reason) ? '' : esc(st.reason)}"></div>
+        <button class="btn primary block" type="button" data-act="save">Поставить на стоп до ${esc(until())}</button>`;
+    const sheet = openSheet(draw(), { label: 'Поставить на стоп' });
+    sheet.classList.add('stop-sheet');
+    const redraw = () => { const v = sheet.querySelector('#stopReason')?.value; sheet.innerHTML = draw(); if (v && !REASONS.includes(st.reason)) sheet.querySelector('#stopReason').value = v; };
+    sheet.addEventListener('input', (e) => {
+        if (e.target.id !== 'stopReason') return;
+        st.reason = e.target.value.trim() || REASONS[0];
+        sheet.querySelectorAll('[data-reason]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.reason === st.reason)));
+    });
+    sheet.addEventListener('click', async (e) => {
+        const b = e.target.closest('button');
+        if (!b) return;
+        if (b.dataset.mode) { st.mode = b.dataset.mode; redraw(); return; }
+        if (b.dataset.min) { st.minutes = Number(b.dataset.min); redraw(); return; }
+        if (b.dataset.reason) { st.reason = b.dataset.reason; redraw(); return; }
+        if (b.dataset.act !== 'save') return;
+        b.disabled = true; b.classList.add('loading');
+        try {
+            await api.addStop({ dish_id: id, mode: st.mode, minutes: st.minutes, reason: st.reason, key: st.requestKey });
+            tg.haptic('success');
+            closeSheet();
+            query = '';
+            ctx.toast(`${name}: ${MODE[st.mode].label.toLowerCase()} до ${until()}`);
+            refresh(ctx);
+        } catch (err) {
+            b.disabled = false; b.classList.remove('loading');
+            ctx.toast(err.text || errorText(err.code), 'bad');
+        }
+    });
+}
+
+/** Tests only. */
+export function _reset() { data = null; query = ''; showAllLog = false; }

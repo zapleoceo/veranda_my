@@ -9,7 +9,7 @@ use App\Infrastructure\Database;
 use PDOException;
 
 /**
- * Timed dish stops from /delivery-manager.
+ * Timed dish stops from the staff screen of the Mini App («Стоп-лист»).
  *
  *   courier     — only the courier menu of the Mini App drops the dish; Poster untouched.
  *   not_cooking — the dish is hidden on the Poster register (and so everywhere),
@@ -33,7 +33,7 @@ final class DishStopService
     {
         if (trim((string)($row['telegram_username'] ?? '')) === '') return false;
         $p = json_decode((string)($row['permissions_json'] ?? ''), true);
-        return is_array($p) && (!empty($p['admin']) || !empty($p['telegram_ack']) || !empty($p['exclude_toggle']));
+        return is_array($p) && (!empty($p['admin']) || !empty($p['stoplist']) || !empty($p['telegram_ack']) || !empty($p['exclude_toggle']));
     }
 
     public function canTelegram(string $username): bool
@@ -42,14 +42,6 @@ final class DishStopService
         if ($username === '') return false;
         $t = $this->db->t('users');
         $row = $this->db->query("SELECT telegram_username,permissions_json FROM {$t} WHERE telegram_username=? LIMIT 1", [$username])->fetch();
-        return is_array($row) && self::allowed($row);
-    }
-
-    public function canBrowser(string $email): bool
-    {
-        if (trim($email) === '') return false;
-        $t = $this->db->t('users');
-        $row = $this->db->query("SELECT telegram_username,permissions_json FROM {$t} WHERE email=? LIMIT 1", [$email])->fetch();
         return is_array($row) && self::allowed($row);
     }
 
@@ -102,7 +94,7 @@ final class DishStopService
 
     public function history(): array
     {
-        return $this->read('id, dish_name, actor, reason, started_ts, until_ts, mode, ended_by, restored_ts, restore_error', 'ORDER BY id DESC LIMIT 70', []);
+        return $this->read('id, dish_id, dish_name, actor, reason, started_ts, until_ts, mode, ended_by, restored_ts, restore_error', 'ORDER BY id DESC LIMIT 70', []);
     }
 
     /**

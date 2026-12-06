@@ -32,23 +32,27 @@ final class StageNotifier
     ) {}
 
     /**
-     * The short group notice, as the restaurant's other order bot words it.
-     * No guest name, phone or address: staff open them in Poster.
+     * The group notice: what happened and the number first, then only what
+     * staff act on — dishes, sum and payment, time, address or pickup.
+     * One emoji, no ids or technical words; no guest name or phone.
+     *
+     * @param string[] $labels «Борщ × 2 (без лука)»
      */
-    public static function announcement(GuestOrder $o): string
+    public static function announcement(GuestOrder $o, array $labels = []): string
     {
-        $how = $o->mode === GuestOrder::MODE_DELIVERY ? '🛵 Доставка' : '🏃 Самовывоз';
+        $delivery = $o->mode === GuestOrder::MODE_DELIVERY;
         $pay = match (true) {
-            $o->payMethod === GuestOrder::PAY_QR      => '✅ Оплачен QR-переводом',
-            $o->payMethod === GuestOrder::PAY_DEPOSIT => '💳 С депозита гостя',
-            $o->mode === GuestOrder::MODE_DELIVERY    => '💵 Наличными курьеру',
-            default                                   => '💵 Оплата на кассе',
+            $o->payMethod === GuestOrder::PAY_QR      => 'оплачен переводом',
+            $o->payMethod === GuestOrder::PAY_DEPOSIT => 'списать с депозита гостя',
+            $delivery                                 => 'наличными курьеру',
+            default                                   => 'оплата на кассе',
         };
-        return "🔔 <b>Новый заказ №{$o->id}</b> · Mini App" . ($o->incomingOrderId ? " (Poster #{$o->incomingOrderId})" : '') . "\n"
-            . $how . ' · ' . self::money($o->payableVnd()) . "\n"
-            . $pay
-            . ($o->scheduledAt !== null ? "\n⏰ Ко времени: " . $o->scheduledAt->format('d.m H:i') : '')
-            . "\n\nПроверьте заказ в Poster и возьмите его в работу.";
+        $lines = ["🔔 <b>Новый заказ №{$o->id}</b> · " . ($delivery ? 'доставка' : 'самовывоз')];
+        if ($labels) $lines[] = self::esc(implode(', ', $labels));
+        $lines[] = self::money($o->payableVnd()) . ', ' . $pay;
+        $lines[] = $o->scheduledAt !== null ? 'Ко времени: ' . $o->scheduledAt->format('d.m H:i') : 'Как можно скорее';
+        if ($delivery && trim($o->addressText) !== '') $lines[] = 'Адрес: ' . self::esc($o->addressText);
+        return implode("\n", $lines);
     }
 
     /** Inline button that opens this order in the Mini App. */
@@ -75,7 +79,7 @@ final class StageNotifier
 
         if ($this->announce !== null) {
             // A notice must never cost an order that is already in Poster.
-            try { ($this->announce)(self::announcement($o)); } catch (\Throwable) {}
+            try { ($this->announce)(self::announcement($o, $labels)); } catch (\Throwable) {}
         }
 
         $this->bot->toStaff(

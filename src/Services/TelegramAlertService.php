@@ -30,7 +30,25 @@ class TelegramAlertService
         private readonly MetaRepository      $meta,
         private readonly AlertItemRepository $alertItems,
         private readonly int|null            $threadId = null,
+        /** Buttons under the status board, e.g. [[«Стоплист» → t.me/<bot>?startapp=stoplist]]. */
+        private readonly array               $statusKeyboard = [],
     ) {}
+
+    /**
+     * The kitchen board: what is happening now, in plain words, one emoji.
+     * $ignores = ['items' => n, 'tx' => n]; $updatedAt — «Y-m-d H:i:s».
+     */
+    public static function statusText(\stdClass $m, string $updatedAt, array $ignores, int $autoClosed): string
+    {
+        $ts = strtotime($updatedAt);
+        $time = $ts ? date('H:i', $ts) : $updatedAt;
+        return "🍳 <b>Кухня сейчас</b> · обновлено {$time}\n"
+            . "Открытых чеков: {$m->openChecksDisplay}\n"
+            . "Готовится: бар {$m->queueBar}, кухня {$m->queueKitchen}\n"
+            . "Дольше {$m->waitLimitMinutes} мин: бар {$m->overdueBar}, кухня {$m->overdueKitchen}\n"
+            . "Вовремя сегодня: бар {$m->onTimeBar}, кухня {$m->onTimeKitchen}\n"
+            . "Игноры сегодня: блюд {$ignores['items']}, чеков {$ignores['tx']}, закрыто автоматически {$autoClosed}";
+    }
 
     public function run(): void
     {
@@ -239,7 +257,6 @@ class TelegramAlertService
         try {
 
             $lastSync   = $this->meta->get('poster_last_sync_at', $now);
-            $srvTag     = trim((string) (php_uname('n') ?: ''));
 
             // Daily ignore counter (midnight-to-midnight, spot-local TZ).
             // PHP's default tz is set by the cron entry-point to spot TZ, so
@@ -268,14 +285,7 @@ class TelegramAlertService
                 [$today]
             )->fetchColumn();
 
-            $statusText = "Открыто чеков: {$m->openChecksDisplay}\n"
-                . "Лимит времени: {$m->waitLimitMinutes} мин\n"
-                . "В очереди: 🍸{$m->queueBar} / 🍔{$m->queueKitchen}\n"
-                . "Долгих блюд: 🍸{$m->overdueBar} / 🍔{$m->overdueKitchen}\n"
-                . "Время обновления: {$lastSync}\n"
-                . "Игноры: {$ignores['items']}|{$ignores['tx']} ⚙️ {$autoClosed}\n"
-                . "В тайминге: 🍸{$m->onTimeBar} / 🍔{$m->onTimeKitchen}"
-                . ($srvTag !== '' ? "\nSrv: {$srvTag}" : '');
+            $statusText = self::statusText($m, (string)$lastSync, $ignores, $autoClosed);
 
             $prevId   = (int) $this->meta->get('telegram_status_msg_id', '0');
             $prevHash = (string) $this->meta->get('telegram_status_msg_hash', '');
@@ -287,7 +297,8 @@ class TelegramAlertService
             // returned 400 "message is not modified" → code thought edit
             // failed → deleted + re-sent the same message. That visibly
             // flickered the status line in the chat.
-            $currentHash = sha1($statusText);
+            // The buttons are part of the board: a new button forces one edit.
+            $currentHash = sha1($statusText . json_encode($this->statusKeyboard));
             if ($prevId > 0 && $prevHash === $currentHash) {
                 return;
             }
@@ -305,7 +316,7 @@ class TelegramAlertService
             //   false → Telegram explicitly rejected (message gone): only then resend.
             $currentId = null;
             if ($prevId > 0) {
-                $edit = $this->bot->tryEditStatus($prevId, $statusText);
+                $edit = $this->bot->tryEditStatus($prevId, $statusText, $this->statusKeyboard);
                 if ($edit === true) {
                     $currentId = $prevId;
                     $this->meta->set('telegram_status_msg_hash', $currentHash);
@@ -316,7 +327,9 @@ class TelegramAlertService
             }
 
             if ($currentId === null) {
-                $newId = $this->bot->sendMessageGetId($statusText, $this->threadId);
+                $newId = $this->statusKeyboard
+                    ? $this->bot->sendMessageWithKeyboard($statusText, $this->statusKeyboard, $this->threadId)
+                    : $this->bot->sendMessageGetId($statusText, $this->threadId);
                 if ($newId) {
                     $this->meta->setMany([
                         'telegram_status_msg_id'   => (string) $newId,
