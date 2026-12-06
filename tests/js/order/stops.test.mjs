@@ -72,6 +72,8 @@ test('stop in two taps with defaults, take back in one', async () => {
     hit.click();                                                        // tap 1
     const save = document.querySelector('#scrim [data-act="save"]');
     assert.match(save.textContent, /Поставить на стоп до/);
+    const modes = [...document.querySelectorAll('#scrim [data-mode]')].map((b) => b.textContent);
+    assert.deepEqual(modes, ['Не готовим', 'Не доставляем'], 'the two stops say what they stop');
     save.click();                                                       // tap 2
     await until(() => calls.some(([m, url]) => m === 'POST' && url.endsWith('/stops')));
     const [, , body] = calls.find(([m, url]) => m === 'POST' && url.endsWith('/stops'));

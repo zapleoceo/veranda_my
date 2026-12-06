@@ -17,7 +17,7 @@ const DEFAULT_MIN = 240;
 const REASONS = ['Закончилось', 'Нет продукта', 'Не успеваем', 'Не для доставки'];
 const MODE = {
     not_cooking: { label: 'Не готовим', hint: 'Скрыть в кассе Poster и в приложении', pill: 'bad' },
-    courier:     { label: 'Только доставка', hint: 'Убрать из доставки, в зале и на вынос продаём', pill: 'warn' },
+    courier:     { label: 'Не доставляем', hint: 'Не показывать в доставке, в зале и на вынос готовим', pill: 'warn' },
 };
 
 let data = null;      // {pos, active, log}
