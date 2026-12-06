@@ -28,3 +28,34 @@ Set `enable_reviewed_torrents` explicitly to true only after reviewing the speci
 ```
 
 A configured HTTPS hostname (under `allowed_hosts`) must return exactly one JSON key: `{"magnet":"magnet:?xt=urn:btih:<40hex>"}` or `{"torrent_url":"https://distributor.example/release.torrent"}`. In the latter case the small no-redirect metainfo is read and checked for v1 single-file public format, safe name, correct size, consistent piece data and pinned hash. Only a canonical trackerless magnet is handed to DSM: embedded trackers, web seeds, credentials, alternative URIs and redirects are not passed through. This requires public peers via DHT; no claim of compatibility with private trackers. Invalid/ambiguous results, missing rights, private swarms and unknown existing BT tasks fail closed. The implementation relies on an exact magnet URI and destination in DSM's task detail; some versions may not expose these. Such tasks stay unverified. Do not weaken ownership checks or enable cleanup to fix them. Either actual share path `Download/Afisha` or `Downloads/Afisha` must match the local mount exactly. Manual files and unrelated station tasks remain off limits.
+
+### Optional Telegram download status (default off)
+
+Set `telegram_reporting.enabled` only for the intended forum group and topic,
+using the exact integer `chat_id` and `topic_id`, plus an explicit
+`public_source_hosts` list. The existing scoped sender must have permission to
+post and edit its own messages in that topic. Inject `AFISHA_TELEGRAM_BOT_TOKEN`
+from the deployment's existing secret store at runtime; do not put IDs/tokens
+in a committed config or change any existing broadcast route. Transport is
+the official Telegram Bot API. No attempt to infer a group or topic is made.
+
+For each locally approved release, set `telegram_public_source` to a reviewed,
+anonymous HTTPS **source page** without credentials, tokens or fragments.
+URLs are queryless except for exactly
+`https://rutracker.org/forum/viewtopic.php?t=<positive decimal topic ID>`
+when `rutracker.org` is explicitly allowed; that exception applies only to
+display links, not to searches, requests, trackers or download URLs.
+The agent never shares magnets, torrent files or the distributor lookup URL.
+With reporting enabled, new jobs without an approved public source are skipped
+with `telegram-missing-public-source`; other releases are unaffected.
+
+One new message per active calendar week, when the first newly enqueued job
+is actually visible in Download Station. It shows the film name as a link,
+expected size and current status. Further titles and status changes edit the
+same message; “Готов к просмотру” follows actual file and audio validation.
+No old-week replay, historical backfill, cleanup announcement or heartbeat.
+If Telegram's initial acknowledgement is missing, the worker preserves the
+attempt and does not resend. Inspect the configured topic and reconcile
+the known message ID with its ledger before resuming; guessing an ID or
+resetting the ledger can create duplicates. A changed topic/chat/sender will
+not repost within the same week.

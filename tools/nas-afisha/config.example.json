@@ -12,5 +12,11 @@
     "/volume1/Movies",
     "/volume1/Downloads"
   ],
-  "enable_reviewed_torrents": false
+  "enable_reviewed_torrents": false,
+  "telegram_reporting": {
+    "enabled": false,
+    "chat_id": null,
+    "topic_id": null,
+    "public_source_hosts": []
+  }
 }
