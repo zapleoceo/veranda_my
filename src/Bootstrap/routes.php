@@ -341,6 +341,7 @@ $app->group('/payday3', function (RouteCollectorProxy $g) {
 $app->group('/delivery-manager', function (RouteCollectorProxy $g) {
     $g->get('[/]', [\App\Delivery\Http\DishStopController::class,'page']);
     $g->post('/stops', [\App\Delivery\Http\DishStopController::class,'save'])->add(NewOrderCsrfMiddleware::class);
+    $g->post('/stops/{id:[0-9]+}/end', [\App\Delivery\Http\DishStopController::class,'end'])->add(NewOrderCsrfMiddleware::class);
 })->add(AuthMiddleware::class);
 
 // /neworder — Manager Order. Session authentication and the separately

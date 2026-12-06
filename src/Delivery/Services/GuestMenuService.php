@@ -111,7 +111,13 @@ final class GuestMenuService
     {
         $layout = $this->site === null ? [] : $this->safe(fn() => $this->site->layout(), []);
         $view = $layout ? $this->siteView($layout) : $this->posterView();
-        if ($this->dishStops !== null) $view['delivery_stop_ids'] = $this->dishStops->activeIds();
+        if ($this->dishStops !== null) {
+            // The browsing menu is cached for minutes; stops apply at once.
+            // delivery — off the courier menu; stop_ids — not cooked at all (pickup too).
+            $stops = $this->dishStops->active();
+            $view['delivery_stop_ids'] = $stops['delivery'];
+            $view['stop_ids'] = $stops['all'];
+        }
         return $view;
     }
 

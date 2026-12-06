@@ -7,7 +7,8 @@ declare(strict_types=1);
 //   2. mark the ones whose transfer arrived as paid (bot tells guest + staff);
 //   3. refresh active orders from Poster and tell guests about new stages
 //      (accepted / cooking / ready / closed) even with the Mini App closed;
-//   4. order intake on/off and the status message in the staff group.
+//   4. order intake on/off and the status message in the staff group;
+//   5. dishes whose «Не готовим» stop ended go back on the Poster register.
 // Console only.
 if (PHP_SAPI !== 'cli') {
     http_response_code(403);
@@ -73,4 +74,15 @@ try {
     $c->get(\App\Delivery\Services\OrderIntake::class)->tick();
 } catch (\Throwable $e) {
     $log('intake tick failed: ' . $e->getMessage());
+}
+
+// 5. «Не готовим» stops whose time ran out: show the dish on the Poster
+// register again (retried every minute until Poster confirms).
+try {
+    $back = $c->get(\App\Delivery\Services\DishStopService::class)->restoreDue();
+    if ($back['restored'] || $back['failed']) {
+        $log(sprintf('dish stops: restored=%d failed=%d', $back['restored'], $back['failed']));
+    }
+} catch (\Throwable $e) {
+    $log('dish stops restore failed: ' . $e->getMessage());
 }

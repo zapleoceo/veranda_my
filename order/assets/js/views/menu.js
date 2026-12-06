@@ -67,7 +67,7 @@ export function renderMenu(root, ctx) {
         ? (s.restaurant || 'Veranda')
         : (addr ? addr.line : c.newAddress ? c.newAddress.address : t('addAddress'));
 
-    const stops = new Set(c.mode === 'pickup' ? [] : (store.menu.delivery_stop_ids || []).map(Number));
+    const stops = new Set(((c.mode === 'pickup' ? store.menu.stop_ids : store.menu.delivery_stop_ids) || []).map(Number));
     const products = (store.menu.products || []).filter(p => !stops.has(Number(p.id)));
     // Categories as the site menu has them; sections (Кухня, Бар) when given.
     const cats = (store.menu.categories || []).filter((cat) => products.some((p) => Number(p.category_id) === Number(cat.id)));

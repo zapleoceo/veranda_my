@@ -745,7 +745,14 @@ return [
             $c->get(\App\Delivery\Infrastructure\StaffNotifySettings::class),
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken(),
         ),
-    \App\Delivery\Services\DishStopService::class => fn($c) => new \App\Delivery\Services\DishStopService($c->get(Database::class)),
+    \App\Delivery\Services\DishStopService::class => fn($c) => new \App\Delivery\Services\DishStopService(
+        $c->get(Database::class),
+        // «Не готовим» hides the dish on the register (menu.updateDish visible[spot]).
+        new \App\Delivery\Services\PosterDishVisibility(
+            $c->get(PosterApiProviderInterface::class),
+            $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class)->spotId(),
+        ),
+    ),
     \App\Delivery\Http\DishStopController::class => fn($c) => new \App\Delivery\Http\DishStopController(
         $c->get(\App\Delivery\Services\DishStopService::class), $c->get(\App\Delivery\Services\GuestMenuService::class), $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)),
     \App\Delivery\Services\GuestMenuService::class => fn($c) =>
