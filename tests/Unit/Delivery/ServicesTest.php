@@ -509,6 +509,40 @@ final class ServicesTest extends TestCase
         $this->assertSame(['12.25123,109.19099' => 'Дом'], $this->labelRepo()->labelsFor(1043), 'label kept by point');
     }
 
+    public function test_group_notice_for_a_new_order_has_no_guest_details_and_never_blocks(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place(['address_id' => 0, 'address' => ['address' => 'Tran Phu 99', 'apartment' => 'кв. 5', 'lat' => 12.251234, 'lng' => 109.190987]]);
+        $this->orders->markPaid($o->id, 1, $this->now);
+        $placed = $this->placement()->submitPaid($this->orders->find($o->id));
+
+        $sent = [];
+        (new StageNotifier($this->orders, $this->bot, null, '', function (string $html) use (&$sent): void { $sent[] = $html; }))
+            ->placed($placed, 'Дима Z', ['Борщ']);
+        $this->assertCount(1, $sent);
+        $this->assertStringContainsString("🔔 <b>Новый заказ №{$placed->id}</b> · Mini App (Poster #{$placed->incomingOrderId})", $sent[0]);
+        $this->assertStringContainsString('🛵 Доставка · ' . number_format($placed->payableVnd(), 0, '.', ' ') . ' ₫', $sent[0]);
+        $this->assertStringContainsString('✅ Оплачен QR-переводом', $sent[0]);
+        foreach (['Дима', 'Tran Phu', 'кв. 5', '12.25', 'Борщ'] as $private) {
+            $this->assertStringNotContainsString($private, $sent[0], 'guest details stay in Poster');
+        }
+
+        // A dead group must not cost the staff message or the guest's receipt.
+        $before = [count($this->bot->staff), count($this->bot->guest)];
+        (new StageNotifier($this->orders, $this->bot, null, '', static function (): void { throw new \RuntimeException('telegram down'); }))
+            ->placed($placed, 'Дима Z', ['Борщ']);
+        $this->assertSame([$before[0] + 1, $before[1] + 1], [count($this->bot->staff), count($this->bot->guest)]);
+    }
+
+    public function test_group_notice_wording_for_pickup_and_cash(): void
+    {
+        $this->links->link(5, 1043);
+        $o = $this->place(['mode' => 'pickup', 'pay' => 'cash']);
+        $text = StageNotifier::announcement($o);
+        $this->assertStringContainsString('🏃 Самовывоз', $text);
+        $this->assertStringContainsString('💵 Оплата на кассе', $text);
+    }
+
     public function test_label_shows_on_the_saved_address_with_the_same_point(): void
     {
         $this->labelRepo()->save(1043, 12.24, 109.19, 'Работа'); // the fixture card's address pin

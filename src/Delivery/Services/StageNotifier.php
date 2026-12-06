@@ -24,7 +24,32 @@ final class StageNotifier
         private readonly ?\Closure                     $qrFor = null,
         /** Mini App page that opens one order: …/order/?order=<id> */
         private readonly string                        $appUrl = '',
+        /**
+         * @var (\Closure(string): void)|null «🔔 Новый заказ» to the group set
+         * on /admin/telegram (route new_order); null — not wired.
+         */
+        private readonly ?\Closure                     $announce = null,
     ) {}
+
+    /**
+     * The short group notice, as the restaurant's other order bot words it.
+     * No guest name, phone or address: staff open them in Poster.
+     */
+    public static function announcement(GuestOrder $o): string
+    {
+        $how = $o->mode === GuestOrder::MODE_DELIVERY ? '🛵 Доставка' : '🏃 Самовывоз';
+        $pay = match (true) {
+            $o->payMethod === GuestOrder::PAY_QR      => '✅ Оплачен QR-переводом',
+            $o->payMethod === GuestOrder::PAY_DEPOSIT => '💳 С депозита гостя',
+            $o->mode === GuestOrder::MODE_DELIVERY    => '💵 Наличными курьеру',
+            default                                   => '💵 Оплата на кассе',
+        };
+        return "🔔 <b>Новый заказ №{$o->id}</b> · Mini App" . ($o->incomingOrderId ? " (Poster #{$o->incomingOrderId})" : '') . "\n"
+            . $how . ' · ' . self::money($o->payableVnd()) . "\n"
+            . $pay
+            . ($o->scheduledAt !== null ? "\n⏰ Ко времени: " . $o->scheduledAt->format('d.m H:i') : '')
+            . "\n\nПроверьте заказ в Poster и возьмите его в работу.";
+    }
 
     /** Inline button that opens this order in the Mini App. */
     private function orderButton(GuestOrder $o, string $text): array
@@ -47,6 +72,11 @@ final class StageNotifier
             : ($o->payMethod === GuestOrder::PAY_DEPOSIT
                 ? '💳 <b>С ДЕПОЗИТА</b> гостя — закрыть чек депозитом'
                 : '💵 ' . ($o->mode === GuestOrder::MODE_DELIVERY ? 'Наличными курьеру' : 'Оплата на кассе'));
+
+        if ($this->announce !== null) {
+            // A notice must never cost an order that is already in Poster.
+            try { ($this->announce)(self::announcement($o)); } catch (\Throwable) {}
+        }
 
         $this->bot->toStaff(
             "📱 <b>Mini App: заказ №{$o->id}</b> (Poster #{$o->incomingOrderId})\n"

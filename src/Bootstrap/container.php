@@ -799,6 +799,15 @@ return [
                     : preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/'))
                         . $c->get(\App\Delivery\Services\GuestPaymentService::class)->qrPath($o->payableVnd(), $o->reference(), true),
             preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/')) . '/order/',
+            // «🔔 Новый заказ» → the chat/topic of route new_order on /admin/telegram.
+            static function (string $html) use ($c): void {
+                $to = $c->get(\App\Infrastructure\TelegramRoutes::class)->target('new_order');
+                $token = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken();
+                if ($to === null || $token === '') return;
+                $ok = (new \App\Infrastructure\TelegramBotClient($token, new \App\Infrastructure\HttpClient(timeoutSeconds: 8), $to['chat']))
+                    ->sendMessage($html, $to['thread']);
+                if (!$ok) error_log('[tma/new_order] notice not delivered to ' . $to['chat']);
+            },
         ),
     \App\Delivery\Services\GuestPaymentService::class => fn($c) =>
         new \App\Delivery\Services\GuestPaymentService(
