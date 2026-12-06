@@ -56,6 +56,7 @@ export const api = {
     profile:  (fields)   => request('POST', '/profile', fields),
     removeAddress: (id)  => request('DELETE', '/addresses/' + Number(id)),
     stops:    ()         => request('GET',  '/stops'),
+    stopsHistory: (before) => request('GET', '/stops/history' + (before ? '?before=' + Number(before) : '')),
     addStop:  (payload)  => request('POST', '/stops', payload),
     endStop:  (id)       => request('POST', '/stops/' + Number(id) + '/end', {}),
 };

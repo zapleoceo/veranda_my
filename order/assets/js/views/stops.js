@@ -19,9 +19,9 @@ const MODE = {
     courier:     { label: 'Не доставляем', hint: 'Не показывать в доставке, в зале и на вынос готовим', pill: 'warn' },
 };
 
-let data = null;      // {pos, active, log}
+let data = null;      // {pos, active, log (today, a few), more}
 let query = '';
-let showAllLog = false;
+let hist = null;      // «Вся история»: {rows, more, loading}; null — today's log
 
 const tz = { timeZone: 'Asia/Ho_Chi_Minh' };
 const dayKey = (d) => d.toLocaleDateString('ru-RU', tz);
@@ -66,9 +66,7 @@ export function renderStops(root, ctx) {
         <div class="eyebrow pad-x stops-h">Сейчас на стопе${data.active.length ? ` · ${data.active.length}` : ''}</div>
         ${data.active.length ? `<div class="group">${data.active.map(activeRow).join('')}</div>`
             : '<div class="group"><div class="stop-empty muted">Всё в продаже</div></div>'}
-        ${data.log.length ? `<div class="eyebrow pad-x stops-h">Журнал</div><div class="group">${
-            (showAllLog ? data.log : data.log.slice(0, 8)).map(logRow).join('')}${
-            !showAllLog && data.log.length > 8 ? '<button class="rowbtn more-log" type="button" data-act="more">Показать ещё</button>' : ''}</div>` : ''}
+        ${journal()}
         <p class="muted small stops-foot">«Не готовим» сам вернёт блюдо в кассу, когда выйдет срок.</p>`;
     return null;
 }
@@ -97,14 +95,45 @@ function activeRow(s) {
         <button class="btn sm" type="button" data-end="${Number(s.id)}">Снять</button></div>`;
 }
 
+/** Today's last few by default; «Вся история» pages through the rest, 20 at a time. */
+function journal() {
+    if (hist) {
+        return `<div class="eyebrow pad-x stops-h log-h"><span>Вся история</span><button class="linkbtn" type="button" data-act="today">За сегодня</button></div>
+            <div class="group">${hist.rows.map(logRow).join('') || '<div class="stop-empty muted">Пока пусто</div>'}${
+            hist.more ? `<button class="rowbtn more-log" type="button" data-act="more"${hist.loading ? ' disabled' : ''}>${hist.loading ? 'Загружаю…' : 'Показать ещё'}</button>` : ''}</div>`;
+    }
+    if (!data.log.length) {
+        return `<div class="group log-gap"><div class="stop-empty muted log-empty">Журнал за сегодня пуст${
+            data.more ? '<button class="linkbtn" type="button" data-act="history">История</button>' : ''}</div></div>`;
+    }
+    return `<div class="eyebrow pad-x stops-h">Журнал за сегодня</div><div class="group">${data.log.map(logRow).join('')}${
+        data.more ? '<button class="rowbtn more-log" type="button" data-act="history">Вся история</button>' : ''}</div>`;
+}
+
+/** One finished stop in two lines: dish and mode, then when, who, why. */
 function logRow(s) {
     const m = MODE[s.mode] || MODE.courier;
+    const who = esc(s.actor) + (s.ended_by ? ' · снял ' + esc(s.ended_by) : '');
     const back = s.mode === 'not_cooking' && !s.restored ? ' · возвращаем в кассу' : '';
     return `<div class="stop-row log">
-        <div class="v"><b>${esc(s.dish)}</b>
-            <span class="muted">${esc(m.label)}, ${esc(when(s.from))}–${esc(when(s.until))}${s.ended_by ? ' · снял ' + esc(s.ended_by) : ''}${back}</span>
-            <span class="muted">${esc(s.reason)} · ${esc(s.actor)}</span>
-            ${s.error ? `<span class="stop-err">Poster: ${esc(s.error)}</span>` : ''}</div></div>`;
+        <div class="v"><span class="l1"><b>${esc(s.dish)}</b> <span class="muted">· ${esc(m.label)}</span></span>
+            <span class="muted small">${esc(when(s.from))}–${esc(when(s.until))} · ${who} · ${esc(s.reason)}${back}</span>
+            ${s.error ? `<span class="stop-err small">Poster: ${esc(s.error)}</span>` : ''}</div></div>`;
+}
+
+async function loadHistory(ctx) {
+    if (hist.loading) return;
+    hist.loading = true; ctx.rerender();
+    try {
+        const last = hist.rows[hist.rows.length - 1];
+        const page = await api.stopsHistory(last ? last.id : 0);
+        hist.rows = hist.rows.concat(page.rows || []);
+        hist.more = Boolean(page.more);
+    } catch (e) {
+        ctx.toast(e.text || errorText(e.code), 'bad');
+    }
+    hist.loading = false;
+    if (ctx.current() === 'stops') ctx.rerender();
 }
 
 export function onStopsInput(e, root) {
@@ -115,7 +144,9 @@ export function onStopsInput(e, root) {
 
 export function onStopsClick(e, root, ctx) {
     if (e.target.closest('[data-act="reload"]')) { data = null; ctx.rerender(); return; }
-    if (e.target.closest('[data-act="more"]')) { showAllLog = true; ctx.rerender(); return; }
+    if (e.target.closest('[data-act="history"]')) { hist = { rows: [], more: true, loading: false }; loadHistory(ctx); return; }
+    if (e.target.closest('[data-act="more"]')) { loadHistory(ctx); return; }
+    if (e.target.closest('[data-act="today"]')) { hist = null; ctx.rerender(); return; }
     const end = e.target.closest('[data-end]');
     if (end) { endStop(end, ctx); return; }
     const dish = e.target.closest('[data-dish]');
@@ -201,4 +232,4 @@ function openStopSheet(id, ctx) {
 }
 
 /** Tests only. */
-export function _reset() { data = null; query = ''; showAllLog = false; }
+export function _reset() { data = null; query = ''; hist = null; }

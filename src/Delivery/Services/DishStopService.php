@@ -106,9 +106,30 @@ final class DishStopService
         return $this->active()['delivery'];
     }
 
+    private const FIELDS = 'id, dish_id, dish_name, actor, reason, started_ts, until_ts, mode, ended_by, restored_ts, restore_error';
+
     public function history(): array
     {
-        return $this->read('id, dish_id, dish_name, actor, reason, started_ts, until_ts, mode, ended_by, restored_ts, restore_error', 'ORDER BY id DESC LIMIT 70', []);
+        return $this->read(self::FIELDS, 'ORDER BY id DESC LIMIT 70', []);
+    }
+
+    /** Stops in force now, newest first. */
+    public function activeRows(): array
+    {
+        return $this->read(self::FIELDS, 'WHERE until_ts>? ORDER BY id DESC', [time()]);
+    }
+
+    /**
+     * Finished stops, newest first, a page at a time: $beforeId — the last id
+     * of the previous page; $since — only those that ended after this moment.
+     */
+    public function endedPage(?int $beforeId, int $limit, int $since = 0): array
+    {
+        $limit = max(1, min(50, $limit));
+        $where = 'WHERE until_ts<=? AND until_ts>?' . ($beforeId !== null ? ' AND id<?' : '');
+        $params = [time(), $since];
+        if ($beforeId !== null) $params[] = $beforeId;
+        return $this->read(self::FIELDS, $where . ' ORDER BY id DESC LIMIT ' . $limit, $params);
     }
 
     /**

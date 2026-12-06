@@ -405,6 +405,7 @@ $app->group('/order/api', function (RouteCollectorProxy $api) {
     $api->post('/profile',           [\App\Delivery\Http\OrderApiController::class, 'profile']);
     // Staff stop list (right «Стоп-лист» in /admin/access).
     $api->get('/stops',              [\App\Delivery\Http\StopListController::class, 'index']);
+    $api->get('/stops/history',      [\App\Delivery\Http\StopListController::class, 'history']);
     $api->post('/stops',             [\App\Delivery\Http\StopListController::class, 'create']);
     $api->post('/stops/{id:[0-9]+}/end', [\App\Delivery\Http\StopListController::class, 'end']);
 })->add(\App\Delivery\Http\TelegramAuthMiddleware::class);

@@ -417,3 +417,12 @@ p { margin: 0; }
 .seg.cols2 { grid-template-columns: repeat(2, 1fr); }
 .stop-sheet { gap: 16px; }
 .stop-sheet h2 { padding-right: 8px; }
+.stop-row.log { padding: 10px 14px; }
+.stop-row.log .v { gap: 2px; }
+.stop-row.log .l1 { font-size: 13.5px; }
+.stop-row.log .l1 b { font-weight: 700; }
+.stop-row.log .v > span.small { display: block; font-size: 12px; line-height: 1.35; }
+.log-h { display: flex; justify-content: space-between; align-items: center; }
+.linkbtn { border: 0; background: none; color: var(--accent); font-weight: 700; font-size: 13px; padding: 4px 0; text-transform: none; letter-spacing: 0; }
+.log-empty { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.log-gap { margin-top: 20px; }

@@ -31,13 +31,15 @@ async function until(check, timeout = 1500) {
 }
 
 let launch = 0;
-async function boot({ staff = true }) {
+async function boot({ staff = true, extra = null }) {
     document.body.innerHTML = '<div id="screen"></div><nav id="tabs"></nav><div id="scrim" hidden></div><div id="toast" hidden></div>';
     const calls = [];
     let active = [{ id: 5, dish_id: 302, dish: 'Стейк лосося', mode: 'not_cooking', reason: 'Закончилось', actor: '@anna', ended_by: '', from: now - 60, until: now + 3600, restored: false, error: '' }];
     globalThis.fetch = async (url, options = {}) => {
         const method = options.method || 'GET';
         calls.push([method, url, options.body ? JSON.parse(options.body) : null]);
+        const own = extra && extra(url, method);
+        if (own) return own;
         if (url.endsWith('/session')) return res(200, { ok: true, user: { id: 7 }, profile: { client_id: 1, addresses: [] }, settings: {}, can_manage_delivery: staff });
         if (url.endsWith('/menu')) return res(200, { ok: true, categories: [{ id: 1, name: 'Кухня' }], products, popular: [] });
         if (url.endsWith('/stops') && method === 'GET') return staff ? res(200, { ok: true, pos: true, active, log: [] }) : res(403, { ok: false, error: 'forbidden' });
@@ -107,4 +109,27 @@ test('stop only after explicit mode, time and reason; take back in one tap', asy
     screen.querySelector('[data-end="5"]').click();                     // one tap
     await until(() => calls.some(([m, url]) => m === 'POST' && url.endsWith('/stops/5/end')));
     await until(() => !screen.querySelector('[data-end="5"]'));
+});
+
+test('the log shows today only and pages the history 20 at a time', async () => {
+    startParam = 'stoplist';
+    const old = Array.from({ length: 25 }, (_, i) => ({ id: 100 - i, dish_id: 301, dish: 'Борщ', mode: 'courier', reason: 'r', actor: '@a', ended_by: '', from: now - 90000, until: now - 86400, restored: true, error: '' }));
+    const { _reset } = await import('../../../order/assets/js/views/stops.js');
+    _reset();
+    const calls = await boot({ staff: true, extra: (url, method) => {
+        if (url.endsWith('/stops') && method === 'GET') return res(200, { ok: true, pos: true, active: [], log: [], more: true });
+        const m = url.match(/\/stops\/history(?:\?before=(\d+))?$/);
+        if (!m) return null;
+        const rows = old.filter((r) => r.id < Number(m[1] || 1e9)).slice(0, 20);
+        return res(200, { ok: true, rows, more: old.some((r) => r.id < rows.at(-1).id) });
+    } });
+    const screen = document.getElementById('screen');
+    await until(() => /Журнал за сегодня пуст/.test(screen.textContent));
+    assert.equal(screen.querySelectorAll('.stop-row.log').length, 0, 'an empty day is one line');
+    screen.querySelector('[data-act="history"]').click();
+    await until(() => screen.querySelectorAll('.stop-row.log').length === 20);
+    screen.querySelector('[data-act="more"]').click();
+    await until(() => screen.querySelectorAll('.stop-row.log').length === 25);
+    assert.ok(!screen.querySelector('[data-act="more"]'), 'no more pages');
+    assert.ok(calls.some(([, url]) => url.endsWith('/stops/history?before=81')), 'second page continues after the last row');
 });
