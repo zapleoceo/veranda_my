@@ -29,6 +29,20 @@ Set `enable_reviewed_torrents` explicitly to true only after reviewing the speci
 
 A configured HTTPS hostname (under `allowed_hosts`) must return exactly one JSON key: `{"magnet":"magnet:?xt=urn:btih:<40hex>"}` or `{"torrent_url":"https://distributor.example/release.torrent"}`. In the latter case the small no-redirect metainfo is read and checked for v1 single-file public format, safe name, correct size, consistent piece data and pinned hash. Only a canonical trackerless magnet is handed to DSM: embedded trackers, web seeds, credentials, alternative URIs and redirects are not passed through. This requires public peers via DHT; no claim of compatibility with private trackers. Invalid/ambiguous results, missing rights, private swarms and unknown existing BT tasks fail closed. The implementation relies on an exact magnet URI and destination in DSM's task detail; some versions may not expose these. Such tasks stay unverified. Do not weaken ownership checks or enable cleanup to fix them. Either actual share path `Download/Afisha` or `Downloads/Afisha` must match the local mount exactly. Manual files and unrelated station tasks remain off limits.
 
+### Optional automatic search (default off)
+
+An existing Download Station worker can now search an explicitly configured distributor JSON catalog for an upcoming, public screening that is not in the local approved list. The worker sends only normalized `title`, `year`, and `language=ru` as form fields over HTTPS and never follows redirects. Use an operator-controlled or authorized distributor endpoint; enabling the setting does not install a catalog or connect to any tracker. A minimal config is:
+
+```json
+"catalog_search": {
+  "enabled": false,
+  "search_url": "https://catalog.example/search",
+  "allowed_hosts": ["catalog.example"]
+}
+```
+
+Enable only with `enable_reviewed_torrents` and an authorized live search endpoint. Leave the local approved catalog as an empty JSON array if it has no entries. The endpoint must return a JSON object with a `releases` array (at most 20). Every release uses the approved torrent record schema above, plus `"russian_dub":true`, `"embedded_ads":false`, and numeric `"resolution":1080`. It remains subject to exact title/year, allowed download hosts, 1.3–4 GB, known Russian audio, rights, file hash, and torrent validation. It chooses the highest declared resolution and skips ties rather than picking blindly. The distributor must verify the advertised dub and lack of embedded ads. A local approved entry is authoritative and is never replaced by a remote result. An empty list, malformed result or unavailable catalog does not start a download. A recorded job prevents repeated search and enqueueing for the same screening as long as it remains registered. Existing one-minute scheduler instructions still apply; no cleanup or notification switch is enabled by this option.
+
 ### Optional Telegram download status (default off)
 
 Set `telegram_reporting.enabled` only for the intended forum group and topic,
