@@ -117,14 +117,18 @@ class TelegramBotClient
      *                   null  = no/timeout transport or 429/5xx — UNKNOWN, so the
      *                           caller should skip this tick rather than resend.
      */
-    public function tryEditStatus(int $messageId, string $text): ?bool
+    public function tryEditStatus(int $messageId, string $text, array $keyboard = []): ?bool
     {
-        $result = $this->_call('editMessageText', [
+        $params = [
             'chat_id'    => $this->chatId,
             'message_id' => $messageId,
             'text'       => $text,
             'parse_mode' => 'HTML',
-        ]);
+        ];
+        if ($keyboard) {
+            $params['reply_markup'] = json_encode(['inline_keyboard' => $keyboard], JSON_UNESCAPED_UNICODE);
+        }
+        $result = $this->_call('editMessageText', $params);
         if ($result === null) {
             return null; // no HTTP response — network / timeout
         }

@@ -297,25 +297,28 @@ $fmt = function (string $s): string {
 // Само число прогонов ни о чём не говорит, если не знать, сколько их должно
 // быть. Показываем «факт/ожидание» и помечаем строку, когда факт ниже нормы:
 //   OK — норма, ! — меньше 90% от ожидаемого, X — ни одного прогона за сутки.
-$runLine = function (string $title, string $last, int $count, int $expected, string $every): string {
-    if ($count <= 0) {
-        $mark = '❌';
-    } elseif ($count < $expected * 0.9) {
-        $mark = '⚠️';
-    } else {
-        $mark = '✅';
-    }
-    return '• <b>' . $title . '</b>: ' . $mark . ' ' . $count . '/' . $expected
-        . ' за сутки (' . $every . '), последний ' . $last;
-};
+// One emoji for the whole report: ✅ all ran as expected, ⚠️ something ran
+// less than 90% of the norm or not at all. Then one plain line per job.
+$runs = [
+    ['Меню', (int)$menuCount, 24],
+    ['Алерты кухни', (int)$tgCount, 1440],
+    ['Кухня из Poster', (int)$kitchenCount, 288],
+];
+$bad = false;
+$runLines = [];
+foreach ($runs as [$title, $count, $expected]) {
+    $short = $count < $expected * 0.9;
+    $bad = $bad || $short;
+    $runLines[] = $title . ': ' . $count . ' из ' . $expected . ($count <= 0 ? ' — не работал' : ($short ? ' — меньше нормы' : ''));
+}
+$waWord = str_starts_with($waStatus, 'online') ? 'работает' : ($waStatus === 'unknown' ? 'нет данных' : 'не работает');
+if ($waWord === 'не работает') $bad = true;
+$dayLabel = date('d.m', strtotime($yesterday) ?: time());
 
-$text = '<b>Сводка синков</b>' . PHP_EOL
-    . 'Дата: ' . $fmt($today) . ' (' . $fmt($spotTzName) . ')' . PHP_EOL
-    . '<i>прогоны за ' . $fmt($yesterday) . '</i>' . PHP_EOL . PHP_EOL
-    . $runLine('Меню', $fmt($menuLast), (int)$menuCount, 24, 'раз в час') . PHP_EOL
-    . $runLine('Телеграм-алерты', $fmt($tgLast), (int)$tgCount, 1440, 'раз в минуту') . PHP_EOL
-    . $runLine('Кухня (синк Poster)', $fmt($kitchenLast), (int)$kitchenCount, 288, 'раз в 5 мин') . PHP_EOL
-    . '• <b>WA listener</b>: ' . $fmt($waStatus) . PHP_EOL;
+$text = ($bad ? '⚠️' : '✅') . ' <b>Синки за ' . $fmt($dayLabel) . '</b> — ' . ($bad ? 'есть сбои' : 'всё в порядке') . PHP_EOL
+    . implode(PHP_EOL, array_map($fmt, $runLines)) . PHP_EOL
+    . 'WhatsApp: ' . $waWord
+    . (!empty($errLines) ? PHP_EOL . 'Ошибки — в файле следующим сообщением.' : '');
 
 $ok = $sendTelegram($tgToken, $tgChat, $text, $tgThread);
 if (!$ok) {

@@ -6,10 +6,12 @@
 import { tg } from './tg.js';
 
 export class ApiError extends Error {
-    constructor(code, status) {
-        super(code);
+    constructor(code, status, message = '') {
+        super(message || code);
         this.code = code;
         this.status = status;
+        /** Plain text for the user when the server worded it (staff screens). */
+        this.text = message;
     }
 }
 
@@ -35,7 +37,7 @@ async function request(method, path, body) {
     let data = null;
     try { data = await res.json(); } catch (_) { /* non-JSON error page */ }
     if (!res.ok || !data || data.ok !== true) {
-        throw new ApiError((data && data.error) || (res.status >= 500 ? 'internal' : 'bad_request'), res.status);
+        throw new ApiError((data && data.error) || (res.status >= 500 ? 'internal' : 'bad_request'), res.status, (data && data.message) || '');
     }
     return data;
 }
@@ -53,4 +55,7 @@ export const api = {
     place:    (payload)  => request('POST', '/orders', payload),
     profile:  (fields)   => request('POST', '/profile', fields),
     removeAddress: (id)  => request('DELETE', '/addresses/' + Number(id)),
+    stops:    ()         => request('GET',  '/stops'),
+    addStop:  (payload)  => request('POST', '/stops', payload),
+    endStop:  (id)       => request('POST', '/stops/' + Number(id) + '/end', {}),
 };

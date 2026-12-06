@@ -754,7 +754,9 @@ return [
         ),
     ),
     \App\Delivery\Http\DishStopController::class => fn($c) => new \App\Delivery\Http\DishStopController(
-        $c->get(\App\Delivery\Services\DishStopService::class), $c->get(\App\Delivery\Services\GuestMenuService::class), $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)),
+        $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)),
+    \App\Delivery\Http\StopListController::class => fn($c) => new \App\Delivery\Http\StopListController(
+        $c->get(\App\Delivery\Services\DishStopService::class), $c->get(\App\Delivery\Services\GuestMenuService::class)),
     \App\Delivery\Services\GuestMenuService::class => fn($c) =>
         new \App\Delivery\Services\GuestMenuService(
             new \App\Order\Services\CachingMenuProvider(

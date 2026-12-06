@@ -33,6 +33,7 @@ class AccessController
         'vposter_button' => 'Кнопка "Бронь в Постере"',
         'exclude_toggle' => 'Игнор + ✅ Принято',
         'telegram_ack'   => '✅ Принято (Telegram)',
+        'stoplist'       => 'Стоп-лист (Mini App, нужен Telegram-ник)',
         'aibot_finance'  => 'Бот: финансы (Telegram)',
         'aibot_office'   => 'Бот: задачи в офис (Telegram)',
     ];

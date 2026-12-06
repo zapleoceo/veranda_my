@@ -16,6 +16,7 @@ import { renderTrack, onTrackClick } from './views/track.js';
 import { renderOrders, onOrdersClick, resetOrdersCache } from './views/orders.js';
 import { renderProfile, onProfileClick } from './views/profile.js';
 import { openLogin } from './views/login.js';
+import { renderStops, onStopsClick, onStopsInput } from './views/stops.js';
 
 const SCREENS = {
     menu:     { render: renderMenu,     click: onMenuClick,     tab: 'menu' },
@@ -24,6 +25,7 @@ const SCREENS = {
     checkout: { render: renderCheckout, click: onCheckoutClick },
     pay:      { render: renderPay,      click: onPayClick },
     track:    { render: renderTrack, click: onTrackClick },
+    stops:    { render: renderStops, click: onStopsClick, input: onStopsInput },
 };
 
 const root = document.getElementById('screen');
@@ -103,6 +105,7 @@ function bindEvents() {
         SCREENS[name].click?.(e, root, ctx, params);
     });
     root.addEventListener('keydown', onMenuKey);
+    root.addEventListener('input', (e) => SCREENS[top().name].input?.(e, root, ctx));
     document.getElementById('scrim').addEventListener('click', (e) => {
         // Sheet content clicks are handled by the sheets themselves.
         if (e.target.closest('[data-go]')) { closeSheet(); ctx.go(e.target.closest('[data-go]').dataset.go); }
@@ -163,12 +166,19 @@ async function boot({ autoPhone = true } = {}) {
         // A bot button opens …/order/?order=<id>; a t.me link passes startapp=order_<id>.
         const fromUrl = new URLSearchParams(location.search).get('order') || '';
         const m = start.match(/^order_?(\d+)$/) || fromUrl.match(/^(\d+)$/);
-        if (m) ctx.go('pay', { id: Number(m[1]) }); // pay moves on to tracking by itself once paid
+        // Staff: the «Стоплист» button in the kitchen group opens startapp=stoplist.
+        const staff = start === 'stoplist';
+        if (staff && !session.can_manage_delivery) {
+            fatal('Только для сотрудников', 'Стоп-лист открывается тем, кому админ выдал право «Стоп-лист» в /admin/access и указал ваш Telegram-ник.', false);
+            return;
+        }
+        if (staff) ctx.go('stops');
+        else if (m) ctx.go('pay', { id: Number(m[1]) }); // pay moves on to tracking by itself once paid
         else show(true);
         // We're inside Telegram: ask for the number right away (one native
         // popup) on every launch until the guest shares it — the owner wants
         // every guest known; «Not now» still lets them look at the menu.
-        if (autoPhone && !session.profile && !m) openLogin(ctx, { auto: true });
+        if (autoPhone && !session.profile && !m && !staff) openLogin(ctx, { auto: true });
         if (dropped > 0) toast(t('menuChanged'));
     } catch (e) {
         if (e.code === 'auth_required') fatal(t('openInTelegram'), t('openInTelegramText'), false);

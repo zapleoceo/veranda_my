@@ -337,12 +337,8 @@ $app->group('/payday3', function (RouteCollectorProxy $g) {
     ->add(RequirePermission::for('payday'))
     ->add(AuthMiddleware::class);
 
-// Delivery settings live in the browser; authentication and explicit intake grants are independent.
-$app->group('/delivery-manager', function (RouteCollectorProxy $g) {
-    $g->get('[/]', [\App\Delivery\Http\DishStopController::class,'page']);
-    $g->post('/stops', [\App\Delivery\Http\DishStopController::class,'save'])->add(NewOrderCsrfMiddleware::class);
-    $g->post('/stops/{id:[0-9]+}/end', [\App\Delivery\Http\DishStopController::class,'end'])->add(NewOrderCsrfMiddleware::class);
-})->add(AuthMiddleware::class);
+// The stop list lives in the Mini App now; old links open it there.
+$app->get('/delivery-manager[/]', [\App\Delivery\Http\DishStopController::class,'page']);
 
 // /neworder — Manager Order. Session authentication and the separately
 // assigned neworder permission cover the page and every API endpoint.
@@ -397,6 +393,10 @@ $app->group('/order/api', function (RouteCollectorProxy $api) {
     $api->post('/orders/{id:[0-9]+}/check-payment', [\App\Delivery\Http\OrderApiController::class, 'checkPayment']);
     $api->post('/orders/{id:[0-9]+}/cancel', [\App\Delivery\Http\OrderApiController::class, 'cancel']);
     $api->post('/profile',           [\App\Delivery\Http\OrderApiController::class, 'profile']);
+    // Staff stop list (right «Стоп-лист» in /admin/access).
+    $api->get('/stops',              [\App\Delivery\Http\StopListController::class, 'index']);
+    $api->post('/stops',             [\App\Delivery\Http\StopListController::class, 'create']);
+    $api->post('/stops/{id:[0-9]+}/end', [\App\Delivery\Http\StopListController::class, 'end']);
 })->add(\App\Delivery\Http\TelegramAuthMiddleware::class);
 $app->get('/order/assets/{file:.+}', [StaticController::class, 'orderAssets']);
 
