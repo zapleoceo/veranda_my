@@ -30,15 +30,12 @@ export function renderCheckout(root, ctx) {
         return;
     }
 
-    const tot = store.totals();
     const deposit = Number(store.profile?.deposit_vnd) || 0;
     const addr =(store.profile?.addresses || []).find((a) => a.id === c.addressId);
     const newAddr = !addr && c.newAddress ? c.newAddress : null;
     ensureQuote(ctx);
-    const q = store.quote && store.quote.key === store.addressKey() ? store.quote : null;
-    // Owner's rules: flat fee, free from a threshold, all in one total.
-    const fee = deliveryFee(c, q, tot.total);
-    const payable = tot.total + (fee || 0);
+    // One calculation for «Итого» and the button.
+    const { tot, q, fee, payable } = summary();
     // A remembered choice this order no longer fits (deposit too small, cash
     // over the limit) quietly goes back to QR instead of a standing error.
     if ((c.pay === 'wallet' && payable > deposit) || (c.pay === 'cash' && !cashFits(payable))) {
@@ -133,10 +130,20 @@ function cashFits(payable) {
 
 /** What the guest will pay for the current checkout (food + delivery). */
 function currentPayable() {
+    return summary().payable;
+}
+
+/**
+ * The only place the order sum is worked out: food after the guest discount
+ * plus delivery under the owner's rules. A quote for another address (an
+ * answer that came back after the guest moved on) is ignored.
+ */
+export function summary() {
     const c = store.checkout;
+    const tot = store.totals();
     const q = store.quote && store.quote.key === store.addressKey() ? store.quote : null;
-    const food = store.totals().total;
-    return food + (deliveryFee(c, q, food) || 0);
+    const fee = deliveryFee(c, q, tot.total);
+    return { tot, q, fee, payable: tot.total + (fee || 0) };
 }
 
 /** Fetch a delivery quote when the address changed (debounced by key). */
@@ -207,11 +214,13 @@ export function openMode(ctx, after) {
         sheet.querySelector('#shPick').hidden = c.mode !== 'pickup';
         tg.haptic('select');
         store.save();
+        ctx.rerender(); // the sum under the sheet and on the button follow at once
     });
     sheet.addEventListener('change', (e) => {
         if (e.target.name !== 'addr') return;
         if (e.target.value === 'new') { c.addressId = null; } else { c.addressId = Number(e.target.value); }
         store.save();
+        ctx.rerender();
     });
     sheet.querySelector('#shNew').addEventListener('click', () => openNewAddress(ctx, after));
     sheet.querySelector('#shDone').addEventListener('click', () => closeSheet());

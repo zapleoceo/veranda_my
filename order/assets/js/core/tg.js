@@ -145,13 +145,17 @@ export const tg = {
         if (native) {
             if (this._mainHandler) W.MainButton.offClick(this._mainHandler);
             this._mainHandler = () => { if (active) onClick(); };
+            // Progress first, text last: the last event Telegram gets carries the
+            // final text and state (hideProgress() also re-enables the button on
+            // its own, setParams after it puts is_active back where we want it).
+            if (progress) W.MainButton.showProgress(false); else W.MainButton.hideProgress();
             W.MainButton.setParams({
                 text, is_visible: true, is_active: active,
                 ...(color ? { color } : {}),
             });
-            if (progress) W.MainButton.showProgress(false); else W.MainButton.hideProgress();
             W.MainButton.onClick(this._mainHandler);
             if (dom) dom.hidden = true;
+            this._resyncMain(text);
             return;
         }
         if (!dom) return;
@@ -161,6 +165,27 @@ export const tg = {
         dom.classList.toggle('loading', progress);
         dom.onclick = () => { if (active && !progress) onClick(); };
         document.body.classList.add('has-main');
+    },
+
+    /**
+     * Telegram's SDK sends a button update only when it differs from the last
+     * one it sent, and some Android clients drop an update now and then — the
+     * button then keeps an old sum («Заказать · 120 000» under «Итого 90 000»).
+     * Shortly after the last change, send the very same final state once more
+     * straight to the client; it is a no-op when nothing was lost.
+     */
+    _resyncMain(text) {
+        clearTimeout(this._mainResync);
+        const post = window.Telegram?.WebView?.postEvent;
+        if (typeof post !== 'function') return;
+        this._mainResync = setTimeout(() => {
+            const b = W.MainButton;
+            if (!b.isVisible || b.text !== text) return; // superseded or hidden: nothing to repeat
+            post('web_app_setup_main_button', false, {
+                is_visible: true, is_active: b.isActive, is_progress_visible: b.isProgressVisible,
+                text: b.text, color: b.color, text_color: b.textColor, has_shine_effect: false,
+            });
+        }, 350);
     },
 
     backButton(onClick) {
