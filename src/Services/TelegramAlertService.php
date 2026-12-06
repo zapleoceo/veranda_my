@@ -45,6 +45,9 @@ class TelegramAlertService
     {
         $ts = strtotime($lastSync);
         $when = $ts ? date('d.m H:i', $ts) : $lastSync;
+        // Host name only, no domain: keeps the line on one phone row and
+        // Telegram does not turn it into a link.
+        $srvTag = explode('.', trim($srvTag), 2)[0];
         return "Открыто чеков: {$m->openChecksDisplay}\n"
             . "Лимит времени: {$m->waitLimitMinutes} мин\n"
             . "В очереди: 🍸{$m->queueBar} / 🍔{$m->queueKitchen}\n"
@@ -322,7 +325,7 @@ class TelegramAlertService
                 [$today]
             )->fetchColumn();
 
-            $statusText = self::statusText($m, (string)$lastSync, $ignored, $autoClosed, trim((string) (php_uname('n') ?: '')));
+            $statusText = self::statusText($m, (string)$lastSync, $ignored, $autoClosed, (string) php_uname('n'));
             // Kept so a stop placed between ticks can redraw the board at once (KitchenBoardStops).
             $this->meta->set('telegram_status_base', $statusText);
             try {
