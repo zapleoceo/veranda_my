@@ -8,5 +8,9 @@
   "state_dir": "/volume1/afisha-private/state",
   "catalog": "/volume1/afisha-private/approved.json",
   "allowed_hosts": [],
-  "library_roots": ["/volume1/Movies","/volume1/Downloads"]
+  "library_roots": [
+    "/volume1/Movies",
+    "/volume1/Downloads"
+  ],
+  "enable_reviewed_torrents": false
 }

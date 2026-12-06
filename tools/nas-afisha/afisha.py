@@ -7,6 +7,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit, unquote
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from zoneinfo import ZoneInfo
+from reviewed_torrent import MAG, resolve as resolve_torrent
 TZ = ZoneInfo("Asia/Ho_Chi_Minh")
 PAGE = "https://veranda.my/ru/"
 FILM = re.compile(r'^\s*(\d{2}:\d{2})\s*[—–-]\s*«([^«»]{1,180})»\s*\(((?:19|20)\d{2})\)')
@@ -86,10 +87,17 @@ class Station:
         result=self.call("delete",id=ident,force_complete="false")
         if not isinstance(result,list) or len(result)!=1 or result[0]["id"]!=ident or result[0]["error"]!=0:
             raise RuntimeError("station did not confirm deletion")
-def select(catalog,film,hosts):
+def select(catalog,film,hosts,torrent_enabled=False):
     matches=[]
     for c in catalog:
         if key(c["title"],c["year"])!=film or c.get("approved") is not True:continue
+        if "torrent" in c:
+            if (torrent_enabled and "url" not in c and type(c.get("bytes")) is int
+                and 1_300_000_000<=c["bytes"]<=4_000_000_000 and isinstance(c.get("audio"),list)
+                and "ru" in c["audio"] and isinstance(c.get("rights_ref"),str) and c["rights_ref"].strip()
+                and isinstance(c.get("sha256"),str) and re.fullmatch(r"[a-f0-9]{64}",c["sha256"])):
+                matches.append((c,None))
+            continue
         u=urlsplit(c["url"]); filename=unquote(u.path.rsplit("/",1)[-1])
         if (u.scheme!="https" or u.hostname not in hosts or u.username or u.password or u.port not in (None,443)
             or u.query or u.fragment or "," in c["url"] or "\n" in c["url"]
@@ -99,7 +107,11 @@ def select(catalog,film,hosts):
             or "ru" not in c.get("audio",[]) or not c.get("rights_ref")):continue
         matches.append((c,filename))
     if len(matches)!=1:return None
-    return matches[0]
+    c,name=matches[0]
+    if name is None:
+        try:return resolve_torrent(c,hosts,fetch)
+        except (ValueError,OSError):return None
+    return c,name
 def digest(path):
     with open(path,"rb",opener=lambda p,f:os.open(p,f|os.O_NOFOLLOW)) as f:
         return hashlib.file_digest(f,"sha256").hexdigest() if hasattr(hashlib,"file_digest") else hash_file(f)
@@ -148,19 +160,27 @@ def single_task(tasks,job,user,share):
     if len(matches)>1:raise ValueError("ambiguous job; no action")
     if not matches:return None
     t=matches[0];d=t["additional"]["detail"]
-    if (t.get("username")!=user or t.get("type")!="http" or d.get("uri")!=job["source"]
+    if (t.get("username")!=user or t.get("type")!=("bt" if MAG.fullmatch(job["source"]) else "http") or d.get("uri")!=job["source"]
         or (job["task"] and t.get("id")!=job["task"]) or not re.fullmatch(r'dbid_[0-9]+',str(t.get("id","")))):
         raise ValueError("station ownership mismatch; no action")
     return t
-def tick(db,now,shows,catalog,hosts,root,share,library,station,cleanup=False):
+def tick(db,now,shows,catalog,hosts,root,share,library,station,cleanup=False,torrent_enabled=False):
     init(db);out=[];week=monday(now).isoformat()
     if now<cutoff(now):
         for film in sorted({k for when,k,_ in shows if now<when<cutoff(now) and monday(when)==monday(now)}):
             if db.execute("SELECT 1 FROM job WHERE film=? AND stage NOT IN ('purged')",(film,)).fetchone():continue
-            got=select(catalog,film,hosts)
+            got=select(catalog,film,hosts,torrent_enabled)
             if not got:out.append(("no-approved-source",film));continue
             c,name=got
             if media_present(library,c):out.append(("already-in-library",film));continue
+            if MAG.fullmatch(c["url"]):
+                # Never take over, remove, or duplicate an existing swarm.
+                bt=[t for t in station.tasks() if t.get("type")=="bt"]
+                uris=[t.get("additional",{}).get("detail",{}).get("uri") for t in bt]
+                if any(not isinstance(u,str) or not MAG.fullmatch(u) for u in uris):
+                    out.append(("unknown-existing-swarm-retained",film));continue
+                if any(u.lower()==c["url"].lower() for u in uris):
+                    out.append(("already-in-station",film));continue
             rel=secrets.token_hex(16);p=owned_path(root,rel);p.mkdir(mode=0o700)
             # Persist intent before submitting. If reply is lost, only reconcile; never blindly resubmit.
             db.execute("INSERT INTO job VALUES (?,?,?,?,?,?,?,NULL,'pending')",(week,film,rel,name,c["url"],c["sha256"],c["bytes"]));db.commit()
@@ -171,7 +191,7 @@ def tick(db,now,shows,catalog,hosts,root,share,library,station,cleanup=False):
         if t and j["stage"]=="pending":
             db.execute("UPDATE job SET stage='tracked',task=? WHERE folder=?",(t["id"],j["folder"]));db.commit();out.append(("verified-task",j["film"]))
         path=folder/j["name"]
-        if t and j["stage"]=="tracked" and t.get("status")=="finished" and now<cutoff(now):
+        if t and j["stage"]=="tracked" and (t.get("status")=="finished" or (MAG.fullmatch(j["source"]) and t.get("status")=="seeding")) and now<cutoff(now):
             if (not path.is_symlink() and path.is_file() and path.stat().st_nlink==1
                 and path.stat().st_size==j["bytes"] and digest(path)==j["sha"] and russian_audio(path)):
                 db.execute("UPDATE job SET stage='ready' WHERE folder=?",(j["folder"],));db.commit()
@@ -208,7 +228,7 @@ def main():
     conf=json.loads(Path(args.config).read_text())
     if conf.get("enable_downloads") is not True:raise ValueError("enable_downloads disabled")
     root=checked_root(conf["owned_root"])
-    if root.name!="Afisha" or root.parent.name.casefold()!="downloads":raise ValueError("owned root must be Downloads/Afisha")
+    if root.name!="Afisha" or root.parent.name.casefold() not in ("download","downloads"):raise ValueError("owned root must be Download/Afisha or Downloads/Afisha")
     share=conf["station_destination"]
     if share!="/".join(root.parts[-2:]):raise ValueError("share must match mount")
     roots=[checked_root(x) for x in conf["library_roots"]]
@@ -225,7 +245,7 @@ def main():
         try:
             with contextlib.closing(sqlite3.connect(st/"afisha.sqlite")) as db:
                 print(json.dumps(tick(db,now,shows,catalog,set(conf["allowed_hosts"]),root,share,roots,station,
-                    conf.get("enable_cleanup") is True),ensure_ascii=False))
+                    conf.get("enable_cleanup") is True,conf.get("enable_reviewed_torrents") is True),ensure_ascii=False))
         finally:station.close()
 if __name__=="__main__":
     try:main()
