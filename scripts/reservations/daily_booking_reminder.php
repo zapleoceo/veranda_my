@@ -15,7 +15,8 @@ if (PHP_SAPI !== 'cli') {
 // на сегодня, кино в афише, стоп-лист. Cron зовёт каждые 10 минут (cron/crontab.txt);
 // отправляем один раз в день, в 10:00–10:59 по времени заведения (сбой — повтор
 // через 10 минут); расписание не зависит от пояса сервера и летнего времени.
-//   --dry-run  напечатать сообщение на сегодня и ничего не отправлять.
+//   --dry-run  напечатать сообщение на сегодня и ничего не отправлять;
+//   --dry-run --date=YYYY-MM-DD  то же для другого дня (проверка формата).
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../../reservations/tg_config.php';
@@ -38,6 +39,9 @@ if ($spotTzName === '' || !in_array($spotTzName, timezone_identifiers_list(), tr
 date_default_timezone_set($spotTzName);
 $now = new DateTimeImmutable('now', new DateTimeZone($spotTzName));
 $today = $now->setTime(0, 0);
+foreach ($argv ?? [] as $a) {
+    if ($dryRun && preg_match('/^--date=(\d{4}-\d{2}-\d{2})$/', $a, $d)) $today = new DateTimeImmutable($d[1], new DateTimeZone($spotTzName));
+}
 
 $mark = Config::privateDir('cache') . '/morning_digest_' . $today->format('Y-m-d') . '.sent';
 if (!$dryRun && ((int)$now->format('G') !== SEND_HOUR || is_file($mark))) {
