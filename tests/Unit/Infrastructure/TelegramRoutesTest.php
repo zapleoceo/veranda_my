@@ -27,6 +27,15 @@ final class TelegramRoutesTest extends TestCase
         $this->assertNull($afisha['thread']);
     }
 
+    public function test_new_order_notice_is_off_until_a_chat_is_chosen(): void
+    {
+        $r = TelegramRoutes::decode('new_order', null, self::env(['TELEGRAM_CHAT_ID' => '-100555']));
+        $this->assertSame('', $r['chat'], 'no .env fallback: nothing posted to a chat nobody chose');
+        $saved = TelegramRoutes::decode('new_order', TelegramRoutes::encode('-1003889942420', 18305, true), self::env([]));
+        $this->assertSame(['-1003889942420', 18305], [$saved['chat'], $saved['thread']]);
+        $this->assertSame(['chat' => '-1003889942420', 'thread' => 18305], TelegramAdminController::parseTarget('https://t.me/c/3889942420/18305/19222'));
+    }
+
     public function test_saved_route_wins_over_env(): void
     {
         $raw = TelegramRoutes::encode('-1003889942420', 5279, true, 'zapleosoft', 'Старшие и отчеты');

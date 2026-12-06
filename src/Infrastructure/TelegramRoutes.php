@@ -42,6 +42,14 @@ final class TelegramRoutes
             'fallback' => '',
             'mention'  => true,
         ],
+        'new_order' => [
+            'title'    => 'Новый заказ (Mini App)',
+            'what'     => 'Номер, доставка или самовывоз, сумма и оплата — когда заказ ушёл в Poster. Без имени и адреса гостя: они в Poster',
+            'when'     => 'Сразу при каждом заказе',
+            'env'      => null,
+            'fallback' => '',   // off until a chat is chosen here
+            'mention'  => false,
+        ],
     ];
 
     /** @var array<string,array{chat:string,thread:?int,enabled:bool,mention:string,title:string}> */
