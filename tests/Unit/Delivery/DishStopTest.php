@@ -146,6 +146,18 @@ final class DishStopTest extends TestCase
         self::assertCount(2,$boom->activeList());
     }
 
+    public function testFinishedStopsComeInPagesNewestFirst(): void
+    {
+        $db=new FakeHoldsDb(); $s=new DishStopService($db);
+        for ($i=1; $i<=25; $i++) $s->add(300+$i,"D$i","@a","courier",15,"r",self::key($i));
+        foreach ($db->rows as $id=>$r) $db->rows[$id]["until_ts"] = $id <= 23 ? time()-100*$id : time()+600; // 24, 25 still on
+        $first=$s->endedPage(null,20);
+        self::assertSame(range(23,4),array_column($first,"id"),"newest finished first, 20 per page");
+        self::assertSame([3,2,1],array_column($s->endedPage(4,20),"id"));
+        self::assertSame([3,2,1],array_column($s->endedPage(null,20,time()-350),"id"),"since: only those that ended after the moment");
+        self::assertSame([25,24],array_column($s->activeRows(),"id"));
+    }
+
     public function testMissingTableMeansNoStops(): void
     {
         $db=new FakeHoldsDb(); $db->missing=true;

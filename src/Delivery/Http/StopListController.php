@@ -25,18 +25,35 @@ final class StopListController
         private readonly GuestMenuService $menu,
     ) {}
 
-    /** GET — what is stopped now and the recent log. */
+    public const TODAY_LOG = 5;
+    public const PAGE = 20;
+
+    /** GET — what is stopped now and today's log (the last few). */
     public function index(Request $request, ResponseInterface $response): ResponseInterface
     {
         return $this->guarded($request, $response, function (): array {
-            $now = time();
-            $active = $log = [];
-            foreach ($this->stops->history() as $r) {
-                $row = self::row($r);
-                if ((int)$r['until_ts'] > $now) $active[] = $row;
-                elseif (count($log) < 30) $log[] = $row;
-            }
-            return ['pos' => $this->stops->posConnected(), 'active' => $active, 'log' => $log];
+            $midnight = (new \DateTimeImmutable('today', new \DateTimeZone('Asia/Ho_Chi_Minh')))->getTimestamp();
+            $today = array_slice($this->stops->endedPage(null, self::TODAY_LOG, $midnight), 0, self::TODAY_LOG);
+            return [
+                'pos'    => $this->stops->posConnected(),
+                'active' => array_map([self::class, 'row'], $this->stops->activeRows()),
+                'log'    => array_map([self::class, 'row'], $today),
+                // Anything beyond what is shown (older days or more of today) → «Вся история».
+                'more'   => count($this->stops->endedPage(null, count($today) + 1)) > count($today),
+            ];
+        });
+    }
+
+    /** GET /stops/history?before=<id> — finished stops, PAGE at a time. */
+    public function history(Request $request, ResponseInterface $response): ResponseInterface
+    {
+        return $this->guarded($request, $response, function () use ($request): array {
+            $before = (int)($request->getQueryParams()['before'] ?? 0);
+            $rows = $this->stops->endedPage($before > 0 ? $before : null, self::PAGE + 1);
+            return [
+                'rows' => array_map([self::class, 'row'], array_slice($rows, 0, self::PAGE)),
+                'more' => count($rows) > self::PAGE,
+            ];
         });
     }
 

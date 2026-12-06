@@ -11,123 +11,115 @@ if (PHP_SAPI !== 'cli') {
     exit("Forbidden: скрипт запускается только из консоли.\n");
 }
 
-require_once __DIR__ . '/../../src/classes/Database.php';
-require_once __DIR__ . '/../../src/classes/TelegramBot.php';
+// Утренняя сводка персоналу (App\Reservations\MorningDigest): брони с сайта
+// на сегодня, кино в афише, стоп-лист. Cron зовёт каждые 10 минут (cron/crontab.txt);
+// отправляем один раз в день, в 10:00–10:59 по времени заведения (сбой — повтор
+// через 10 минут); расписание не зависит от пояса сервера и летнего времени.
+//   --dry-run  напечатать сообщение на сегодня и ничего не отправлять;
+//   --dry-run --date=YYYY-MM-DD  то же для другого дня (проверка формата).
+
+require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../../reservations/tg_config.php';
 
-$loadEnv = function (string $path): void {
-    if (!is_file($path)) return;
-    $lines = file($path, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-    if (!is_array($lines)) return;
-    foreach ($lines as $line) {
-        $t = trim($line);
-        if ($t === '' || $t[0] === '#' || strpos($t, '=') === false) continue;
-        [$name, $value] = explode('=', $line, 2);
-        $_ENV[trim($name)] = trim($value);
-    }
-};
+use App\Afisha\AfishaStore;
+use App\Delivery\Services\DishStopService;
+use App\Infrastructure\Config;
+use App\Infrastructure\Database;
+use App\Reservations\MorningDigest;
 
-$loadEnv(__DIR__ . '/../../.env');
+const SEND_HOUR = 10;
+
+Config::load(__DIR__ . '/../../.env');
+$dryRun = in_array('--dry-run', $argv ?? [], true);
 
 $spotTzName = trim((string)($_ENV['POSTER_SPOT_TIMEZONE'] ?? ''));
 if ($spotTzName === '' || !in_array($spotTzName, timezone_identifiers_list(), true)) {
     $spotTzName = 'Asia/Ho_Chi_Minh';
 }
 date_default_timezone_set($spotTzName);
+$now = new DateTimeImmutable('now', new DateTimeZone($spotTzName));
+$today = $now->setTime(0, 0);
+foreach ($argv ?? [] as $a) {
+    if ($dryRun && preg_match('/^--date=(\d{4}-\d{2}-\d{2})$/', $a, $d)) $today = new DateTimeImmutable($d[1], new DateTimeZone($spotTzName));
+}
+
+$mark = Config::privateDir('cache') . '/morning_digest_' . $today->format('Y-m-d') . '.sent';
+if (!$dryRun && ((int)$now->format('G') !== SEND_HOUR || is_file($mark))) {
+    exit(0);
+}
 
 $tgToken = reservations_tg_token();
 $tgChatId = reservations_tg_chat_id();
 $tgThreadId = reservations_tg_thread_id();
-if ($tgToken === '' || $tgChatId === '') {
+if (!$dryRun && ($tgToken === '' || $tgChatId === '')) {
     exit(0);
 }
 
-$dbHost = $_ENV['DB_HOST'] ?? 'localhost';
-$dbName = $_ENV['DB_NAME'] ?? 'veranda_my';
-$dbUser = $_ENV['DB_USER'] ?? 'veranda_my';
-$dbPass = $_ENV['DB_PASS'] ?? '';
-$tableSuffix = (string)($_ENV['DB_TABLE_SUFFIX'] ?? '');
+$db = null;
+try { $db = Database::getInstance(); } catch (Throwable) {}
 
-$today = (new DateTimeImmutable('now', new DateTimeZone($spotTzName)))->format('Y-m-d');
-$from = $today . ' 00:00:00';
-$to = $today . ' 23:59:59';
-
-$rows = [];
-$dbOk = true;
+// Bookings from the site for today. deleted_at: prod keeps old rows with a
+// zero date that means «not deleted».
+$bookings = [];
+$bookingsKnown = true;
 try {
-    $db = new \App\Classes\Database($dbHost, $dbName, $dbUser, $dbPass, $tableSuffix);
-    $db->createReservationsTable();
+    if ($db === null) throw new RuntimeException('no db');
     $t = $db->t('reservations');
     $rows = $db->query(
-        "SELECT id, qr_code, table_num, guests, start_time, tg_message_id
+        "SELECT start_time, guests, table_label, table_num, hall_id, spot_id, comment
          FROM {$t}
-         WHERE deleted_at IS NULL
+         WHERE (deleted_at IS NULL OR deleted_at = '0000-00-00 00:00:00')
            AND start_time BETWEEN ? AND ?
          ORDER BY start_time ASC, id ASC",
-        [$from, $to]
+        [$today->format('Y-m-d 00:00:00'), $today->format('Y-m-d 23:59:59')]
     )->fetchAll();
-    if (!is_array($rows)) $rows = [];
-} catch (Throwable $e) {
-    $rows = [];
-    $dbOk = false;
-}
-
-$esc = function (string $s): string {
-    return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
-};
-
-$tgMsgLink = function (string $chatId, int $messageId) use ($esc): string {
-    $chatId = trim($chatId);
-    if ($messageId <= 0) return '';
-    if (preg_match('/^-100(\d+)$/', $chatId, $m)) {
-        $internal = $m[1];
-        return 'https://t.me/c/' . $esc($internal) . '/' . $esc((string)$messageId);
-    }
-    return '';
-};
-
-$lines = [];
-$lines[] = '<b>Доброе утро, брони !!с сайта!! на сегодня</b> (' . $esc($today) . ')';
-$lines[] = '';
-
-if (!count($rows)) {
-    $lines[] = $dbOk ? 'Броней на сегодня нет.' : 'Не удалось проверить брони (ошибка БД).';
-} else {
-    $i = 0;
+    $halls = [];
+    try {
+        $spot = (int)($_ENV['POSTER_SPOT_ID'] ?? 1) ?: 1;
+        $halls = \App\Classes\PosterSpotHallsService::getHallsMap($db, (string)($_ENV['POSTER_API_TOKEN'] ?? ''), $spot);
+    } catch (Throwable) {}
     foreach ($rows as $r) {
-        if (!is_array($r)) continue;
-        $i++;
-        $id = (int)($r['id'] ?? 0);
-        $code = trim((string)($r['qr_code'] ?? ''));
-        if ($code === '') $code = (string)$id;
-        $tableNum = trim((string)($r['table_num'] ?? ''));
-        $guests = (int)($r['guests'] ?? 0);
-        $startRaw = trim((string)($r['start_time'] ?? ''));
-        $time = '';
-        try {
-            if ($startRaw !== '') {
-                $dt = new DateTimeImmutable($startRaw, new DateTimeZone($spotTzName));
-                $time = $dt->format('H:i');
-            }
-        } catch (Throwable $e) {
-            $time = '';
-        }
-
-        $mid = (int)($r['tg_message_id'] ?? 0);
-        $url = $tgMsgLink($tgChatId, $mid);
-        $codeHtml = $url !== '' ? ('<a href="' . $url . '">' . $esc($code) . '</a>') : ('<b>' . $esc($code) . '</b>');
-        $lines[] = $i . '. ' . $codeHtml . ', стол ' . $esc($tableNum) . ', ' . $esc((string)$guests) . ' чел, ' . $esc($time);
+        $bookings[] = [
+            'time'    => (new DateTimeImmutable((string)$r['start_time'], new DateTimeZone($spotTzName)))->format('H:i'),
+            'guests'  => (int)$r['guests'],
+            'hall'    => (string)($halls[(int)($r['hall_id'] ?? 0)] ?? ''),
+            'table'   => trim((string)($r['table_label'] ?? '')) !== '' ? (string)$r['table_label'] : (string)($r['table_num'] ?? ''),
+            'comment' => (string)($r['comment'] ?? ''),
+        ];
     }
+} catch (Throwable) {
+    $bookingsKnown = false;
 }
 
-$lines[] = '';
-$lines[] = 'Я вам каждое утро теперь напоминать буду.';
-
-$text = implode("\n", $lines);
-
+// Tonight's film from the site's afisha (a saved card of type «film» for today).
+$films = [];
 try {
-    $bot = new \App\Classes\TelegramBot($tgToken, $tgChatId);
-    $bot->sendMessage($text, $tgThreadId > 0 ? $tgThreadId : null);
-} catch (Throwable $e) {
+    $card = (new AfishaStore())->week($today->modify('monday this week')->format('Y-m-d'))['days'][(int)$today->format('w')] ?? null;
+    if (is_array($card) && ($card['type'] ?? '') === 'film') {
+        foreach ((array)($card['ru']['sessions'] ?? []) as $s) {
+            $films[] = ['time' => (string)($s['time'] ?? ''), 'text' => (string)($s['text'] ?? '')];
+        }
+        if ($films === [] && ($card['ru']['title'] ?? '') !== '') $films[] = ['time' => '', 'text' => (string)$card['ru']['title']];
+    }
+} catch (Throwable) {}
+
+// What is on the stop list right now.
+$stops = [];
+try {
+    if ($db !== null) $stops = (new DishStopService($db))->activeList();
+} catch (Throwable) {}
+
+$text = MorningDigest::build($today, $bookings, $films, $stops, $bookingsKnown);
+
+if ($dryRun) {
+    echo $text, "\n";
     exit(0);
+}
+
+$bot = new \App\Infrastructure\TelegramBotClient($tgToken, new \App\Infrastructure\HttpClient(timeoutSeconds: 10), $tgChatId);
+if ($bot->sendMessage($text, $tgThreadId > 0 ? $tgThreadId : null)) {
+    @file_put_contents($mark, $now->format('c'));
+    echo '[' . $now->format('c') . "] morning digest sent\n";
+} else {
+    echo '[' . $now->format('c') . "] morning digest NOT sent, will retry in 10 minutes (until 10:59)\n";
 }

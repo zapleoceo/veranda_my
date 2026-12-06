@@ -31,6 +31,7 @@ final class FakeHoldsDb extends Database
             preg_match('/ WHERE (.+?)(?: ORDER BY| LIMIT|$)/', $sql, $w);
             $rows = array_values(array_filter($this->rows, fn($r) => $this->match($r, $w[1] ?? '', $params)));
             if (str_contains($sql, 'ORDER BY id DESC')) $rows = array_reverse($rows);
+            if (preg_match('/ LIMIT (\d+)/', $sql, $l)) $rows = array_slice($rows, 0, (int)$l[1]);
             return new FakeStmt($rows, count($rows));
         }
         if (str_starts_with($sql, 'INSERT')) {
@@ -66,9 +67,9 @@ final class FakeHoldsDb extends Database
         $i = 0;
         foreach (explode(' AND ', $where) as $cond) {
             if (preg_match('/^(\w+) IS NULL$/', $cond, $m)) { if ($row[$m[1]] !== null) return false; continue; }
-            if (!preg_match("/^(\\w+)\\s*(=|>|<=)\\s*(\\?|'[^']*')$/", $cond, $m)) throw new \LogicException('unexpected condition: ' . $cond);
+            if (!preg_match("/^(\\w+)\\s*(=|>|<=|<)\\s*(\\?|'[^']*')$/", $cond, $m)) throw new \LogicException('unexpected condition: ' . $cond);
             $v = $m[3] === '?' ? $params[$i++] : trim($m[3], "'");
-            $ok = match ($m[2]) { '=' => (string)$row[$m[1]] === (string)$v, '>' => $row[$m[1]] > $v, '<=' => $row[$m[1]] <= $v };
+            $ok = match ($m[2]) { '=' => (string)$row[$m[1]] === (string)$v, '>' => $row[$m[1]] > $v, '<=' => $row[$m[1]] <= $v, '<' => $row[$m[1]] < $v };
             if (!$ok) return false;
         }
         return true;
