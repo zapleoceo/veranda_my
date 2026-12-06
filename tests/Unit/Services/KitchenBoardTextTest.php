@@ -11,23 +11,21 @@ use PHPUnit\Framework\TestCase;
 
 final class KitchenBoardTextTest extends TestCase
 {
-    public function test_board_keeps_the_layout_the_kitchen_is_used_to(): void
+    public function test_board_in_the_owners_layout(): void
     {
-        $m = (object)['openChecksDisplay' => '10', 'waitLimitMinutes' => 20, 'queueBar' => 0, 'queueKitchen' => 3,
-            'overdueBar' => 0, 'overdueKitchen' => 1, 'onTimeBar' => 123, 'onTimeKitchen' => 88];
+        $m = (object)["openChecksDisplay" => "17", "waitLimitMinutes" => 25, "queueBar" => 6, "queueKitchen" => 11,
+            "overdueBar" => 0, "overdueKitchen" => 3, "onTimeBar" => 135, "onTimeKitchen" => 98];
         $this->assertSame(
-            "Открыто чеков: 10\n"
-            . "Лимит времени: 20 мин\n"
-            . "В очереди: 🍸0 / 🍔3\n"
-            . "Долгих блюд: 🍸0 / 🍔1\n"
-            . "Время обновления: 2026-12-06 17:45:02\n"
-            . "Игноры: 2|0 ⚙️ 16\n"
-            . "В тайминге: 🍸123 / 🍔88\n"
-            . "Srv: sa133cb80.myhosting.works",
-            TelegramAlertService::statusText($m, '2026-12-06 17:45:02', ['items' => 2, 'tx' => 0], 16, 'sa133cb80.myhosting.works')
+            "Открыто чеков: 17\n"
+            . "Лимит времени: 25 мин\n"
+            . "В очереди: 🍸6 / 🍔11\n"
+            . "Долгих блюд: 🍸0 / 🍔3\n"
+            . "Игноры: 🍸2|🍔0 🤖17\n"
+            . "В тайминге: 🍸135 / 🍔98\n"
+            . "🖥 sa133cb80.myhosting.works 06.12 18:40",
+            TelegramAlertService::statusText($m, "2026-12-06 18:40:02", [2, 0], 17, "sa133cb80.myhosting.works")
         );
     }
-
     public function test_stop_list_is_listed_under_the_board(): void
     {
         $now = strtotime('2026-12-06 18:00:00 +07:00');
