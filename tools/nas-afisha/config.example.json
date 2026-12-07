@@ -8,5 +8,20 @@
   "state_dir": "/volume1/afisha-private/state",
   "catalog": "/volume1/afisha-private/approved.json",
   "allowed_hosts": [],
-  "library_roots": ["/volume1/Movies","/volume1/Downloads"]
+  "library_roots": [
+    "/volume1/Movies",
+    "/volume1/Downloads"
+  ],
+  "enable_reviewed_torrents": false,
+  "catalog_search": {
+    "enabled": false,
+    "search_url": "https://catalog.example/search",
+    "allowed_hosts": []
+  },
+  "telegram_reporting": {
+    "enabled": false,
+    "chat_id": null,
+    "topic_id": null,
+    "public_source_hosts": []
+  }
 }
