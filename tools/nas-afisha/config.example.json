@@ -13,6 +13,11 @@
     "/volume1/Downloads"
   ],
   "enable_reviewed_torrents": false,
+  "catalog_search": {
+    "enabled": false,
+    "search_url": "https://catalog.example/search",
+    "allowed_hosts": []
+  },
   "telegram_reporting": {
     "enabled": false,
     "chat_id": null,
