@@ -50,6 +50,14 @@ $targetText = static fn(?array $r) => $r === null || $r['chat'] === '' ? '' : $r
         </div>
     </form>
     <?php endforeach; ?>
+    <?php if (!empty($routes['afisha_film_search']['chat']) && !empty($routes['afisha_film_search']['thread']) && !empty($routes['afisha_film_search']['enabled'])): ?>
+    <form method="POST" style="border-top:1px solid #e5e7eb;padding:.9rem 0">
+        <input type="hidden" name="csrf_token" value="<?= $h($csrf) ?>">
+        <label for="afisha_post">Исходный анонс для разового поиска</label>
+        <input id="afisha_post" name="afisha_post" type="url" placeholder="https://t.me/…" maxlength="180" required>
+        <button type="submit" name="run_film_search" value="1" class="btn">Найти и отправить подборку</button>
+    </form>
+    <?php endif; ?>
 </div>
 
 <div class="card" style="max-width:900px">
