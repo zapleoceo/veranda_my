@@ -105,9 +105,13 @@ class TelegramAdminController
             $flash['err'] = 'В сохранённом анонсе не найдено фильмов с указанным годом.';
             return;
         }
-        $report = AfishaFilmSearch::report($days);
+        $details = [];
+        $report = AfishaFilmSearch::report($days, diagnostic: static function (string $line) use (&$details): void {
+            $details[] = $line;
+        });
         if (!str_contains($report, '<a href=')) {
-            $flash['err'] = 'Поиск не вернул подходящих раздач. Сообщение не отправлено.';
+            $flash['err'] = 'Поиск не вернул подходящих раздач. Сообщение не отправлено. '
+                . implode('; ', array_slice($details, 0, 12));
             return;
         }
         // Only one explicit replay per announcement. Uncertain delivery is never retried automatically.

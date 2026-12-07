@@ -76,7 +76,7 @@ final class AfishaFilmSearch
     }
 
     /** @param callable(string):array|null $search */
-    public static function report(array $days, ?callable $search = null): string
+    public static function report(array $days, ?callable $search = null, ?callable $diagnostic = null): string
     {
         $films = self::films($days);
         if ($films === []) {
@@ -94,8 +94,19 @@ final class AfishaFilmSearch
         foreach ($films as $film) {
             $title = self::escape($film['title']) . ' (' . $film['year'] . ')';
             try {
-                $best = self::best($search(($film['alias'] ?: $film['title']) . ' ' . $film['year']), $film);
-            } catch (\Throwable) {
+                $primary = $film['alias'] ?: $film['title'];
+                $rows = $search($primary . ' ' . $film['year']);
+                $best = self::best($rows, $film);
+                if ($diagnostic !== null) $diagnostic($film['title'] . ': ' . count($rows) . ' результатов');
+                if ($best === null && self::normalize($primary) !== self::normalize($film['title'])) {
+                    $rows = $search($film['title'] . ' ' . $film['year']);
+                    $best = self::best($rows, $film);
+                    if ($diagnostic !== null) $diagnostic($film['title'] . ': ' . count($rows) . ' результатов по русскому названию');
+                }
+            } catch (\Throwable $e) {
+                $detail = $e instanceof \RuntimeException
+                    && preg_match('/^(HTTP|cURL) [0-9]+$/D', $e->getMessage()) ? $e->getMessage() : 'ошибка ответа';
+                if ($diagnostic !== null) $diagnostic($film['title'] . ': ' . $detail);
                 $out[] = $title . ': поиск недоступен';
                 continue;
             }
@@ -165,9 +176,13 @@ final class AfishaFilmSearch
         ]);
         $ok = curl_exec($ch);
         $status = curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $errno = curl_errno($ch);
         curl_close($ch);
-        if ($ok === false || $status !== 200) {
-            throw new \RuntimeException('Поставщик поиска недоступен');
+        if ($ok === false) {
+            throw new \RuntimeException('cURL ' . $errno);
+        }
+        if ($status !== 200) {
+            throw new \RuntimeException('HTTP ' . $status);
         }
         $data = json_decode($body, true, 64, JSON_THROW_ON_ERROR);
         $rows = is_array($data) ? ($data['Results'] ?? $data) : null;
