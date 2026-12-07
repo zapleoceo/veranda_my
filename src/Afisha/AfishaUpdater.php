@@ -190,6 +190,25 @@ final class AfishaUpdater
             'text' => '↩️ Откатить это изменение',
             'callback_data' => 'afisha_undo:' . str_replace('-', '', $weekStart),
         ]]]);
+
+        // Search is optional and runs only after the calendar and normal report are done.
+        $target = $this->routes?->target('afisha_film_search');
+        if ($target !== null) {
+            try {
+                $this->sendFilmSearchReport($plan['days'], $target);
+            } catch (\Throwable) {
+                $this->logger->warning('afisha.film_search_failed', ['msg_id' => $messageId]);
+            }
+        }
+    }
+
+    /** @param array{chat:string,thread:?int} $target */
+    private function sendFilmSearchReport(array $days, array $target): void
+    {
+        $report = AfishaFilmSearch::report($days);
+        if ($report !== '' && !$this->bot->withChatId($target['chat'])->sendMessage($report, $target['thread'])) {
+            $this->logger->warning('afisha.film_search_notify_failed');
+        }
     }
 
     /**
