@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Controllers\Admin;
 
+use App\Afisha\AfishaFilmSearch;
+use App\Afisha\AfishaStore;
 use App\Delivery\Infrastructure\StaffNotifySettings;
 use App\Infrastructure\Config;
 use App\Infrastructure\Database;
@@ -28,12 +30,16 @@ class TelegramAdminController
         'exclude_partners_from_load' => 0,
     ];
 
+    private readonly TelegramRoutes $routes;
+
     public function __construct(
         private readonly Database $db,
         private readonly TelegramBotClient $bot,
-        private readonly ?TelegramRoutes $routes = null,
+        ?TelegramRoutes $routes = null,
         private readonly ?StaffNotifySettings $staff = null,
-    ) {}
+    ) {
+        $this->routes = $routes ?? new TelegramRoutes($db);
+    }
 
     public function index(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
@@ -52,6 +58,8 @@ class TelegramAdminController
                 return $this->_ajaxTest($request, $response);
             } elseif (isset($body['save_settings'])) {
                 $this->_saveSettings($body, $flash);
+            } elseif (isset($body['run_film_search'])) {
+                $this->_runFilmSearch($body, $flash);
             } elseif (isset($body['save_route'])) {
                 $this->_saveRoute($body, $flash);
             }
@@ -62,7 +70,7 @@ class TelegramAdminController
         $routeDefs    = TelegramRoutes::ROUTES;
         $routes       = [];
         foreach (array_keys($routeDefs) as $key) {
-            $routes[$key] = $this->routes?->get($key);
+            $routes[$key] = $this->routes->get($key);
         }
         $overview = $this->_overview();
         $csrf     = Csrf::token();
@@ -74,11 +82,69 @@ class TelegramAdminController
         return $this->_layout($response, (string) $content, $userEmail, $flash);
     }
 
+    private function _runFilmSearch(array $body, array &$flash): void
+    {
+        $post = AfishaStore::postUrl($body['afisha_post'] ?? null);
+        $target = $this->routes->target('afisha_film_search');
+        if ($post === '' || $target === null || $target['thread'] === null) {
+            $flash['err'] = 'Укажите ссылку на анонс и сохраните активную тему для подборки.';
+            return;
+        }
+        $store = new AfishaStore();
+        $monday = new \DateTimeImmutable('monday this week', new \DateTimeZone('Asia/Ho_Chi_Minh'));
+        $days = [];
+        for ($i = 0; $i <= 2; $i++) {
+            $week = $store->week($monday->modify("+{$i} weeks")->format('Y-m-d'));
+            $matched = array_filter($week['days'] ?? [], static fn (array $day): bool => ($day['post'] ?? '') === $post);
+            if ($matched !== []) {
+                $days = $matched;
+                break;
+            }
+        }
+        if (AfishaFilmSearch::films($days) === []) {
+            $flash['err'] = 'В сохранённом анонсе не найдено фильмов с указанным годом.';
+            return;
+        }
+        $report = AfishaFilmSearch::report($days);
+        if (!str_contains($report, '<a href=')) {
+            $flash['err'] = 'Поиск не вернул подходящих раздач. Сообщение не отправлено.';
+            return;
+        }
+        // Only one explicit replay per announcement. Uncertain delivery is never retried automatically.
+        if (Config::get('PRIVATE_DIR') === '') {
+            $flash['err'] = 'Нет закрытой папки для журнала отправки.';
+            return;
+        }
+        $receipt = Config::privateDir('afisha') . '/film-replay-' . hash('sha256', $post) . '.txt';
+        $handle = @fopen($receipt, 'x');
+        if ($handle === false) {
+            $prior = is_file($receipt) ? trim((string) @file_get_contents($receipt)) : '';
+            $flash['err'] = ctype_digit($prior)
+                ? 'Подборка уже отправлена. Telegram ID: ' . $prior . '.'
+                : 'Повтор остановлен: сначала проверьте тему Telegram и журнал отправки.';
+            return;
+        }
+        $id = null;
+        try {
+            $id = $this->bot->withChatId($target['chat'])->sendMessageGetId($report, $target['thread']);
+        } catch (\Throwable) {
+            // A transport failure may have occurred after Telegram accepted it.
+        } finally {
+            fwrite($handle, $id !== null && $id > 0 ? (string) $id : 'uncertain');
+            fclose($handle);
+        }
+        if ($id === null || $id < 1) {
+            $flash['err'] = 'Telegram не вернул ID. Перед повтором проверьте, появилось ли сообщение.';
+            return;
+        }
+        $flash['ok'] = 'Подборка отправлена. Telegram ID: ' . $id . '.';
+    }
+
     /** One route: where it goes, on/off, who is tagged; optionally a test message. */
     private function _saveRoute(array $body, array &$flash): void
     {
         $key = (string) ($body['route'] ?? '');
-        if ($this->routes === null || !isset(TelegramRoutes::ROUTES[$key])) {
+        if (!isset(TelegramRoutes::ROUTES[$key])) {
             $flash['err'] = 'Неизвестное уведомление.';
             return;
         }
