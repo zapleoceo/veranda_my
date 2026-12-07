@@ -1,5 +1,6 @@
 import contextlib
 import datetime as dt
+import html
 import json
 import sqlite3
 import tempfile
@@ -58,6 +59,60 @@ class SearchTest(unittest.TestCase):
             resolve.assert_called_once_with(API)
         self.assertEqual(calls, [(SEARCH, {"title": "тест", "year": "2026", "language": "ru"})])
         self.assertEqual(uploads, [MAG])
+
+    def test_published_week_parses_all_five_and_creates_no_unapproved_jobs(self):
+        notes = {
+            1: '19:00 — Дискотека по бачате, до 22:00',
+            2: '18:00 — «Феи» (2008), детский сеанс\n'
+               '20:00 — «Ограбление по-итальянски» (2003), взрослый сеанс',
+            3: '19:00 — «Бойцовский клуб» (1999)',
+            4: '18:00 — «Динозавр» (2000), детский сеанс\n'
+               '20:00 — «Главный герой» (2021), взрослый сеанс',
+            5: '19:00',
+            6: '19:00 — Рядновы',
+            0: '19:00',
+        }
+        markup = ''.join(
+            f'<button class="tonight__day-card" data-day="{day}" '
+            f'data-date="{7 + (day-1)%7:02}.12" '
+            f'data-cta="{"Афиша фильмов" if day in (2, 3, 4) else "Забронировать"}" '
+            f'data-post="https://t.me/gamezone_vietnam/2117/7285" '
+            f'data-note="{html.escape(note, quote=True)}"></button>'
+            for day, note in notes.items()
+        )
+        now = dt.datetime(2026, 12, 7, 14, 37, tzinfo=afisha.TZ)
+        shows, unparsed = afisha.schedule(markup, now)
+        self.assertEqual(unparsed, 0)
+        self.assertEqual([(s[0].day, s[0].hour, s[2]) for s in shows], [
+            (8, 18, 'Феи'), (8, 20, 'Ограбление по-итальянски'),
+            (9, 19, 'Бойцовский клуб'), (10, 18, 'Динозавр'),
+            (10, 20, 'Главный герой'),
+        ])
+
+        class NoWriteStation:
+            user = "fixture"
+            def tasks(self):
+                return []
+            def __getattr__(self, name):
+                raise AssertionError(f"unexpected NAS write: {name}")
+
+        calls = []
+        def empty_catalog(url, body):
+            calls.append(body)
+            return b'{"releases":[]}'
+
+        search = afisha.CatalogSearch(dict(search_url=SEARCH, allowed_hosts=list(HOSTS)), empty_catalog)
+        with (tempfile.TemporaryDirectory() as d,
+              contextlib.closing(sqlite3.connect(":memory:")) as db):
+            root = Path(d)
+            out = afisha.tick(db, now, shows, [], HOSTS, root, "Download/Afisha",
+                              [root], NoWriteStation(), torrent_enabled=True, catalog_search=search)
+            self.assertEqual(out, sorted(("no-approved-source", show[1]) for show in shows))
+            self.assertEqual(db.execute("SELECT count(*) FROM job").fetchone()[0], 0)
+        self.assertCountEqual(calls, [
+            {"title": show[1].rsplit("|", 1)[0], "year": show[1].rsplit("|", 1)[1], "language": "ru"}
+            for show in shows
+        ])
 
     def test_unknown_or_ambiguous_result_is_not_resolved(self):
         for rows in ([RELEASE, RELEASE], [{"title": "Тест"}], [{"year": 2026}], []):
