@@ -368,7 +368,7 @@ class WebhookController
                 fastcgi_finish_request();
             }
             ignore_user_abort(true);
-            set_time_limit(120);
+            set_time_limit(AfishaUpdater::AI_DEADLINE_SEC + 60);
             try {
                 $updater->handle($msg);
             } catch (\Throwable $e) {

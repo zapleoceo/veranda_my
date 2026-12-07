@@ -29,6 +29,13 @@ final class AfishaUpdater
 {
     private const MIN_TEXT = 25;
 
+    /**
+     * Сколько ждём разбор. Разбор идёт после ответа Telegram, спешить некуда, а
+     * при перегрузке Gemini брокер перебирает ключи: 07.12 задача 647645 вернула
+     * верную афишу через 65 с, и 60-секундный срок выбросил готовый результат.
+     */
+    public const AI_DEADLINE_SEC = 180;
+
     /** Сколько дней недели должно быть названо, чтобы считать сообщение полной афишей. */
     private const FULL_WEEK_DAYS = 5;
 
@@ -89,7 +96,7 @@ final class AfishaUpdater
 
         $today = new \DateTimeImmutable('now', new \DateTimeZone(self::TZ));
         try {
-            $ai = $this->ai->structured($this->messages($text, $today, self::author($msg)), 'afisha', self::schema());
+            $ai = $this->ai->structured($this->messages($text, $today, self::author($msg)), 'afisha', self::schema(), 4000, self::AI_DEADLINE_SEC);
             $plan = AfishaPlan::fromAi($ai, $today);
         } catch (\Throwable $e) {
             $this->logger->error('afisha.parse_failed', ['msg_id' => $messageId, 'err' => $e->getMessage()]);
