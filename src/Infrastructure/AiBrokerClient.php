@@ -33,7 +33,7 @@ final class AiBrokerClient
      * Запрос со строгой JSON-схемой: провайдер грамматически ограничен схемой,
      * поэтому невалидный JSON вернуться не может.
      *
-     * @param array<array{role:string,content:string}> $messages
+     * @param array<array{role:string,content:string|list<array<string,mixed>>}> $messages
      * @param array<string,mixed>                      $schema
      * @return array<string,mixed>
      *
