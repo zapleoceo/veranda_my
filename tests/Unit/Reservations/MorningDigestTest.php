@@ -42,6 +42,23 @@ final class MorningDigestTest extends TestCase
         $this->assertStringNotContainsString('напоминать', $text);
     }
 
+    public function test_booking_codes_link_to_the_original_group_messages(): void
+    {
+        $first = ['id' => 4, 'qr_code' => 'A<&"', 'tg_message_id' => 21, 'time' => '13:00', 'guests' => 2,
+            'table' => '1 & 2', 'comment' => '<ok> @example https://example.org'];
+        $second = ['id' => 5, 'qr_code' => ' ', 'tg_message_id' => 22, 'time' => '14:00', 'guests' => 1];
+        $text = MorningDigest::build(self::day(), [$first, $second], [], [], true, '-100123456');
+        $this->assertStringContainsString('• <a href="https://t.me/c/123456/21">A&lt;&amp;&quot;</a>, 13:00 — 2 гостя, стол 1 &amp; 2 — &lt;ok&gt;', $text);
+        $this->assertStringContainsString('• <a href="https://t.me/c/123456/22">5</a>, 14:00', $text);
+        $this->assertStringNotContainsString('example', $text);
+        foreach ([['123456', 21], ['@example', 21], ['-100123456', 0], ['-100123456', -1]] as [$chatId, $mid]) {
+            $first['tg_message_id'] = $mid;
+            $plain = MorningDigest::build(self::day(), [$first], [], [], true, $chatId);
+            $this->assertStringContainsString('<b>A&lt;&amp;&quot;</b>, 13:00', $plain);
+            $this->assertStringNotContainsString('href=', $plain);
+        }
+    }
+
     public function test_quiet_day_is_one_line_and_hides_empty_blocks(): void
     {
         $this->assertSame(

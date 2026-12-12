@@ -66,7 +66,7 @@ try {
     if ($db === null) throw new RuntimeException('no db');
     $t = $db->t('reservations');
     $rows = $db->query(
-        "SELECT start_time, guests, table_label, table_num, hall_id, spot_id, comment
+        "SELECT id, qr_code, tg_message_id, start_time, guests, table_label, table_num, hall_id, spot_id, comment
          FROM {$t}
          WHERE (deleted_at IS NULL OR deleted_at = '0000-00-00 00:00:00')
            AND start_time BETWEEN ? AND ?
@@ -80,6 +80,9 @@ try {
     } catch (Throwable) {}
     foreach ($rows as $r) {
         $bookings[] = [
+            'id' => (int)$r['id'],
+            'qr_code' => (string)($r['qr_code'] ?? ''),
+            'tg_message_id' => (int)($r['tg_message_id'] ?? 0),
             'time'    => (new DateTimeImmutable((string)$r['start_time'], new DateTimeZone($spotTzName)))->format('H:i'),
             'guests'  => (int)$r['guests'],
             'hall'    => (string)($halls[(int)($r['hall_id'] ?? 0)] ?? ''),
@@ -109,7 +112,7 @@ try {
     if ($db !== null) $stops = (new DishStopService($db))->activeList();
 } catch (Throwable) {}
 
-$text = MorningDigest::build($today, $bookings, $films, $stops, $bookingsKnown);
+$text = MorningDigest::build($today, $bookings, $films, $stops, $bookingsKnown, $tgChatId);
 
 if ($dryRun) {
     echo $text, "\n";
