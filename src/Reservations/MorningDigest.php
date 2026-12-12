@@ -26,12 +26,12 @@ final class MorningDigest
     private const DAYS = ['воскресенье', 'понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота'];
 
     /**
-     * @param list<array{time:string,guests:int,hall?:string,table?:string,comment?:string}> $bookings
+     * @param list<array{time:string,guests:int,id?:int,qr_code?:string,tg_message_id?:int,hall?:string,table?:string,comment?:string}> $bookings
      * @param list<array{time:string,text:string}> $films today's film sessions
      * @param list<array{dish_name:string,mode:string,until_ts:int|string}> $stops
      * @param bool $bookingsKnown false when the database could not be read
      */
-    public static function build(\DateTimeImmutable $today, array $bookings, array $films, array $stops, bool $bookingsKnown = true): string
+    public static function build(\DateTimeImmutable $today, array $bookings, array $films, array $stops, bool $bookingsKnown = true, string $chatId = ''): string
     {
         $lines = [
             '☀️ <b>Доброе утро, команда!</b>',
@@ -52,7 +52,7 @@ final class MorningDigest
                     trim((string)($b['table'] ?? '')) !== '' ? 'стол ' . trim((string)$b['table']) : '',
                 ])));
                 $comment = self::cleanComment((string)($b['comment'] ?? ''));
-                $lines[] = '• ' . self::esc($b['time']) . ' — ' . self::guests((int)$b['guests'])
+                $lines[] = '• ' . self::bookingCode($b, $chatId) . self::esc($b['time']) . ' — ' . self::guests((int)$b['guests'])
                     . ($where !== '' ? ', ' . self::esc($where) : '')
                     . ($comment !== '' ? ' — ' . self::esc($comment) : '');
             }
@@ -80,6 +80,20 @@ final class MorningDigest
         }
 
         return implode("\n", $lines);
+    }
+
+    private static function bookingCode(array $booking, string $chatId): string
+    {
+        $code = trim((string)($booking['qr_code'] ?? ''));
+        if ($code === '') $code = (string)($booking['id'] ?? '');
+        if ($code === '') return '';
+
+        $label = self::esc($code);
+        $messageId = (int)($booking['tg_message_id'] ?? 0);
+        if ($messageId > 0 && preg_match('/^-100(\d+)$/D', trim($chatId), $m)) {
+            return '<a href="https://t.me/c/' . $m[1] . '/' . $messageId . '">' . $label . '</a>, ';
+        }
+        return '<b>' . $label . '</b>, ';
     }
 
     /** 1 гость, 2 гостя, 5 гостей, 21 гость. */
