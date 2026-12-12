@@ -16,7 +16,9 @@ if (PHP_SAPI !== 'cli') {
 // отправляем один раз в день, в 10:00–10:59 по времени заведения (сбой — повтор
 // через 10 минут); расписание не зависит от пояса сервера и летнего времени.
 //   --dry-run  напечатать сообщение на сегодня и ничего не отправлять;
-//   --dry-run --date=YYYY-MM-DD  то же для другого дня (проверка формата).
+//   --dry-run --date=YYYY-MM-DD  то же для другого дня (проверка формата);
+//   --force    отправить сейчас, не дожидаясь 10:00 и игнорируя отметку «уже
+//              отправлено» (ручная переотправка после правки текста).
 
 require_once __DIR__ . '/../../vendor/autoload.php';
 require_once __DIR__ . '/../../reservations/tg_config.php';
@@ -31,6 +33,7 @@ const SEND_HOUR = 10;
 
 Config::load(__DIR__ . '/../../.env');
 $dryRun = in_array('--dry-run', $argv ?? [], true);
+$force = in_array('--force', $argv ?? [], true);
 
 $spotTzName = trim((string)($_ENV['POSTER_SPOT_TIMEZONE'] ?? ''));
 if ($spotTzName === '' || !in_array($spotTzName, timezone_identifiers_list(), true)) {
@@ -44,7 +47,7 @@ foreach ($argv ?? [] as $a) {
 }
 
 $mark = Config::privateDir('cache') . '/morning_digest_' . $today->format('Y-m-d') . '.sent';
-if (!$dryRun && ((int)$now->format('G') !== SEND_HOUR || is_file($mark))) {
+if (!$dryRun && !$force && ((int)$now->format('G') !== SEND_HOUR || is_file($mark))) {
     exit(0);
 }
 
