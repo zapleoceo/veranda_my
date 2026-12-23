@@ -121,8 +121,8 @@ $app->get('/auth_callback.php', [CallbackController::class, 'handle']);
 
 // Legacy /dashboard, /dashboard/, /dashboard.php → /admin (DashboardController
 // inside the Admin group renders the same kitchen-stats chart via layout.php
-// with sidebar). The ?resync=1 launcher that used to live in dashboard/index.php
-// is reachable at /rawdata?resync=1 (RawdataController already owns it).
+// with sidebar). Пересинк кухни за период: POST /rawdata с полем resync=1
+// (право admin) или /admin/sync.
 $app->get('/dashboard',     function ($req, $res) { return $res->withHeader('Location', '/admin')->withStatus(302); });
 $app->get('/dashboard/',    function ($req, $res) { return $res->withHeader('Location', '/admin')->withStatus(302); });
 $app->get('/dashboard.php', function ($req, $res) { return $res->withHeader('Location', '/admin')->withStatus(302); });
@@ -249,8 +249,10 @@ $app->get('/bloggers/logout', [BloggerCabinetController::class, 'logout']);
 // Без сессии: доступ только по X-Report-Secret == BANYA_REPORT_SECRET.
 $app->get('/internal/banya-month-summary', [\App\Controllers\BanyaReportController::class, 'monthSummary']);
 
-// Phase 4: reservations (auth-protected)
+// Phase 4: reservations. Право `reservations` (или admin) — на страницу и на
+// каждое её действие; проверки внутри контроллера сужают отдельные действия.
 $app->map(['GET', 'POST'], '/reservations[/]', [ReservationsController::class, 'index'])
+    ->add(RequirePermission::for('reservations'))
     ->add(AuthMiddleware::class);
 
 // Финансовый отчёт (P&L) — живая выручка/расходы из Poster. Право `cashflow`

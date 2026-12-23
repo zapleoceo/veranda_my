@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Infrastructure\Permissions;
 use App\Services\RawdataService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -28,7 +29,7 @@ class RawdataController
             return $this->_handleToggleExclude($request, $response);
         }
 
-        if (($query['resync'] ?? '') === '1') {
+        if (($query['resync'] ?? $body['resync'] ?? '') === '1') {
             return $this->_handleResync($request, $response);
         }
 
@@ -124,9 +125,15 @@ class RawdataController
 
     private function _handleResync(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
-        $q        = $request->getQueryParams();
-        $dateFrom = $q['dateFrom'] ?? date('Y-m-d');
-        $dateTo   = $q['dateTo'] ?? date('Y-m-d');
+        if (!Permissions::isAdmin()) return Permissions::denyHtml($response);
+        if ($request->getMethod() !== 'POST') {
+            $response->getBody()->write('Method not allowed');
+            return $response->withStatus(405)->withHeader('Allow', 'POST')->withHeader('Content-Type', 'text/plain');
+        }
+
+        $q        = (array)($request->getParsedBody() ?? []) + $request->getQueryParams();
+        $dateFrom = (string)($q['dateFrom'] ?? date('Y-m-d'));
+        $dateTo   = (string)($q['dateTo'] ?? date('Y-m-d'));
 
         $this->service->startResync($dateFrom, $dateTo);
 

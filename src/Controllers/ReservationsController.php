@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Infrastructure\Permissions;
 use App\Services\PosterReservationsService;
 use App\Services\ReservationMessagingService;
 use App\Services\ReservationsService;
@@ -326,7 +327,6 @@ class ReservationsController
 
     private function _can(string $perm): bool
     {
-        $perms = $_SESSION['user_permissions'] ?? null;
-        return !is_array($perms) || !empty($perms[$perm]);
+        return Permissions::can($perm);
     }
 }
