@@ -164,9 +164,51 @@ export async function loadShots() {
     }
 }
 
+/** Narrowest usable sidebar and its gap to the tables, CSS px (= payday3.css). */
+const SIDE_MIN = 150;
+const SIDE_GAP = 8;
+
+/** Does the calendar fit right of the tables without squeezing them? Pure. */
+export function fitsBeside({ room, tables, zoom = 1 }) {
+    return tables > 0 && tables + (SIDE_GAP + SIDE_MIN) * zoom <= room;
+}
+
+/**
+ * Beside the tables and open when there is room, otherwise one folded line
+ * under them. The fold is touched only when the place changes, so the
+ * operator's own open/close survives resizes and table reloads.
+ */
+function initPlacement() {
+    const row = $('pd3MainRow'), fold = $('pd3ShotsFold'), page = $('pd3Root');
+    const card = row?.querySelector('.pd3-graph-card');
+    const grid = card?.querySelector('.pd3-graph__grid');
+    if (!row || !fold || !grid || !page?.parentElement) return;
+    let beside = null;
+    const place = () => {
+        const next = fitsBeside({
+            room: page.parentElement.getBoundingClientRect().right - row.getBoundingClientRect().left,
+            tables: grid.getBoundingClientRect().width,
+            zoom: row.offsetWidth ? row.getBoundingClientRect().width / row.offsetWidth : 1,
+        });
+        if (next === beside) return;
+        beside = next;
+        row.classList.toggle('is-beside', beside);
+        fold.open = beside;
+    };
+    place();
+    if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(place);
+        ro.observe(page.parentElement);
+        ro.observe(grid);
+    } else {
+        window.addEventListener('resize', place);
+    }
+}
+
 export function initShots() {
     if (mounted || !$('pd3Shots')) return;
     mounted = true;
+    initPlacement();
     $('pd3ShotsPrev').onclick = () => { if (month) moveMonth(-1); };
     $('pd3ShotsNext').onclick = () => { if (month) moveMonth(1); };
     $('pd3ShotsClose').onclick = () => {
