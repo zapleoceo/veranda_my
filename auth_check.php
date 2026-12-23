@@ -33,9 +33,9 @@ $db = new \App\Classes\Database($dbHost, $dbName, $dbUser, $dbPass, $tableSuffix
 // Session-based auth gate. This file is only required by AJAX-only handlers
 // in banya/roma/employees/index.php — all of which run inside Slim's
 // AuthMiddleware (the Apache .htaccess delegator bounces requests through
-// public/index.php first). The middleware already started the session and
-// loaded user_permissions; this guard is a defence-in-depth fallback for
-// any cron / CLI / out-of-band path that still requires this file.
+// public/index.php first). The middleware already started the session, checked
+// the employee and loaded user_permissions (UserPermissionsService); this file
+// never loads rights itself: none in the session means none granted.
 if (session_status() === PHP_SESSION_NONE) {
     @session_start();
 }
@@ -53,65 +53,6 @@ if (empty($_SESSION['user_email'])) {
 header('X-Robots-Tag: noindex, nofollow', true);
 header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0', true);
 header('Pragma: no-cache', true);
-
-if (!function_exists('veranda_get_user_permissions')) {
-    function veranda_get_user_permissions(\App\Classes\Database $db, string $email): array {
-        $defaults = [
-            'dashboard' => true,
-            'rawdata' => true,
-            'kitchen_online' => true,
-            'errors' => false,
-            'zapara' => false,
-            'admin' => true,
-            'roma' => false,
-            'banya' => false,
-            'employees' => false,
-            'schedule' => false,
-            'reservations' => false,
-            'vposter_button' => false,
-            'exclude_toggle' => true,
-            'telegram_ack' => false,
-            'payday' => false,
-            'neworder' => false,
-        ];
-        if ($email === '') return $defaults;
-        
-        $out = $defaults;
-        try {
-            $users = $db->t('users');
-            $row = $db->query("SELECT permissions_json FROM {$users} WHERE email = ? LIMIT 1", [$email])->fetch();
-            $raw = (string)($row['permissions_json'] ?? '');
-            if ($raw !== '') {
-                $decoded = json_decode($raw, true);
-                if (is_array($decoded)) {
-                    foreach ($defaults as $k => $_) {
-                        if (array_key_exists($k, $decoded)) {
-                            $out[$k] = (bool)$decoded[$k];
-                        }
-                    }
-                }
-            }
-        } catch (\Exception $e) {
-            // keep defaults
-        }
-
-        if (!empty($out['exclude_toggle']) || !empty($out['telegram_ack'])) {
-            $out['exclude_toggle'] = true;
-            $out['telegram_ack'] = true;
-        }
-        if (!empty($out['admin'])) {
-            $out['roma'] = true;
-            $out['banya'] = true;
-            $out['employees'] = true;
-            $out['schedule'] = true;
-            $out['errors'] = true;
-            $out['zapara'] = true;
-            $out['reservations'] = true;
-            $out['neworder'] = true;
-        }
-        return $out;
-    }
-}
 
 if (!function_exists('veranda_base_url')) {
     /**
@@ -204,8 +145,7 @@ if (!function_exists('veranda_get_workshops')) {
 if (!function_exists('veranda_can')) {
     function veranda_can(string $perm): bool {
         $perms = $_SESSION['user_permissions'] ?? null;
-        if (!is_array($perms)) return true;
-        return !empty($perms[$perm]);
+        return is_array($perms) && !empty($perms[$perm]);
     }
 }
 
@@ -217,13 +157,4 @@ if (!function_exists('veranda_require')) {
             exit;
         }
     }
-}
-
-$email = (string)($_SESSION['user_email'] ?? '');
-$now = time();
-$ttl = 30;
-$loadedAt = (int)($_SESSION['user_permissions_loaded_at'] ?? 0);
-if ($loadedAt <= 0 || ($now - $loadedAt) >= $ttl) {
-    $_SESSION['user_permissions'] = veranda_get_user_permissions($db, $email);
-    $_SESSION['user_permissions_loaded_at'] = $now;
 }

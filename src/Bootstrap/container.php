@@ -136,7 +136,7 @@ return [
 
     Database::class => fn() => Database::getInstance(),
 
-    UserPermissionsService::class        => fn($c) => new UserPermissionsService($c->get(Database::class)),
+    UserPermissionsService::class        => fn($c) => new UserPermissionsService(fn() => $c->get(Database::class)),
     KitchenOnlineService::class         => fn($c) => new KitchenOnlineService($c->get(Database::class)),
     RawdataService::class               => fn($c) => new RawdataService($c->get(Database::class)),
     MenuPublicService::class            => fn($c) => new MenuPublicService($c->get(Database::class)),

@@ -32,7 +32,7 @@ final class ManagerOrderAccessTest extends TestCase
     private function app(array $permissions = []): \Slim\App
     {
         $statement = $this->createMock(\PDOStatement::class);
-        $statement->method('fetch')->willReturn(['permissions_json' => json_encode($permissions)]);
+        $statement->method('fetch')->willReturn(['is_active' => 1, 'permissions_json' => json_encode($permissions)]);
         $db = $this->createMock(Database::class);
         $db->method('t')->willReturn('users');
         $db->method('query')->willReturn($statement);

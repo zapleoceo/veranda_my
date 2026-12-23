@@ -434,7 +434,7 @@ CREATE TABLE IF NOT EXISTS system_meta (
 Использование:
 - `Auth::handleCallback()` проверяет `email` + `is_active=1`.
 - `admin.php?tab=access` читает/пишет `permissions_json`, поддерживает `telegram_username` (если колонка добавлена).
-- `auth_check.php` читает `permissions_json` и формирует `$_SESSION['user_permissions']`.
+- `AuthMiddleware` на каждом запросе читает `is_active` и `permissions_json` (`UserPermissionsService`) и формирует `$_SESSION['user_permissions']`: отключённый сотрудник попадает на вход, при сбое базы — страница 503, вход сохраняется. `auth_check.php` сам права не читает.
 
 ```sql
 CREATE TABLE IF NOT EXISTS users (
