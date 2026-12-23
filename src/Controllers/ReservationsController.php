@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Infrastructure\Permissions;
+use App\Infrastructure\SameOrigin;
 use App\Services\PosterReservationsService;
 use App\Services\ReservationMessagingService;
 use App\Services\ReservationsService;
@@ -23,7 +24,11 @@ class ReservationsController
     {
         $query = $request->getQueryParams();
         $ajax  = $query['ajax'] ?? '';
-        $method = $request->getMethod();
+
+        // Все изменяющие действия страницы — POST.
+        if ($request->getMethod() === 'POST' && ($violation = SameOrigin::violation($request, false)) !== null) {
+            return $this->_json($response, ['ok' => false, 'error' => 'Forbidden: ' . $violation], 403);
+        }
 
         return match ($ajax) {
             'get_res'                  => $this->_getRes($request, $response),

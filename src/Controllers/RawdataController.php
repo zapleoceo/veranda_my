@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controllers;
 
 use App\Infrastructure\Permissions;
+use App\Infrastructure\SameOrigin;
 use App\Services\RawdataService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -130,6 +131,7 @@ class RawdataController
             $response->getBody()->write('Method not allowed');
             return $response->withStatus(405)->withHeader('Allow', 'POST')->withHeader('Content-Type', 'text/plain');
         }
+        if (SameOrigin::violation($request, false) !== null) return Permissions::denyHtml($response);
 
         $q        = (array)($request->getParsedBody() ?? []) + $request->getQueryParams();
         $dateFrom = (string)($q['dateFrom'] ?? date('Y-m-d'));
