@@ -6,95 +6,92 @@ namespace App\Services;
 
 use App\Infrastructure\Database;
 
+/**
+ * Права сотрудника сайта. Правила — в effective(), больше нигде: сессия лишь
+ * хранит результат для текущего запроса.
+ */
 class UserPermissionsService
 {
-    private const DEFAULTS = [
-        'dashboard'      => true,
-        'rawdata'        => true,
-        'kitchen_online' => true,
-        'errors'         => false,
-        'zapara'         => false,
-        'admin'          => false,
-        'roma'           => false,
-        'banya'          => false,
-        'employees'      => false,
-        'schedule'       => false,
-        'reservations'   => false,
-        'vposter_button' => false,
-        'exclude_toggle' => true,
-        'telegram_ack'   => false,
-        'payday'         => false,
-        'bloggers'       => false,
-        'cashflow'       => false,
-        'neworder'       => false,
-        // Явная галочка; в admin-bypass НЕ входит — админам не выдаётся автоматически.
-        'aibot_finance'  => false,
-        'aibot_office'   => false,
+    /** Права сайта. aibot_* — явные галочки: admin их не включает. */
+    private const KEYS = [
+        'dashboard', 'rawdata', 'kitchen_online', 'errors', 'zapara', 'admin', 'roma', 'banya', 'employees',
+        'schedule', 'reservations', 'vposter_button', 'exclude_toggle', 'telegram_ack', 'payday', 'bloggers',
+        'cashflow', 'neworder', 'aibot_finance', 'aibot_office',
     ];
 
-    private const TTL = 30;
+    private const ADMIN_IMPLIES = [
+        'roma', 'banya', 'employees', 'schedule', 'errors', 'zapara', 'reservations',
+        'dashboard', 'rawdata', 'kitchen_online', 'bloggers', 'cashflow', 'neworder',
+    ];
 
-    public function __construct(private readonly Database $db) {}
+    /** @param Database|\Closure(): Database $db closure — чтобы сбой соединения случался при чтении, а не при сборке */
+    public function __construct(private readonly Database|\Closure $db) {}
 
-    public function loadIntoSession(string $email, bool $forceRefresh = false): void
+    /**
+     * Сохранённый набор → действующие права. Чистая функция.
+     *
+     * Право даёт только явное 1, true или "1". Пустой или нечитаемый набор,
+     * отсутствующий ключ и значение любого другого вида права не дают.
+     *
+     * @return array<string, bool>
+     */
+    public static function effective(?string $permissionsJson): array
     {
-        $now       = time();
-        $loadedAt  = (int) ($_SESSION['user_permissions_loaded_at'] ?? 0);
+        $saved = json_decode((string) $permissionsJson, true);
+        $saved = is_array($saved) ? $saved : [];
 
-        if (!$forceRefresh && $loadedAt > 0 && ($now - $loadedAt) < self::TTL) {
-            return;
+        $out = [];
+        foreach (self::KEYS as $key) {
+            $out[$key] = in_array($saved[$key] ?? null, [1, true, '1'], true);
         }
-
-        $_SESSION['user_permissions']           = $this->resolve($email);
-        $_SESSION['user_permissions_loaded_at'] = $now;
-    }
-
-    public function resolve(string $email): array
-    {
-        $out = self::DEFAULTS;
-
-        if ($email !== '') {
-            try {
-                $users = $this->db->t('users');
-                $row   = $this->db->query(
-                    "SELECT permissions_json FROM {$users} WHERE email = ? LIMIT 1",
-                    [$email]
-                )->fetch();
-                $raw = (string) ($row['permissions_json'] ?? '');
-                if ($raw !== '') {
-                    $decoded = json_decode($raw, true);
-                    if (is_array($decoded)) {
-                        foreach (self::DEFAULTS as $k => $_) {
-                            if (array_key_exists($k, $decoded)) {
-                                $out[$k] = (bool) $decoded[$k];
-                            }
-                        }
-                    }
-                }
-            } catch (\Throwable) {
+        if ($out['exclude_toggle']) {
+            $out['telegram_ack'] = true;
+        }
+        if ($out['admin']) {
+            foreach (self::ADMIN_IMPLIES as $key) {
+                $out[$key] = true;
             }
         }
 
-        if (!empty($out['exclude_toggle'])) {
-            $out['telegram_ack'] = true;
-        }
-
-        if (!empty($out['admin'])) {
-            $out['roma']         = true;
-            $out['banya']        = true;
-            $out['employees']    = true;
-            $out['schedule']     = true;
-            $out['errors']       = true;
-            $out['zapara']       = true;
-            $out['reservations'] = true;
-            $out['dashboard']    = true;
-            $out['rawdata']      = true;
-            $out['kitchen_online'] = true;
-            $out['bloggers']     = true;
-            $out['cashflow']     = true;
-            $out['neworder']     = true;
-        }
-
         return $out;
+    }
+
+    /**
+     * Права действующего сотрудника; null — такого нет или он отключён.
+     *
+     * @return array<string, bool>|null
+     * @throws \Throwable база недоступна — решает вызывающий, прав по умолчанию нет
+     */
+    public function resolve(string $email): ?array
+    {
+        if ($email === '') {
+            return null;
+        }
+        $db  = $this->db instanceof \Closure ? ($this->db)() : $this->db;
+        $row = $db->query(
+            "SELECT is_active, permissions_json FROM {$db->t('users')} WHERE email = ? LIMIT 1",
+            [$email]
+        )->fetch();
+
+        return is_array($row) && (int) ($row['is_active'] ?? 0) === 1
+            ? self::effective(isset($row['permissions_json']) ? (string) $row['permissions_json'] : null)
+            : null;
+    }
+
+    /**
+     * Читает права в сессию: один лёгкий запрос по уникальному email.
+     * Сотрудника нет или он отключён — вход снимается, false.
+     * При сбое базы сессия не меняется, исключение уходит наверх.
+     */
+    public function loadIntoSession(string $email): bool
+    {
+        $permissions = $this->resolve($email);
+        if ($permissions === null) {
+            // Кабинет блогера живёт в той же сессии под своими ключами — их не трогаем.
+            unset($_SESSION['user_email'], $_SESSION['user_name'], $_SESSION['user_avatar'], $_SESSION['user_permissions']);
+            return false;
+        }
+        $_SESSION['user_permissions'] = $permissions;
+        return true;
     }
 }

@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Services\UserPermissionsService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
 class Tr3Controller
 {
     private const API_DIR = __DIR__ . '/../../tr3';
+
+    public function __construct(private readonly UserPermissionsService $permissions) {}
 
     public function index(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
@@ -30,6 +33,7 @@ class Tr3Controller
         try {
             require_once self::API_DIR . '/api_helpers.php';
             $ctx  = require self::API_DIR . '/api_context.php';
+            $ctx['reload_staff'] = $this->permissions->loadIntoSession(...);
             $ajax = (string)($request->getQueryParams()['ajax'] ?? '');
 
             $this->_dispatch($ajax, $ctx);

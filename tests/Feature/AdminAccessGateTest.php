@@ -143,7 +143,7 @@ final class AdminAccessGateTest extends TestCase
             self::assertStringContainsString('name="perm_cashflow"', (string) $response->getBody());
             self::assertStringContainsString('Финотчёт', (string) $response->getBody());
 
-            $statement->method('fetch')->willReturn(['permissions_json' => json_encode($perms)]);
+            $statement->method('fetch')->willReturn(['is_active' => 1, 'permissions_json' => json_encode($perms)]);
             $resolved = (new \App\Services\UserPermissionsService($db))->resolve('report@example.com');
             self::assertSame($grant, $resolved['cashflow']);
             $_SESSION['user_permissions'] = $resolved;
@@ -184,8 +184,7 @@ final class AdminAccessGateTest extends TestCase
         $html = (string) $response->getBody();
         self::assertStringContainsString('name="perm_aibot_office"', $html);
         self::assertStringContainsString('Бот: задачи в офис (Telegram)', $html);
-        $c = new \ReflectionClassConstant(\App\Services\UserPermissionsService::class, 'DEFAULTS');
-        self::assertFalse($c->getValue()['aibot_office']);
+        self::assertFalse(\App\Services\UserPermissionsService::effective('{"admin":1}')['aibot_office']);
     }
 
     public function test_aibot_finance_is_explicit_checkbox_and_tg_id_is_saved(): void

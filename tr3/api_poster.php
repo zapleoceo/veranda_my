@@ -151,9 +151,17 @@ function tr3_api_free_tables(array $ctx): void {
  * Сессию поднимаем только когда запрошен отладочный флаг: иначе каждому гостю
  * виджета выдавался бы cookie сессии.
  */
-function tr3_debug_access_allowed(): bool {
+function tr3_debug_access_allowed(?callable $reloadStaff = null): bool {
   if (session_status() !== PHP_SESSION_ACTIVE) {
     \App\Infrastructure\Session::start();
+  }
+  // Роут публичный, AuthMiddleware здесь нет: статус и права читаем сами.
+  if ($reloadStaff !== null) {
+    try {
+      if (!$reloadStaff((string)($_SESSION['user_email'] ?? ''))) return false;
+    } catch (\Throwable $e) {
+      return false;
+    }
   }
   return \App\Infrastructure\Permissions::can('reservations')
       || \App\Infrastructure\Permissions::can('admin');
@@ -165,7 +173,7 @@ function tr3_api_reservations(array $ctx): void {
   $debugFlagRequested = (string)($_GET['api_raw'] ?? '') === '1'
     || (string)($_GET['raw'] ?? '') === '1'
     || (string)($_GET['debug'] ?? '') === '1';
-  if ($debugFlagRequested && !tr3_debug_access_allowed()) {
+  if ($debugFlagRequested && !tr3_debug_access_allowed($ctx['reload_staff'] ?? null)) {
     api_send_json(['ok' => false, 'error' => 'Forbidden'], 403);
     return;
   }

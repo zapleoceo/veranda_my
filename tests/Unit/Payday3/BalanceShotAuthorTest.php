@@ -28,8 +28,10 @@ final class BalanceShotAuthorTest extends TestCase
         if (!in_array('sqlite', \PDO::getAvailableDrivers(), true)) self::markTestSkipped('SQLite unavailable.');
         $pdo = new \PDO('sqlite::memory:');
         $pdo->exec('CREATE TABLE audit (id INTEGER PRIMARY KEY, user_email TEXT, action TEXT, payload_json TEXT, fingerprint TEXT)');
+        $pdo->exec('CREATE TABLE users (email TEXT, is_active INTEGER, permissions_json TEXT)');
+        $pdo->exec("INSERT INTO users VALUES ('secret@example.test', 1, '{}')");
         $db = $this->createMock(Database::class);
-        $db->method('t')->with('payday_audit_log')->willReturn('audit');
+        $db->method('t')->willReturnMap([['payday_audit_log', 'audit'], ['users', 'users']]);
         $db->method('query')->willReturnCallback(static function ($sql, $params = []) use ($pdo) {
             // SQLite fixture already supplies the production table columns and exercises the actual read/write SQL.
             if (str_starts_with($sql, 'CREATE TABLE IF NOT EXISTS')) return $pdo->query('SELECT 1');
@@ -62,9 +64,9 @@ final class BalanceShotAuthorTest extends TestCase
             $_SESSION = [];
             self::assertSame(401, $app->handle($get)->getStatusCode());
             $_SESSION = ['user_name' => 'Анна Тестовая', 'user_email' => 'secret@example.test',
-                'user_permissions_loaded_at' => time(), 'user_permissions' => [], 'payday3_csrf' => str_repeat('a', 64)];
+                'payday3_csrf' => str_repeat('a', 64)];
             self::assertSame(403, $app->handle($get)->getStatusCode());
-            $_SESSION['user_permissions'] = ['payday' => true];
+            $pdo->exec("UPDATE users SET permissions_json = '{\"payday\":1}'");
             self::assertSame(403, $app->handle($post->withoutHeader('X-CSRF-Token'))->getStatusCode());
             self::assertSame(200, $app->handle($post)->getStatusCode());
             $byAnna = $store->latest()['name'];
