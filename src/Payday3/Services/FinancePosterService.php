@@ -9,6 +9,7 @@ use App\Payday3\Contracts\FinanceServiceInterface;
 use App\Payday3\Contracts\LocalSettingsRepositoryInterface;
 use App\Payday3\Contracts\PosterApiProviderInterface;
 use App\Payday3\Domain\DateRange;
+use App\Payday3\Domain\FinanceMatchPolicy;
 use App\Payday3\Domain\FinanceTransaction;
 use App\Payday3\Domain\Money;
 
@@ -16,6 +17,10 @@ use App\Payday3\Domain\Money;
  * Fetches Poster finance.getTransactions for the Andrey and Tips
  * accounts, deduped by transaction_id. Both account IDs come from
  * the injected LocalSettings repository — no payday2 import.
+ *
+ * The Vietnam Company account contributes its EXPENSES only: its incomes
+ * are transfers from Andrey (already listed on that side) and Grab
+ * top-ups, which have their own blocks on the page.
  *
  * Per-request memo (range + account): /out/finance and the OUT/income
  * auto-link paths running in the same request share one Poster call per
@@ -53,7 +58,8 @@ final class FinancePosterService implements FinanceServiceInterface
         // account_id=1 → 266, account_id=8 → 46. 266 + 46 = 312, то есть
         // выборка не меняется, но перестаёт зависеть от типа счёта и не
         // затягивает чужие счета того же типа.
-        foreach ([$cfg->accountAndreyId, $cfg->accountTipsId] as $accountId) {
+        $vietnamId = $cfg->accountVietnamId;
+        foreach (array_unique([$cfg->accountAndreyId, $cfg->accountTipsId, $vietnamId]) as $accountId) {
             if ((int) $accountId <= 0) continue;
             $key = $range->from . '..' . $range->to . '|' . (int) $accountId;
             if (isset($this->memo[$key])) {
@@ -82,6 +88,11 @@ final class FinancePosterService implements FinanceServiceInterface
         $seen = [];
         foreach ($rows as $r) {
             if (!is_array($r)) continue;
+            $isVietnam = $vietnamId > 0
+                && $vietnamId !== $cfg->accountAndreyId
+                && $vietnamId !== $cfg->accountTipsId
+                && (int)($r['account_id'] ?? 0) === $vietnamId;
+            if ($isVietnam && !self::isExpense($r)) continue;
             $txId = (int)($r['transaction_id'] ?? 0);
             if ($txId > 0) {
                 if (isset($seen[$txId])) continue;
@@ -100,8 +111,16 @@ final class FinancePosterService implements FinanceServiceInterface
                 balance:       Money::vnd(Money::posterMinorToVnd($r['balance'] ?? 0)),
                 date:          (string)($r['date']     ?? ''),
                 comment:       (string)($r['comment']  ?? ''),
+                isVietnam:     $isVietnam,
             );
         }
         return $out;
+    }
+
+    /** Money spent, not moved to another Poster account. @param array<string,mixed> $r */
+    private static function isExpense(array $r): bool
+    {
+        return (float)($r['amount'] ?? 0) < 0
+            && (int)($r['category_id'] ?? 0) !== FinanceMatchPolicy::CATEGORY_TRANSFERS;
     }
 }

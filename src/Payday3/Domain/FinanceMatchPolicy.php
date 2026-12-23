@@ -20,6 +20,9 @@ namespace App\Payday3\Domain;
  *                payments»): the sum of card checks that are already
  *                reconciled one-by-one against the bank via Poster checks
  *                — matching them again would count the money twice.
+ *   Vietnam Company account — its payments do not leave through the BIDV
+ *                account whose mails we read; an equal amount there is a
+ *                coincidence.
  */
 final class FinanceMatchPolicy
 {
@@ -29,12 +32,14 @@ final class FinanceMatchPolicy
     public static function isIncomeCandidate(FinanceTransaction $f): bool
     {
         return $f->amount->amount > 0
+            && !$f->isVietnam
             && !self::isExcludedCategory($f->categoryId);
     }
 
     public static function isExpenseCandidate(FinanceTransaction $f): bool
     {
         return $f->amount->amount < 0
+            && !$f->isVietnam
             && !self::isExcludedCategory($f->categoryId);
     }
 
