@@ -77,7 +77,7 @@ $mk = function (string $l) use ($self, $baseQs) {
   <link rel="icon" type="image/svg+xml" href="/links/favicon.svg">
   <!-- Fetch early; tr3.boot.js still controls execution after bootstrap. -->
   <link rel="preload" as="script" href="/tr3/assets/plan-presentation.js?v=20260921_0008">
-  <link rel="preload" as="script" href="/tr3/assets/app.js?v=20261203_0001">
+  <link rel="preload" as="script" href="/tr3/assets/app.js?v=20261224_0001">
   <meta name="description" content="<?= htmlspecialchars($lang === 'ru' ? 'Бронирование столика в Veranda: выберите стол и время.' : ($lang === 'vi' ? 'Đặt bàn tại Veranda: chọn bàn và thời gian.' : ($lang === 'en' ? 'Reserve a table at Veranda: pick a table and time.' : 'Veranda 테이블 예약: 테이블과 시간을 선택하세요.'))) ?>">
   <link rel="canonical" href="<?= htmlspecialchars($_siteBase) ?>/tr3/?lang=<?= urlencode($lang) ?>">
   <meta property="og:site_name" content="Veranda">
@@ -402,7 +402,7 @@ $mk = function (string $l) use ($self, $baseQs) {
       ],
     ],
   ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?></script>
-  <script src="/tr3/assets/tr3.boot.js?v=20261203_0001" defer></script>
+  <script src="/tr3/assets/tr3.boot.js?v=20261224_0001" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/libphonenumber-js/1.10.49/libphonenumber-js.min.js" defer></script>
 </body>
 </html>
