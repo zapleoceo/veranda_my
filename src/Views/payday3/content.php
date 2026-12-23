@@ -38,6 +38,9 @@ declare(strict_types=1);
          income. The whole grid
          scrolls horizontally when the columns don't fit; the layers live
          inside it so the connectors scroll with the tables. -->
+    <!-- The shots calendar sits in the free strip right of the tables when
+         it fits, otherwise folds to one line under them (ui/shots.js). -->
+    <div class="pd3-main-row" id="pd3MainRow">
     <section class="pd3-card pd3-graph-card">
         <div class="pd3-graph" id="pd3GraphRoot">
             <div class="pd3-graph__grid">
@@ -53,6 +56,8 @@ declare(strict_types=1);
             </div>
         </div>
     </section>
+    <?php require __DIR__ . '/partials/shots.php'; ?>
+    </div>
 
     <?php require __DIR__ . '/partials/totals.php'; ?>
     <!-- Bottom row: Итоговый баланс + Финансовые транзакции side by side.
@@ -62,7 +67,6 @@ declare(strict_types=1);
         <?php require __DIR__ . '/partials/finance_transfers.php'; ?>
         <?php require __DIR__ . '/partials/balances.php'; ?>
     </section>
-    <?php require __DIR__ . '/partials/shots.php'; ?>
     <?php require __DIR__ . '/partials/modals.php'; ?>
 </div>
 

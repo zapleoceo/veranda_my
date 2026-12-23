@@ -2,10 +2,11 @@
 declare(strict_types=1);
 ?>
 <section class="pd3-card pd3-shots" id="pd3Shots" aria-labelledby="pd3ShotsHeading">
-    <header class="pd3-card__header">
-        <h3 id="pd3ShotsHeading">Календарь снимков</h3>
+    <details class="pd3-shots__fold" id="pd3ShotsFold">
+    <summary class="pd3-card__header" title="Время Вьетнама. Старые снимки без данных сверки не помечены как совпавшие.">
+        <h3 id="pd3ShotsHeading">Снимки</h3>
         <span class="pd3-shots__status muted" id="pd3ShotsStatus" role="status"></span>
-    </header>
+    </summary>
     <div class="pd3-shots__layout">
         <section class="pd3-shots__calendar" aria-label="Календарь снимков баланса">
             <div class="pd3-shots__monthbar">
@@ -34,7 +35,7 @@ declare(strict_types=1);
             <div id="pd3ShotsList"></div>
         </section>
     </div>
-    <p class="pd3-shots__note muted">Время Вьетнама. Старые снимки без данных сверки не помечены как совпавшие.</p>
+    </details>
     <dialog class="pd3-shots__dialog" id="pd3ShotDialog" aria-labelledby="pd3ShotTitle">
         <div class="pd3-shots__dialogtop">
             <div><p class="pd3-shots__label">Снимок баланса</p><h4 id="pd3ShotTitle"></h4></div>
