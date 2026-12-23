@@ -12,29 +12,11 @@ use App\Infrastructure\Database;
  */
 class UserPermissionsService
 {
-    /** Значения для ключей, которых нет в сохранённом наборе. */
-    private const DEFAULTS = [
-        'dashboard'      => true,
-        'rawdata'        => true,
-        'kitchen_online' => true,
-        'errors'         => false,
-        'zapara'         => false,
-        'admin'          => false,
-        'roma'           => false,
-        'banya'          => false,
-        'employees'      => false,
-        'schedule'       => false,
-        'reservations'   => false,
-        'vposter_button' => false,
-        'exclude_toggle' => true,
-        'telegram_ack'   => false,
-        'payday'         => false,
-        'bloggers'       => false,
-        'cashflow'       => false,
-        'neworder'       => false,
-        // Явная галочка; в admin-bypass НЕ входит — админам не выдаётся автоматически.
-        'aibot_finance'  => false,
-        'aibot_office'   => false,
+    /** Права сайта. aibot_* — явные галочки: admin их не включает. */
+    private const KEYS = [
+        'dashboard', 'rawdata', 'kitchen_online', 'errors', 'zapara', 'admin', 'roma', 'banya', 'employees',
+        'schedule', 'reservations', 'vposter_button', 'exclude_toggle', 'telegram_ack', 'payday', 'bloggers',
+        'cashflow', 'neworder', 'aibot_finance', 'aibot_office',
     ];
 
     private const ADMIN_IMPLIES = [
@@ -47,20 +29,20 @@ class UserPermissionsService
 
     /**
      * Сохранённый набор → действующие права. Чистая функция.
-     * Пустой или нечитаемый набор не даёт ни одного права.
+     *
+     * Право даёт только явное 1, true или "1". Пустой или нечитаемый набор,
+     * отсутствующий ключ и значение любого другого вида права не дают.
      *
      * @return array<string, bool>
      */
     public static function effective(?string $permissionsJson): array
     {
         $saved = json_decode((string) $permissionsJson, true);
-        if (!is_array($saved)) {
-            return array_fill_keys(array_keys(self::DEFAULTS), false);
-        }
+        $saved = is_array($saved) ? $saved : [];
 
         $out = [];
-        foreach (self::DEFAULTS as $key => $default) {
-            $out[$key] = array_key_exists($key, $saved) ? (bool) $saved[$key] : $default;
+        foreach (self::KEYS as $key) {
+            $out[$key] = in_array($saved[$key] ?? null, [1, true, '1'], true);
         }
         if ($out['exclude_toggle']) {
             $out['telegram_ack'] = true;

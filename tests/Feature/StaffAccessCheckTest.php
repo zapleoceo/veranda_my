@@ -112,28 +112,75 @@ final class StaffAccessCheckTest extends TestCase
         self::assertSame(self::STAFF, $_SESSION);
     }
 
-    public static function unreadable(): array
+    public static function emptyOrInvalidSets(): array
     {
-        return ['пусто' => [''], 'NULL' => [null], 'битый JSON' => ['{"admin":'], 'не объект' => ['1']];
+        return [
+            'NULL' => [null], 'пустая строка' => [''], 'пробелы' => ['  '], 'битый JSON' => ['{"admin":'],
+            'null' => ['null'], 'true' => ['true'], 'число' => ['1'], 'строка' => ['"admin"'],
+            'пустой объект' => ['{}'], 'пустой массив' => ['[]'],
+            'массив значений' => ['[1,1,1]'], 'массив имён' => ['["admin","reservations"]'], 'вложенный набор' => ['[{"admin":1}]'],
+            'только незнакомые ключи' => ['{"unknown":1,"Admin":1," admin":1}'],
+        ];
     }
 
-    #[DataProvider('unreadable')]
-    public function test_unreadable_rights_give_nothing(?string $json): void
+    #[DataProvider('emptyOrInvalidSets')]
+    public function test_empty_or_invalid_set_gives_no_rights_at_all(?string $json): void
     {
-        self::assertSame([], array_filter(UserPermissionsService::effective($json)));
+        $rights = UserPermissionsService::effective($json);
+        self::assertCount(20, $rights);
+        self::assertSame([], array_filter($rights));
+        self::assertSame(403, $this->open($this->service(['is_active' => 1, 'permissions_json' => $json]))->getStatusCode());
+        self::assertSame('staff@example.com', $_SESSION['user_email'], 'вход остаётся, прав нет');
     }
 
-    public function test_rights_matrix_is_unchanged(): void
+    public static function unsupportedValues(): array
+    {
+        return array_map(static fn (string $v): array => [$v], [
+            'null' => 'null', 'строка true' => '"true"', 'строка false' => '"false"', 'yes' => '"yes"', 'on' => '"on"',
+            'пустая строка' => '""', 'строка с пробелом' => '" 1"', 'два' => '2', 'минус один' => '-1', 'дробь' => '1.0',
+            'массив' => '[1]', 'пустой массив' => '[]', 'объект' => '{"value":1}',
+        ]);
+    }
+
+    #[DataProvider('unsupportedValues')]
+    public function test_unsupported_value_gives_neither_the_right_nor_what_it_implies(string $value): void
+    {
+        $on = static fn (string $json): array => array_keys(array_filter(UserPermissionsService::effective($json)));
+        self::assertSame([], $on('{"admin":' . $value . ',"exclude_toggle":' . $value . ',"schedule":' . $value . '}'));
+        self::assertSame(['schedule'], $on('{"admin":' . $value . ',"schedule":1}'), 'остальные права набора действуют');
+    }
+
+    public function test_valid_stored_formats_are_equal(): void
+    {
+        $keys = array_keys(UserPermissionsService::effective(null));
+        foreach ($keys as $key) {
+            // Полный набор — так его пишет /admin/access.
+            $expected = null;
+            foreach ([[1, 0], [true, false], ['1', '0']] as [$yes, $no]) {
+                $set = array_fill_keys($keys, $no);
+                $set[$key] = $yes;
+                $rights = UserPermissionsService::effective((string) json_encode($set));
+                self::assertTrue($rights[$key], $key);
+                $expected ??= $rights;
+                self::assertSame($expected, $rights, $key);
+            }
+            // Старые наборы без новых ключей: отсутствующий ключ равен снятой галочке.
+            self::assertSame($expected, UserPermissionsService::effective((string) json_encode([$key => 1])), $key);
+        }
+        self::assertSame([], array_filter(UserPermissionsService::effective((string) json_encode(array_fill_keys($keys, 0)))));
+    }
+
+    public function test_rights_matrix(): void
     {
         $on = static fn (string $json): array => array_keys(array_filter(UserPermissionsService::effective($json)));
 
-        self::assertSame(['dashboard', 'rawdata', 'kitchen_online', 'exclude_toggle', 'telegram_ack'], $on('{}'));
-        self::assertSame(['schedule'], $on('{"dashboard":0,"rawdata":0,"kitchen_online":0,"exclude_toggle":0,"schedule":1}'));
-        self::assertSame(['telegram_ack'], $on('{"dashboard":0,"rawdata":0,"kitchen_online":0,"exclude_toggle":0,"telegram_ack":1}'));
+        self::assertSame(['schedule'], $on('{"schedule":1}'));
+        self::assertSame(['telegram_ack'], $on('{"telegram_ack":1}'));
+        self::assertSame(['exclude_toggle', 'telegram_ack'], $on('{"exclude_toggle":1,"telegram_ack":0}'));
         self::assertSame([
             'dashboard', 'rawdata', 'kitchen_online', 'errors', 'zapara', 'admin', 'roma', 'banya', 'employees',
             'schedule', 'reservations', 'bloggers', 'cashflow', 'neworder',
-        ], $on('{"admin":1,"exclude_toggle":0}'), 'admin не даёт payday, vposter_button и права бота');
+        ], $on('{"admin":1}'), 'admin не даёт payday, vposter_button и права бота');
         self::assertArrayNotHasKey('unknown', UserPermissionsService::effective('{"unknown":1}'));
     }
 

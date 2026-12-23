@@ -184,8 +184,7 @@ final class AdminAccessGateTest extends TestCase
         $html = (string) $response->getBody();
         self::assertStringContainsString('name="perm_aibot_office"', $html);
         self::assertStringContainsString('Бот: задачи в офис (Telegram)', $html);
-        $c = new \ReflectionClassConstant(\App\Services\UserPermissionsService::class, 'DEFAULTS');
-        self::assertFalse($c->getValue()['aibot_office']);
+        self::assertFalse(\App\Services\UserPermissionsService::effective('{"admin":1}')['aibot_office']);
     }
 
     public function test_aibot_finance_is_explicit_checkbox_and_tg_id_is_saved(): void
