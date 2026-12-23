@@ -7,7 +7,7 @@
         <?php endif; ?>
     </div>
 
-    <form class="filter-section" method="GET" id="rawdataFilters" action="/rawdata">
+    <form class="filter-section" method="GET" id="rawdataFilters" action="/rawdata/">
         <div class="filter-group">
             <label>Период</label>
             <div class="dp-range" data-date-range-picker data-from-input="dateFromInput" data-to-input="dateToInput">

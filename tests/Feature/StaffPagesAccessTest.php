@@ -94,7 +94,7 @@ final class StaffPagesAccessTest extends TestCase
         $response = $this->resync('POST', ['admin' => true], $service);
 
         self::assertSame(302, $response->getStatusCode());
-        self::assertSame('/rawdata?dateFrom=2030-01-01&dateTo=2030-01-02&status=all&resync_started=1', $response->getHeaderLine('Location'));
+        self::assertSame('/rawdata/?dateFrom=2030-01-01&dateTo=2030-01-02&status=all&resync_started=1', $response->getHeaderLine('Location'));
     }
 
     public function test_resync_control_is_shown_to_admin_and_the_script_posts_it(): void
@@ -105,10 +105,22 @@ final class StaffPagesAccessTest extends TestCase
             $html = (string) (new RawdataController($service))
                 ->index((new ServerRequestFactory())->createServerRequest('GET', '/rawdata'), new Response())->getBody();
             self::assertSame($admin, str_contains($html, 'name="resync"'));
-            self::assertStringContainsString('id="rawdataFilters"', $html);
+            // Адрес без завершающего «/» сервер отдаёт через 301, и POST теряется.
+            self::assertStringContainsString('id="rawdataFilters" action="/rawdata/"', $html);
         }
         $js = (string) file_get_contents(dirname(__DIR__, 2) . '/assets/js/rawdata.js');
         self::assertStringContainsString("form.method = resync.checked ? 'post' : 'get'", $js);
+    }
+
+    /** Скрипты трёх страниц отправляют запросы только на адреса с завершающим «/». */
+    public function test_page_scripts_use_addresses_that_are_not_redirected(): void
+    {
+        $root = dirname(__DIR__, 2);
+        foreach (['assets/js/rawdata.js', 'assets/js/kitchen_online.js', 'reservations/assets/js/reservations.js', 'reservations/assets/js/reservations_hall.js'] as $file) {
+            $js = (string) file_get_contents("{$root}/{$file}");
+            self::assertDoesNotMatchRegularExpression('~fetch\([`\'"]/(rawdata|kitchen_online|reservations)[`\'"?]~', $js, $file);
+        }
+        self::assertStringContainsString('fetch(`/kitchen_online/?', (string) file_get_contents("{$root}/assets/js/kitchen_online.js"));
     }
 
     public static function switchRequests(): array

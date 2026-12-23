@@ -121,7 +121,7 @@ $app->get('/auth_callback.php', [CallbackController::class, 'handle']);
 
 // Legacy /dashboard, /dashboard/, /dashboard.php → /admin (DashboardController
 // inside the Admin group renders the same kitchen-stats chart via layout.php
-// with sidebar). Пересинк кухни за период: POST /rawdata с полем resync=1
+// with sidebar). Пересинк кухни за период: POST /rawdata/ с полем resync=1
 // (право admin) или /admin/sync.
 $app->get('/dashboard',     function ($req, $res) { return $res->withHeader('Location', '/admin')->withStatus(302); });
 $app->get('/dashboard/',    function ($req, $res) { return $res->withHeader('Location', '/admin')->withStatus(302); });

@@ -139,6 +139,6 @@ class RawdataController
 
         $redirect = array_merge($q, ['resync_started' => '1']);
         unset($redirect['resync']);
-        return $response->withHeader('Location', '/rawdata?' . http_build_query($redirect))->withStatus(302);
+        return $response->withHeader('Location', '/rawdata/?' . http_build_query($redirect))->withStatus(302);
     }
 }

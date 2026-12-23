@@ -573,7 +573,7 @@ CREATE TABLE IF NOT EXISTS users (
   - hourStart, hourEnd (0..23)
   - station (all|kitchen|bar) — через список workshop’ов
 - Действие resync:
-  - `POST /rawdata` с полем `resync=1` (право admin) запускает `scripts/kitchen/resync_range.php dateFrom dateTo jobId` в фоне
+  - `POST /rawdata/` с полем `resync=1` (право admin; без завершающего `/` сервер отвечает 301 и POST теряется) запускает `scripts/kitchen/resync_range.php dateFrom dateTo jobId` в фоне
   - meta: kitchen_resync_job_pid, kitchen_resync_job_status
 
 **6.3.1. SQL агрегат дашборда (среднее/максимум/нагрузка)**
