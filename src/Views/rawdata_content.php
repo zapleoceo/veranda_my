@@ -1,11 +1,13 @@
     <div class="last-sync">
         <span>Последнее обновление из Poster: <?= htmlspecialchars($lastSyncLabel) ?></span>
+        <?php if (\App\Infrastructure\Permissions::isAdmin()): ?>
         <label class="resync-toggle">
             <input type="checkbox" name="resync" value="1" form="rawdataFilters"> Resync
         </label>
+        <?php endif; ?>
     </div>
 
-    <form class="filter-section" method="GET" id="rawdataFilters" action="/rawdata">
+    <form class="filter-section" method="GET" id="rawdataFilters" action="/rawdata/">
         <div class="filter-group">
             <label>Период</label>
             <div class="dp-range" data-date-range-picker data-from-input="dateFromInput" data-to-input="dateToInput">
@@ -90,4 +92,4 @@
 
 <script src="/assets/app.js" defer></script>
 <script src="/assets/datepicker-range-dialog.js?v=20260516b"></script>
-<script src="/assets/js/rawdata.js?v=20260516_slash"></script>
+<script src="/assets/js/rawdata.js?v=20261224_post"></script>

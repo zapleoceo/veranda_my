@@ -158,6 +158,7 @@
 - Модалка “предзаказ принят” — явное завершение потока и очистка черновика формы.
 
 **5.7. Админ бронирований (/reservations)**
+- Доступ: право reservations или admin — и на страницу, и на каждое действие.
 - Секция “Столы” (схема) — менеджерский инструмент управления доступностью/вместимостью.
 - Настройка `min ₫/guest` — единая точка управления минималкой предзаказа для TR3.
 - Принудительная подгрузка данных/диагностика пустой схемы — UX‑страховка при сбоях синка.
@@ -572,7 +573,7 @@ CREATE TABLE IF NOT EXISTS users (
   - hourStart, hourEnd (0..23)
   - station (all|kitchen|bar) — через список workshop’ов
 - Действие resync:
-  - `?resync=1` запускает `scripts/kitchen/resync_range.php dateFrom dateTo jobId` в фоне
+  - `POST /rawdata/` с полем `resync=1` (право admin; без завершающего `/` сервер отвечает 301 и POST теряется) запускает `scripts/kitchen/resync_range.php dateFrom dateTo jobId` в фоне
   - meta: kitchen_resync_job_pid, kitchen_resync_job_status
 
 **6.3.1. SQL агрегат дашборда (среднее/максимум/нагрузка)**
@@ -631,7 +632,7 @@ GROUP BY sid, d_iso, h_int;
 - Источник: `kitchen_stats` (SQL с фильтрами, сортировка).
 - Действия:
   - toggle exclude (только при праве exclude_toggle): обновляет exclude_from_dashboard/exclude_auto.
-  - resync диапазона — аналогично dashboard.
+  - resync диапазона — POST, только admin (см. 6.3).
 - Доп. endpoint:
   - `/rawdata_receipts_chunk.php` — чанки/вспомогательная подгрузка (используется UI таблицы).
 
