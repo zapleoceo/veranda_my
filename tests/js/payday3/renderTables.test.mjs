@@ -92,6 +92,23 @@ test('минус только у итога расходов банка, сум�
     assert.equal(document.getElementById('pd3OutMailTotal').textContent, '0');
 });
 
+test('расходы Vietnam Company помечены и суммируются отдельно от «Итого»', () => {
+    const items = [
+        { transaction_id: 10, amount: -7000, amount_fmt: '-7 000', is_vietnam: false },
+        { transaction_id: 12, amount: -453675, amount_fmt: '-453 675', comment: 'Лосось', is_vietnam: true },
+    ];
+    renderOutFinance(items, []);
+    const [own, vc] = rowsOf(document.querySelector('#pd3OutFinanceTable tbody').innerHTML, 'pd3-out-finance-');
+    assert.doesNotMatch(own, />VC</);
+    assert.match(vc, />VC<\/strong> · Лосось/);
+    updateOutFooter([], items);
+    const text = (id) => document.getElementById(id).textContent;
+    assert.equal(text('pd3OutFinanceTotal'), '7 000');
+    assert.equal(text('pd3OutFinanceCount'), '1');
+    assert.equal(text('pd3OutFinanceVietnam'), '-453 675');
+    assert.equal(text('pd3OutFinanceVietnamCount'), '1');
+});
+
 test('расходы идут по времени: самый ранний — сразу под разделителем', () => {
     // IMAP отдаёт письма от новых к старым — порядок должен развернуться.
     renderOutMail([

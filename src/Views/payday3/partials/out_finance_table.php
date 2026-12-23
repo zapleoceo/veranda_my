@@ -41,5 +41,6 @@ declare(strict_types=1);
     <footer class="pd3-pane__footer muted">
         <span>Итого: <strong id="pd3OutFinanceTotal">—</strong></span>
         <span>• транзакций: <span id="pd3OutFinanceCount">—</span></span>
+        <span title="Расходы со счёта Vietnam Company, в «Итого» не входят">• расходы VC: <span id="pd3OutFinanceVietnam">—</span> (<span id="pd3OutFinanceVietnamCount">—</span>)</span>
     </footer>
 </div>

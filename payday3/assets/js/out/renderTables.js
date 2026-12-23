@@ -90,16 +90,23 @@ export function renderOutFinance(rows, links) {
             <td class="pd3-col pd3-col--method">${esc(r.category_id || '')}</td>
             <td class="pd3-col pd3-col--total  nowrap right"><strong>${esc(r.amount_fmt)}</strong></td>
             <td class="pd3-col pd3-col--card   nowrap right">${fmt(r.balance)}</td>
-            <td class="pd3-col pd3-col--content">${esc(r.comment)}</td>
+            <td class="pd3-col pd3-col--content">${r.is_vietnam ? '<strong title="Счёт Vietnam Company">VC</strong> · ' : ''}${esc(r.comment)}</td>
         </tr>`;
     }).join('');
 }
 
+// Vietnam Company expenses are summed apart: «Итого» stays the turnover of
+// the bank accounts, comparable with the «Деньги» table.
 export function updateOutFooter(mailRows, financeRows) {
     let mailTotal = 0;
     for (const r of mailRows) mailTotal += Number(r.amount) || 0;
     let finTotal = 0;
-    for (const r of financeRows) finTotal += Math.abs(Number(r.amount) || 0);
+    let vcTotal = 0;
+    let vcCount = 0;
+    for (const r of financeRows) {
+        const magnitude = Math.abs(Number(r.amount) || 0);
+        if (r.is_vietnam) { vcTotal += magnitude; vcCount++; } else finTotal += magnitude;
+    }
 
     const $mt = document.getElementById('pd3OutMailTotal');
     const $mc = document.getElementById('pd3OutMailCount');
@@ -108,5 +115,9 @@ export function updateOutFooter(mailRows, financeRows) {
     if ($mt) $mt.textContent = fmtExpense(mailTotal);
     if ($mc) $mc.textContent = String(mailRows.length);
     if ($ft) $ft.textContent = fmt(finTotal);
-    if ($fc) $fc.textContent = String(financeRows.length);
+    if ($fc) $fc.textContent = String(financeRows.length - vcCount);
+    const $vt = document.getElementById('pd3OutFinanceVietnam');
+    const $vc = document.getElementById('pd3OutFinanceVietnamCount');
+    if ($vt) $vt.textContent = fmtExpense(vcTotal);
+    if ($vc) $vc.textContent = String(vcCount);
 }
