@@ -144,13 +144,9 @@ function tr3_api_free_tables(array $ctx): void {
 /**
  * Отладочные срезы броней (api_raw / raw / debug) доступны только сотрудникам.
  *
- * /tr3/api — ПУБЛИЧНЫЙ роут виджета бронирования (без AuthMiddleware), и это
- * правильно: гостю нужно видеть свободные слоты. Но флаг api_raw=1 отдавал
- * сырой ответ incomingOrders.getReservations в обход всех фильтров — проверено
- * на проде: 293 брони с полями first_name, last_name, phone, email, birthday,
- * address, comment. То есть клиентская база выгружалась одним GET-запросом без
- * авторизации. Обычный (не-raw) ответ фильтрует по залу и дню и ПДн не отдаёт —
- * его не трогаем, чтобы не сломать виджет.
+ * /tr3/api — публичный роут виджета бронирования (без AuthMiddleware): гостю нужна
+ * только занятость столов — стол, время, число гостей. Всё остальное показываем
+ * сотруднику с правом reservations или admin.
  *
  * Сессию поднимаем только когда запрошен отладочный флаг: иначе каждому гостю
  * виджета выдавался бы cookie сессии.
@@ -311,11 +307,11 @@ function tr3_api_reservations(array $ctx): void {
       }
 
       if ($tableTitle === '—') continue;
+      // Публичная часть ответа: только стол, время и число гостей.
       $items[] = [
         'table_id' => $tableId !== '' ? $tableId : '—',
         'table_title' => $tableTitle,
         'status' => $status,
-        'guest_name' => $guestName,
         'date_start' => $startDt->format('Y-m-d H:i:s'),
         'date_end' => $endDt->format('Y-m-d H:i:s'),
         'guests_count' => $guestsCount,

@@ -512,7 +512,6 @@
         const tableId = String(it.table_id ?? '').trim();
         const s = String(it.date_start ?? '').trim();
         const e = String(it.date_end ?? '').trim();
-        const name = String(it.guest_name ?? '').trim();
         const guests = String(it.guests_count ?? '').trim();
         if (!tableId || !s || !e) return;
         if (s.slice(0, 10) !== day) return;
@@ -520,7 +519,7 @@
         const em = Number(e.slice(11, 13)) * 60 + Number(e.slice(14, 16));
         if (!isFinite(sm) || !isFinite(em)) return;
         if (!byTableEntries[tableId]) byTableEntries[tableId] = [];
-        byTableEntries[tableId].push({ sm, em, name, guests });
+        byTableEntries[tableId].push({ sm, em, guests });
       });
 
       const byTable = {};
@@ -539,11 +538,6 @@
 
       const pad2 = (x) => String(x).padStart(2, '0');
       const fmt = (m) => pad2(Math.floor(m / 60)) + ':' + pad2(m % 60);
-      const fmtGuest = (raw) => {
-        const s = String(raw || '').replace(/\s+/g, ' ').trim();
-        if (!s || s === '—') return '';
-        return s.length > 14 ? (s.slice(0, 13) + '…') : s;
-      };
       const fmtGuests = (raw) => {
         const s = String(raw || '').trim();
         if (!s || s === '—') return '';
@@ -584,9 +578,8 @@
         const isSoon = isToday && soonBookingIds && soonBookingIds.has(n);
         let txt = entries.length
           ? entries.slice(0, 2).map((r) => {
-            const g = fmtGuest(r.name);
             const cnt = fmtGuests(r.guests);
-            return fmt(r.sm) + '-' + fmt(r.em) + (g ? (' ' + g) : '') + (cnt ? (' (' + cnt + ')') : '');
+            return fmt(r.sm) + '-' + fmt(r.em) + (cnt ? (' (' + cnt + ')') : '');
           }).join(' · ')
           : '';
         if (isSoon) {
@@ -2484,7 +2477,7 @@
         }
       }
       lines.push('');
-      lines.push('Формат: ID стола | Имя стола | Статус | Имя | Старт брони | Конец брони | Кол-во человек');
+      lines.push('Формат: ID стола | Имя стола | Статус | Старт брони | Конец брони | Кол-во человек');
       if (!list.length) {
         lines.push('—');
         return lines.join('\n');
@@ -2493,11 +2486,10 @@
         const tableId = String(it.table_id ?? '—');
         const tableTitle = String(it.table_title ?? '—');
         const status = String(it.status ?? '—');
-        const name = String(it.guest_name ?? '—');
         const start = String(it.date_start ?? '—');
         const end = String(it.date_end ?? '—');
         const guests = String(it.guests_count ?? '—');
-        lines.push(`${tableId} | ${tableTitle} | ${status} | ${name} | ${start} | ${end} | ${guests}`);
+        lines.push(`${tableId} | ${tableTitle} | ${status} | ${start} | ${end} | ${guests}`);
       });
       if (list.length > 120) lines.push(`… ещё ${list.length - 120}`);
       return lines.join('\n');
