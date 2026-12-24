@@ -8,10 +8,12 @@ import * as libphonenumber from 'libphonenumber-js';
 const read = path => readFileSync(new URL('../../../' + path, import.meta.url), 'utf8');
 const app = read('tr3/assets/app.js');
 const template = read('tr3/index.php');
-const html = template.slice(template.toLowerCase().indexOf('<!doctype'))
-  .replace(/<\?[\s\S]*?\?>/g, '')
-  .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-  .replace(/<link\b[^>]*>/gi, '');
+// PHP tags are cut from the text; scripts and links are removed from the parsed DOM.
+const source = new JSDOM(template.slice(template.toLowerCase().indexOf('<!doctype'))
+  .replace(/<\?[\s\S]*?\?>/g, ''));
+source.window.document.querySelectorAll('script, link').forEach(node => node.remove());
+const html = source.serialize();
+source.window.close();
 
 async function until(check, description) {
   for (let i = 0; i < 100; i++) { if (check()) return; await pause(10); }
