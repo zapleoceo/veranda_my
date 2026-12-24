@@ -14,7 +14,7 @@ use Psr\Log\LoggerInterface;
 final class McpServer
 {
     /** Первая — та, что предлагаем незнакомому клиенту. */
-    private const PROTOCOLS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+    private const PROTOCOLS = ['2025-11-25', '2025-06-18'];
 
     private const INSTRUCTIONS = 'Ресторан Veranda (Нячанг): сверка дня, финотчёт, заказы, стоп-лист, график, брони, кухня, блогеры. '
         . 'Набор инструментов зависит от прав сотрудника на сайте. Суммы — целые донги (VND), время — вьетнамское. '
@@ -29,7 +29,7 @@ final class McpServer
     /** @return array<string,mixed>|null null — уведомление, отвечать не нужно */
     public function handle(mixed $message, Caller $caller): ?array
     {
-        if (!is_array($message) || ($message['jsonrpc'] ?? null) !== '2.0') {
+        if (!is_array($message) || array_is_list($message) || ($message['jsonrpc'] ?? null) !== '2.0') {
             return self::error(null, -32600, 'Invalid Request');
         }
         $id     = $message['id'] ?? null;
@@ -86,13 +86,16 @@ final class McpServer
         } catch (ToolError | \InvalidArgumentException | \DomainException $e) {
             $text = $e->getMessage(); // написано для человека
         } catch (\Throwable $e) {
-            $this->logger->error('mcp.tool_failed', ['tool' => $name, 'error' => $e::class, 'message' => $e->getMessage()]);
+            $this->logger->error('mcp.tool_failed', ['tool' => $name, 'error' => $e::class, 'at' => basename($e->getFile()) . ':' . $e->getLine()]);
             $text = 'Не получилось получить данные: ошибка сервера или внешнего сервиса (Poster, почта). Подробности записаны в лог.';
         }
         try {
-            $this->log->record($caller, $name, $arguments, $ok, (int) ((hrtime(true) - $started) / 1_000_000));
+            // Только объявленные аргументы: в остальных может оказаться что угодно.
+            $this->log->record($caller, $name, array_intersect_key($arguments, $tool->properties), $ok, (int) ((hrtime(true) - $started) / 1_000_000));
         } catch (\Throwable $e) {
+            // Без записи в журнал данные не отдаём.
             $this->logger->error('mcp.log_failed', ['tool' => $name, 'error' => $e::class]);
+            [$ok, $text] = [false, 'Журнал вызовов недоступен, поэтому данные не отданы. Повторите позже.'];
         }
 
         return self::result($id, ['content' => [['type' => 'text', 'text' => $text]], 'isError' => !$ok]);

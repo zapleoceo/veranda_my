@@ -4,18 +4,23 @@ declare(strict_types=1);
 
 namespace App\Mcp\Services;
 
-/** Куда можно вернуть код входа: https или локальная программа на том же компьютере. */
+/**
+ * Куда можно вернуть код входа: сам Claude или программа на том же компьютере
+ * (Claude Code). Другого адреса у первых клиентов нет, а чужой сайт с похожим
+ * именем кода не получит.
+ */
 final class RedirectUris
 {
+    private const CLAUDE   = ['https://claude.ai/api/mcp/auth_callback', 'https://claude.com/api/mcp/auth_callback'];
     private const LOOPBACK = ['localhost', '127.0.0.1', '[::1]'];
 
     public static function acceptable(string $uri): bool
     {
-        if (strlen($uri) > 1000 || preg_match('/[\x00-\x20\x7F-\xFF\\\\]/', $uri)) return false;
+        if (in_array($uri, self::CLAUDE, true)) return true;
+        if (strlen($uri) > 300 || preg_match('/[\x00-\x20\x7F-\xFF\\\\]/', $uri)) return false;
         $p = parse_url($uri);
         if (!is_array($p) || empty($p['host']) || isset($p['fragment']) || isset($p['user']) || isset($p['pass'])) return false;
-        $scheme = strtolower($p['scheme'] ?? '');
-        return $scheme === 'https' || ($scheme === 'http' && self::isLoopback($p['host']));
+        return strtolower($p['scheme'] ?? '') === 'http' && self::isLoopback($p['host']);
     }
 
     /**

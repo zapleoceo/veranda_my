@@ -44,6 +44,7 @@ final class TokenPageController
             if (isset($body['create'])) {
                 $name = is_string($body['name'] ?? null) ? trim($body['name']) : '';
                 $newToken = $this->tokens->issue($email, $name !== '' ? $name : 'Claude Code');
+                if ($newToken === null) $flashErr = 'Токен не создан: ваш доступ отключён.';
             } elseif (isset($body['revoke'])) {
                 $done = $this->tokens->revoke((int) $body['revoke'], $email, $isAdmin ? null : $email);
                 $done ? $flashOk = 'Токен отозван.' : $flashErr = 'Такого действующего токена нет.';

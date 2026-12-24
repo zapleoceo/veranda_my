@@ -4,10 +4,9 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Mcp;
 
-use App\Infrastructure\Database;
 use App\Mcp\Http\OAuthController;
+use App\Mcp\Services\ClientId;
 use App\Mcp\Services\RedirectUris;
-use App\Services\UserPermissionsService;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Slim\Psr7\Factory\ServerRequestFactory;
@@ -24,18 +23,12 @@ final class OAuthTest extends TestCase
 
     private FakeTokens $tokens;
     private OAuthController $oauth;
-    private array|false $user = ['is_active' => 1, 'permissions_json' => '{}'];
 
     protected function setUp(): void
     {
         $_SESSION = [];
-        $statement = $this->createMock(\PDOStatement::class);
-        $statement->method('fetch')->willReturnCallback(fn () => $this->user);
-        $db = $this->createMock(Database::class);
-        $db->method('t')->willReturn('users');
-        $db->method('query')->willReturn($statement);
         $this->tokens = new FakeTokens();
-        $this->oauth  = new OAuthController(new FakeOAuth(), $this->tokens, new UserPermissionsService($db), 'https://veranda.my');
+        $this->oauth  = new OAuthController(new FakeOAuth(), $this->tokens, 'https://veranda.my');
     }
 
     protected function tearDown(): void { $_SESSION = []; }
@@ -55,6 +48,7 @@ final class OAuthTest extends TestCase
         return $change + [
             'client_id' => $client['client_id'], 'redirect_uri' => self::CALLBACK, 'response_type' => 'code',
             'code_challenge' => self::CHALLENGE, 'code_challenge_method' => 'S256', 'state' => 'st&1',
+            'resource' => 'https://veranda.my/mcp',
         ];
     }
 
@@ -73,6 +67,7 @@ final class OAuthTest extends TestCase
         self::assertStringStartsWith(self::CALLBACK . '?', $back->getHeaderLine('Location'));
         parse_str((string) parse_url($back->getHeaderLine('Location'), PHP_URL_QUERY), $q);
         self::assertSame('st&1', $q['state']);
+        self::assertSame('https://veranda.my', $q['iss']);
         return [$ask, $q['code']];
     }
 
@@ -96,13 +91,13 @@ final class OAuthTest extends TestCase
 
     public function test_code_is_bound_to_client_address_and_verifier(): void
     {
-        foreach ([['code_verifier' => 'other'], ['client_id' => 'client9'], ['redirect_uri' => 'https://claude.ai/other']] as $change) {
+        foreach ([['code_verifier' => 'other'], ['client_id' => 'client9'], ['resource' => 'https://other.example/mcp'], ['redirect_uri' => 'https://claude.ai/other']] as $change) {
             [$ask, $code] = $this->approve();
             self::assertSame(400, $this->exchange($ask, $code, $change)->getStatusCode());
         }
         [$ask, $code] = $this->approve();
-        $this->user = ['is_active' => 0, 'permissions_json' => '{"admin":1}'];
-        self::assertSame(400, $this->exchange($ask, $code)->getStatusCode(), 'сотрудника отключили');
+        $this->tokens->users['staff@example.com'] = 2;
+        self::assertSame(400, $this->exchange($ask, $code)->getStatusCode(), 'сотрудника удалили и завели заново');
         self::assertSame([], $this->tokens->rows);
     }
 
@@ -130,13 +125,20 @@ final class OAuthTest extends TestCase
 
     public function test_return_addresses(): void
     {
-        foreach (['https://claude.ai/cb', 'http://localhost:3118/callback', 'http://127.0.0.1/cb'] as $ok) self::assertTrue(RedirectUris::acceptable($ok), $ok);
-        foreach (['http://claude.ai/cb', 'javascript:alert(1)', 'https://a@evil.example/', "https://a.b/\r\nX: 1", 'https://a.b/#x', '//a.b', ''] as $bad) {
+        foreach ([self::CALLBACK, 'http://localhost:3118/callback', 'http://127.0.0.1/cb'] as $ok) self::assertTrue(RedirectUris::acceptable($ok), $ok);
+        foreach (['http://claude.ai/api/mcp/auth_callback', 'https://claude.ai/other', 'https://evil.example/cb', 'https://localhost.evil.example/cb', 'javascript:alert(1)', 'https://a@evil.example/', "https://a.b/\r\nX: 1", 'https://a.b/#x', '//a.b', ''] as $bad) {
             self::assertFalse(RedirectUris::acceptable($bad), $bad);
             self::assertSame(400, $this->call('register', 'POST', ['redirect_uris' => [$bad]])->getStatusCode());
         }
         self::assertTrue(RedirectUris::matches('http://localhost:5000/callback', ['http://localhost:3118/callback']), 'порт локальной программы любой');
         self::assertFalse(RedirectUris::matches('http://localhost:5000/other', ['http://localhost:3118/callback']));
-        self::assertFalse(RedirectUris::matches('https://claude.ai:444/cb', ['https://claude.ai/cb']));
+    }
+
+    public function test_client_id_made_by_hand_is_not_accepted(): void
+    {
+        self::assertSame(['name' => 'Claude', 'redirect_uris' => [self::CALLBACK]], ClientId::read(ClientId::make('Claude', [self::CALLBACK])));
+        foreach (['', '%%%', ClientId::make('Claude', ['https://evil.example/cb']), ClientId::make("a\nb", [self::CALLBACK]), ClientId::make('Claude', [])] as $bad) {
+            self::assertNull(ClientId::read($bad));
+        }
     }
 }

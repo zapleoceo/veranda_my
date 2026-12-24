@@ -7,10 +7,14 @@ namespace App\Mcp\Contracts;
 /** Личные токены. Сам токен не хранится, только его SHA-256. */
 interface TokenRepositoryInterface
 {
-    /** Создаёт токен и возвращает его открытый вид — единственный раз. */
-    public function issue(string $email, string $name): string;
+    /**
+     * Создаёт токен действующему сотруднику и возвращает его открытый вид —
+     * единственный раз. Null — сотрудника нет, он отключён или это уже другая
+     * запись с тем же email ($userId из кода входа не совпал).
+     */
+    public function issue(string $email, string $name, ?int $userId = null): ?string;
 
-    /** @return array{id:int,user_email:string}|null действующий токен */
+    /** @return array{id:int,user_email:string}|null действующий токен живой записи сотрудника */
     public function find(string $token): ?array;
 
     /** Отметка «последнее использование», не чаще раза в минуту. */

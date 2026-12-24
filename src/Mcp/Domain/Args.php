@@ -77,13 +77,6 @@ final class Args
         return $v;
     }
 
-    public function bool(string $key): bool
-    {
-        $v = $this->values[$key] ?? false;
-        if (!is_bool($v)) throw new ToolError("{$key}: нужно true или false.");
-        return $v;
-    }
-
     private function has(string $key): bool
     {
         return !in_array($this->values[$key] ?? null, [null, ''], true);

@@ -958,7 +958,6 @@ return [
     \App\Mcp\Http\OAuthController::class => fn($c) => new \App\Mcp\Http\OAuthController(
         $c->get(\App\Mcp\Contracts\OAuthRepositoryInterface::class),
         $c->get(\App\Mcp\Contracts\TokenRepositoryInterface::class),
-        $c->get(UserPermissionsService::class),
         $c->get('mcp.base_url'),
     ),
     \App\Mcp\Http\TokenPageController::class => fn($c) => new \App\Mcp\Http\TokenPageController(

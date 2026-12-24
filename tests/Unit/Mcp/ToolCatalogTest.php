@@ -74,6 +74,32 @@ final class ToolCatalogTest extends TestCase
         }
     }
 
+    public function test_personal_data_is_not_given_until_the_owner_decides(): void
+    {
+        $service = new class {
+            public function getReservationsList(string $from, string $to, bool $deleted): array
+            {
+                return $deleted ? throw new \LogicException('удалённые брони не читаем') : [[
+                    'id' => 7, 'guests' => 4, 'name' => 'Гость', 'phone' => '+84', 'whatsapp_phone' => '+84',
+                    'tg_username' => 'g', 'comment' => 'позвоните', 'preorder_text' => 'Гость', 'qr_url' => 'q',
+                ]];
+            }
+            public function fetchEmployees(): array { return [['id' => 1, 'name' => 'Имя', 'rate_per_hour' => 30000, 'rate' => 1]]; }
+            public function fetchHalls(): array { return []; }
+            public function listZones(): array { return []; }
+            public function report(): array { return ['rows' => [['promocode' => 'A', 'email' => 'b@example.com', 'paid' => 500]], 'totals' => []]; }
+        };
+        $caller = new Caller('x@example.com', 1, []);
+        $give = static function (\App\Mcp\Tools\AbstractToolset $set, string $name) use ($caller): array {
+            foreach ($set->tools() as $t) if ($t->name === $name) return ($t->handler)(new \App\Mcp\Domain\Args([]), $caller);
+            self::fail($name);
+        };
+        $all = static fn (): object => $service;
+        self::assertSame([['id' => 7, 'guests' => 4]], $give(new \App\Mcp\Tools\ReservationTools($all), 'reservations_list')['reservations']);
+        self::assertSame([['id' => 1, 'name' => 'Имя']], $give(new \App\Mcp\Tools\ScheduleTools($all), 'schedule_staff')['employees']);
+        self::assertSame([['promocode' => 'A', 'paid' => 5]], $give(new \App\Mcp\Tools\BloggerTools($all), 'bloggers_report')['rows']);
+    }
+
     public function test_every_description_is_valid_for_clients(): void
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true));

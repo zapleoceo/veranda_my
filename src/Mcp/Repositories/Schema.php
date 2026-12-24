@@ -16,6 +16,7 @@ final class Schema
             $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_tokens')} (
                 id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
                 token_hash CHAR(64) NOT NULL UNIQUE,
+                user_id INT NOT NULL,
                 user_email VARCHAR(190) NOT NULL,
                 name VARCHAR(100) NOT NULL,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -36,17 +37,12 @@ final class Schema
                 KEY idx_mcp_calls_created (created_at),
                 KEY idx_mcp_calls_user (user_email, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-            $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_oauth_clients')} (
-                client_id CHAR(32) PRIMARY KEY,
-                name VARCHAR(100) NOT NULL,
-                redirect_uris_json TEXT NOT NULL,
-                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
             $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_oauth_codes')} (
                 code_hash CHAR(64) PRIMARY KEY,
-                client_id CHAR(32) NOT NULL,
+                client_hash CHAR(64) NOT NULL,
                 redirect_uri TEXT NOT NULL,
                 code_challenge VARCHAR(128) NOT NULL,
+                user_id INT NOT NULL,
                 user_email VARCHAR(190) NOT NULL,
                 expires_at DATETIME NOT NULL
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");

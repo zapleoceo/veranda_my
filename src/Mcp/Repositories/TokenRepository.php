@@ -14,21 +14,27 @@ final class TokenRepository implements TokenRepositoryInterface
 
     public function __construct(private readonly Database $db) {}
 
-    public function issue(string $email, string $name): string
+    public function issue(string $email, string $name, ?int $userId = null): ?string
     {
         $token = self::PREFIX . bin2hex(random_bytes(32));
-        $this->db->query(
-            "INSERT INTO {$this->table()} (token_hash, user_email, name) VALUES (?, ?, ?)",
-            [self::hash($token), $email, mb_substr($name, 0, 100)]
-        );
-        return $token;
+        $created = $this->db->query(
+            "INSERT INTO {$this->table()} (token_hash, user_id, user_email, name)
+             SELECT ?, u.id, u.email, ? FROM {$this->db->t('users')} u WHERE u.email = ? AND u.is_active = 1"
+                . ($userId !== null ? ' AND u.id = ?' : ''),
+            array_merge([self::hash($token), mb_substr($name, 0, 100), $email], $userId !== null ? [$userId] : [])
+        )->rowCount() === 1;
+        return $created ? $token : null;
     }
 
     public function find(string $token): ?array
     {
         if (!str_starts_with($token, self::PREFIX)) return null;
         $row = $this->db->query(
-            "SELECT id, user_email FROM {$this->table()} WHERE token_hash = ? AND revoked_at IS NULL LIMIT 1",
+            // Токен принадлежит записи users.id: после удаления и повторного
+            // добавления того же email старый токен к новой записи не подходит.
+            "SELECT t.id, t.user_email FROM {$this->table()} t
+             JOIN {$this->db->t('users')} u ON u.id = t.user_id AND u.email = t.user_email
+             WHERE t.token_hash = ? AND t.revoked_at IS NULL LIMIT 1",
             [self::hash($token)]
         )->fetch();
         return is_array($row) ? ['id' => (int) $row['id'], 'user_email' => (string) $row['user_email']] : null;

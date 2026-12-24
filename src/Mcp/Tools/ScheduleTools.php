@@ -25,11 +25,11 @@ final class ScheduleTools extends AbstractToolset
                 }),
 
             new Tool('schedule_staff', 'График: сотрудники и залы',
-                'Сотрудники для графика (роль, метка, ставка в час), залы и дополнительные зоны.',
+                'Сотрудники для графика (имя, роль, метка), залы и дополнительные зоны.',
                 $p, [],
                 function (): array {
                     $s = $this->get(ScheduleStateService::class);
-                    return ['employees' => $s->fetchEmployees(), 'halls' => $s->fetchHalls(), 'zones' => $s->listZones()];
+                    return ['employees' => array_map(self::staff(...), $s->fetchEmployees()), 'halls' => $s->fetchHalls(), 'zones' => $s->listZones()];
                 }),
 
             new Tool('schedule_versions', 'График: сохранённые версии',
@@ -42,6 +42,12 @@ final class ScheduleTools extends AbstractToolset
                     return self::view($s->loadSnapshot($id) ?? throw new ToolError('Такой версии графика нет.'), $a);
                 }),
         ];
+    }
+
+    /** Без ставки: зарплатные данные в Claude не отдаём, пока это не решил владелец. */
+    private static function staff(array $e): array
+    {
+        return array_intersect_key($e, array_flip(['id', 'name', 'poster_role', 'tag', 'in_schedule', 'can_be_senior']));
     }
 
     /** @param array<string,mixed> $state */

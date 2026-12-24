@@ -7,8 +7,8 @@ namespace App\Mcp\Http;
 use App\Infrastructure\SessionCsrf;
 use App\Mcp\Contracts\OAuthRepositoryInterface;
 use App\Mcp\Contracts\TokenRepositoryInterface;
+use App\Mcp\Services\ClientId;
 use App\Mcp\Services\RedirectUris;
-use App\Services\UserPermissionsService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -27,7 +27,6 @@ final class OAuthController
     public function __construct(
         private readonly OAuthRepositoryInterface $oauth,
         private readonly TokenRepositoryInterface $tokens,
-        private readonly UserPermissionsService   $permissions,
         private readonly string                   $baseUrl,
     ) {}
 
@@ -56,6 +55,7 @@ final class OAuthController
             'code_challenge_methods_supported'      => ['S256'],
             'token_endpoint_auth_methods_supported' => ['none'],
             'scopes_supported'                      => ['mcp'],
+            'authorization_response_iss_parameter_supported' => true,
         ]);
     }
 
@@ -64,16 +64,13 @@ final class OAuthController
     {
         $body = (array) $request->getParsedBody();
         $uris = $body['redirect_uris'] ?? null;
-        if (!is_array($uris) || $uris === [] || count($uris) > 10
-            || array_filter($uris, static fn ($u): bool => !is_string($u) || !RedirectUris::acceptable($u)) !== []) {
+        if (!ClientId::validUris($uris)) {
             return Json::write($response, ['error' => 'invalid_redirect_uri'], 400);
         }
-        $uris = array_values($uris);
-        $name = is_string($body['client_name'] ?? null) ? trim((string) preg_replace('/[^\P{C}]+/u', '', $body['client_name'])) : '';
-        $name = mb_substr($name !== '' ? $name : 'Без названия', 0, 100);
+        $name = ClientId::cleanName($body['client_name'] ?? null);
 
         return Json::write($response, [
-            'client_id'                  => $this->oauth->registerClient($name, $uris),
+            'client_id'                  => ClientId::make($name, $uris),
             'client_name'                => $name,
             'redirect_uris'              => $uris,
             'grant_types'                => ['authorization_code'],
@@ -90,14 +87,17 @@ final class OAuthController
         $get  = static fn (string $k): string => is_string($in[$k] ?? null) ? $in[$k] : '';
 
         // Пока адрес возврата не проверен, отправлять туда нельзя даже ошибку.
-        $client = $this->oauth->findClient($get('client_id'));
+        $client = ClientId::read($get('client_id'));
         $uri    = $get('redirect_uri');
         if ($client === null || !RedirectUris::matches($uri, $client['redirect_uris'])) {
             return $this->page($response, ['error' => 'Программа не зарегистрирована или прислала другой адрес возврата. Подключите её заново.'], 400);
         }
         if ($get('response_type') !== 'code' || $get('code_challenge_method') !== 'S256'
             || !preg_match('/\A[A-Za-z0-9_-]{43}\z/', $get('code_challenge'))) {
-            return self::back($response, $uri, ['error' => 'invalid_request', 'state' => $get('state')]);
+            return $this->back($response, $uri, ['error' => 'invalid_request', 'state' => $get('state')]);
+        }
+        if (!$this->isOurs($get('resource'))) {
+            return $this->back($response, $uri, ['error' => 'invalid_target', 'state' => $get('state')]);
         }
 
         $email = (string) $request->getAttribute('user_email', '');
@@ -107,7 +107,7 @@ final class OAuthController
                 'host'   => (string) parse_url($uri, PHP_URL_HOST),
                 'email'  => $email,
                 'fields' => ['csrf' => SessionCsrf::token(self::CSRF_KEY)] + array_combine(
-                    $keys = ['client_id', 'redirect_uri', 'response_type', 'code_challenge', 'code_challenge_method', 'state'],
+                    $keys = ['client_id', 'redirect_uri', 'response_type', 'code_challenge', 'code_challenge_method', 'state', 'resource'],
                     array_map($get, $keys),
                 ),
             ]);
@@ -116,10 +116,10 @@ final class OAuthController
             return $this->page($response, ['error' => 'Страница устарела. Начните подключение заново.'], 403);
         }
         if ($get('decision') !== 'allow') {
-            return self::back($response, $uri, ['error' => 'access_denied', 'state' => $get('state')]);
+            return $this->back($response, $uri, ['error' => 'access_denied', 'state' => $get('state')]);
         }
-        $code = $this->oauth->issueCode($client['client_id'], $uri, $get('code_challenge'), $email);
-        return self::back($response, $uri, ['code' => $code, 'state' => $get('state')]);
+        $code = $this->oauth->issueCode($get('client_id'), $uri, $get('code_challenge'), $email);
+        return $this->back($response, $uri, ($code === null ? ['error' => 'access_denied'] : ['code' => $code]) + ['state' => $get('state')]);
     }
 
     /** POST /mcp/oauth/token — код меняется на личный токен. */
@@ -134,25 +134,33 @@ final class OAuthController
         $code      = $this->oauth->consumeCode($get('code'));
         $challenge = rtrim(strtr(base64_encode(hash('sha256', $get('code_verifier'), true)), '+/', '-_'), '=');
         if ($code === null
-            || !hash_equals($code['client_id'], $get('client_id'))
+            || !hash_equals($code['client_hash'], hash('sha256', $get('client_id')))
             || !hash_equals($code['redirect_uri'], $get('redirect_uri'))
             || !hash_equals($code['code_challenge'], $challenge)
-            || $this->permissions->resolve($code['user_email']) === null) {
+            || !$this->isOurs($get('resource'))) {
             return Json::write($response, ['error' => 'invalid_grant'], 400);
         }
 
-        $name = $this->oauth->findClient($code['client_id'])['name'] ?? 'OAuth';
+        // Выпуск сверяет запись сотрудника: удалённый, отключённый или заведённый заново токена не получит.
+        $token = $this->tokens->issue($code['user_email'], ClientId::read($get('client_id'))['name'] ?? 'OAuth', $code['user_id']);
+        if ($token === null) return Json::write($response, ['error' => 'invalid_grant'], 400);
         return Json::write($response, [
-            'access_token' => $this->tokens->issue($code['user_email'], $name),
+            'access_token' => $token,
             'token_type'   => 'Bearer',
             'scope'        => 'mcp',
         ]);
     }
 
-    /** @param array<string,string> $params */
-    private static function back(ResponseInterface $response, string $uri, array $params): ResponseInterface
+    /** Токен просят для нашего /mcp; старые клиенты параметр resource не присылают. */
+    private function isOurs(string $resource): bool
     {
-        $query = http_build_query(array_filter($params, static fn (string $v): bool => $v !== ''));
+        return in_array(rtrim($resource, '/'), ['', $this->baseUrl . '/mcp'], true);
+    }
+
+    /** @param array<string,string> $params */
+    private function back(ResponseInterface $response, string $uri, array $params): ResponseInterface
+    {
+        $query = http_build_query(array_filter($params + ['iss' => $this->baseUrl], static fn (string $v): bool => $v !== ''));
         return $response->withStatus(302)
             ->withHeader('Location', $uri . (str_contains($uri, '?') ? '&' : '?') . $query)
             ->withHeader('Cache-Control', 'no-store');

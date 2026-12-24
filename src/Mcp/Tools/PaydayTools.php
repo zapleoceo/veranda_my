@@ -36,18 +36,20 @@ final class PaydayTools extends AbstractToolset
                 'Приход: платежи из банка (sepay), чеки Poster с оплатой картой (poster) и связи между ними (links). '
                 . 'rowState — состояние каждой строки сверки. Период до 31 дня. Данные из базы сайта: последняя синхронизация, не прямой запрос в Poster.',
                 $p, Args::RANGE,
-                fn (Args $a) => InDataAction::shape($this->get(PageDataAssembler::class)->assemble($a->range()))),
+                fn (Args $a) => array_diff_key(
+                    InDataAction::shape($this->get(PageDataAssembler::class)->assemble($a->range())),
+                    ['sepayHidden' => 1],
+                )),
 
             new Tool('payday_expenses', 'Payday: расход за период',
                 'Расход: списания из писем банка BIDV (mail), финансовые транзакции Poster (finance) и связи между ними (links). '
                 . 'is_vietnam=true — расход со счёта Vietnam Company, в итог расхода страницы не входит. income_links — банковские поступления, связанные с транзакциями Poster без чека.',
-                $p, Args::RANGE + ['include_hidden' => ['type' => 'boolean', 'description' => 'Показать и скрытые письма. По умолчанию нет.']],
+                $p, Args::RANGE,
                 function (Args $a): array {
                     $range = $a->range();
-                    $hidden = $a->bool('include_hidden');
                     return [
                         'range'        => $range->asArray(),
-                        'mail'         => JsonResponder::shapes($this->get(MailServiceInterface::class)->fetch($range, $hidden)),
+                        'mail'         => JsonResponder::shapes($this->get(MailServiceInterface::class)->fetch($range, false)),
                         'finance'      => JsonResponder::shapes($this->get(FinanceServiceInterface::class)->fetch($range)),
                         'links'        => JsonResponder::shapes($this->get(OutLinkRepositoryInterface::class)->listInRange($range)),
                         'income_links' => JsonResponder::shapes($this->get(IncomeFinanceLinkRepositoryInterface::class)->listInRange($range)),

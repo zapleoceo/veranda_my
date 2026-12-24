@@ -35,6 +35,7 @@ final class BloggerTools extends AbstractToolset
     /** @param array<string,mixed> $row */
     private static function inVnd(array $row): array
     {
+        unset($row['email']);
         foreach (self::MINOR as $key) {
             if (isset($row[$key])) $row[$key] = intdiv((int) $row[$key], 100);
         }

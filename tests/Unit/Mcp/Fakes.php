@@ -15,8 +15,12 @@ final class FakeTokens implements TokenRepositoryInterface
     public array $rows = [];
     public array $touched = [];
 
-    public function issue(string $email, string $name): string
+    /** Кого «база» считает действующим: email → users.id; остальные получают id 1. */
+    public array $users = [];
+
+    public function issue(string $email, string $name, ?int $userId = null): ?string
     {
+        if ($userId !== null && ($this->users[$email] ?? 1) !== $userId) return null;
         $token = 'vrnd_mcp_' . (count($this->rows) + 1);
         $this->rows[$token] = ['id' => count($this->rows) + 1, 'user_email' => $email, 'name' => $name];
         return $token;
@@ -40,20 +44,15 @@ final class FakeTokens implements TokenRepositoryInterface
 
 final class FakeOAuth implements OAuthRepositoryInterface
 {
-    private array $clients = [];
     private array $codes = [];
 
-    public function registerClient(string $name, array $redirectUris): string
-    {
-        $id = 'client' . (count($this->clients) + 1);
-        $this->clients[$id] = ['client_id' => $id, 'name' => $name, 'redirect_uris' => $redirectUris];
-        return $id;
-    }
-    public function findClient(string $clientId): ?array { return $this->clients[$clientId] ?? null; }
-    public function issueCode(string $clientId, string $redirectUri, string $challenge, string $email): string
+    public function issueCode(string $clientId, string $redirectUri, string $challenge, string $email): ?string
     {
         $code = 'code' . (count($this->codes) + 1);
-        $this->codes[$code] = ['client_id' => $clientId, 'redirect_uri' => $redirectUri, 'code_challenge' => $challenge, 'user_email' => $email];
+        $this->codes[$code] = [
+            'client_hash' => hash('sha256', $clientId), 'redirect_uri' => $redirectUri,
+            'code_challenge' => $challenge, 'user_id' => 1, 'user_email' => $email,
+        ];
         return $code;
     }
     public function consumeCode(string $code): ?array
@@ -67,8 +66,10 @@ final class FakeOAuth implements OAuthRepositoryInterface
 final class FakeLog implements CallLogInterface
 {
     public array $rows = [];
+    public bool $down = false;
     public function record(Caller $caller, string $tool, array $arguments, bool $ok, int $durationMs): void
     {
+        if ($this->down) throw new \PDOException('log down');
         $this->rows[] = [$caller->email, $caller->tokenId, $tool, $arguments, $ok];
     }
 }

@@ -64,10 +64,11 @@ final class McpEndpointTest extends TestCase
         );
     }
 
-    private function send(mixed $body, ?string $token = null, string $method = 'POST'): ResponseInterface
+    private function send(mixed $body, ?string $token = null, string $method = 'POST', string $origin = ''): ResponseInterface
     {
         $request = (new ServerRequestFactory())->createServerRequest($method, '/mcp')
             ->withHeader('Authorization', 'Bearer ' . ($token ?? $this->token));
+        if ($origin !== '') $request = $request->withHeader('Origin', $origin);
         $request->getBody()->write(is_string($body) ? $body : (string) json_encode($body));
         return $this->controller()->handle($request, new Response());
     }
@@ -155,12 +156,38 @@ final class McpEndpointTest extends TestCase
         self::assertSame(-32600, json_decode((string) $this->send('5')->getBody(), true)['error']['code']);
         self::assertSame(405, $this->send('', null, 'GET')->getStatusCode());
 
-        $batch = json_decode((string) $this->send([
-            ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'ping'],
-            ['jsonrpc' => '2.0', 'method' => 'notifications/initialized'],
-            ['jsonrpc' => '2.0', 'id' => 2, 'method' => 'ping'],
-        ])->getBody(), true);
-        self::assertSame([1, 2], array_column($batch, 'id'));
+    }
+
+    public function test_one_message_per_request_so_rights_are_checked_before_every_tool(): void
+    {
+        $call   = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'pay']];
+        $answer = json_decode((string) $this->send([$call, $call])->getBody(), true);
+        self::assertSame(-32600, $answer['error']['code']);
+        self::assertSame([], $this->log->rows, 'из пачки не выполнен ни один вызов');
+        self::assertSame(413, $this->send('"' . str_repeat('a', 70000) . '"')->getStatusCode());
+    }
+
+    public function test_foreign_page_is_refused_and_programs_without_origin_work(): void
+    {
+        $ping = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'ping'];
+        foreach (['https://evil.example', 'null', 'http://veranda.my', 'https://veranda.my.evil.example'] as $origin) {
+            self::assertSame(403, $this->send($ping, null, 'POST', $origin)->getStatusCode(), $origin);
+        }
+        self::assertSame([], $this->tokens->touched, 'до проверки токена дело не дошло');
+        self::assertSame(200, $this->send($ping, null, 'POST', 'https://veranda.my')->getStatusCode());
+        self::assertSame(200, $this->send($ping)->getStatusCode());
+    }
+
+    public function test_log_keeps_only_declared_arguments_and_without_it_no_data_is_given(): void
+    {
+        $args = ['date_from' => '2026-12-01', 'date_to' => '2026-12-01', 'password' => 'секрет'];
+        $this->rpc('tools/call', ['name' => 'pay', 'arguments' => $args]);
+        self::assertSame(['date_from' => '2026-12-01', 'date_to' => '2026-12-01'], $this->log->rows[0][3]);
+
+        $this->log->down = true;
+        $answer = $this->rpc('tools/call', ['name' => 'pay', 'arguments' => $args]);
+        self::assertTrue($answer['result']['isError']);
+        self::assertStringNotContainsString('2026-12-01', $answer['result']['content'][0]['text']);
     }
 
     public function test_database_failure_is_temporary_not_a_lost_token(): void
