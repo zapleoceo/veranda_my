@@ -189,6 +189,8 @@ final class McpEndpointTest extends TestCase
         ]]);
         self::assertSame(['status' => 'open', 'id' => 7, 'search' => 'текст, знаков: 28', 'date_from' => 'текст, знаков: 11'], $this->log->rows[1][3]);
         $this->rpc('tools/call', ['name' => 'pay', 'arguments' => ['status' => 'секрет', 'id' => ['секрет']]]);
+        $this->rpc('tools/call', ['name' => 'pay', 'arguments' => ['search' => 84900123456, 'id' => '84900123456']]);
+        self::assertStringNotContainsString('84900123456', (string) json_encode($this->log->rows));
         self::assertStringNotContainsString('секрет', (string) json_encode($this->log->rows, JSON_UNESCAPED_UNICODE));
 
         $this->log->down = true;

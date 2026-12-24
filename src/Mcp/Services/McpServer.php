@@ -106,14 +106,21 @@ final class McpServer
      * Вместо свободного текста (поиск) — только его длина: там может быть что угодно.
      *
      * @param array<string,mixed> $arguments
-     * @return array<string,int|float|bool|string>
+     * @return array<string,int|bool|string>
      */
     private static function loggable(array $arguments, Tool $tool): array
     {
         $out = [];
         foreach (array_intersect_key($arguments, $tool->properties) as $key => $v) {
-            if (is_int($v) || is_float($v) || is_bool($v)
-                || (is_string($v) && (preg_match('/\A\d{4}-\d{2}(-\d{2})?\z/', $v) || in_array($v, $tool->properties[$key]['enum'] ?? [], true)))) {
+            $schema = $tool->properties[$key];
+            // Тип сверяем со схемой: число в поле поиска может быть телефоном.
+            $plain = match ($schema['type'] ?? '') {
+                'integer' => is_int($v),
+                'boolean' => is_bool($v),
+                'string'  => is_string($v) && (preg_match('/\A\d{4}-\d{2}(-\d{2})?\z/', $v) || in_array($v, $schema['enum'] ?? [], true)),
+                default   => false,
+            };
+            if ($plain) {
                 $out[$key] = $v;
             } else {
                 $out[$key] = is_string($v) ? 'текст, знаков: ' . mb_strlen($v) : 'не то значение';
