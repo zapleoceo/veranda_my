@@ -14,6 +14,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   tests:
     name: Lint + PHPUnit
@@ -81,3 +84,38 @@ jobs:
 
       - name: Shell tests (ops scripts)
         run: bash tests/sh/aibot_activate_test.sh
+
+  # Вход и токены MCP на настоящей базе той же версии, что на проде (10.6):
+  # одноразовость кода и гонки заглушками не проверить.
+  mcp-database:
+    name: MCP на MariaDB
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.6
+        env:
+          MARIADB_RANDOM_ROOT_PASSWORD: '1'
+          MARIADB_DATABASE: mcp_test
+          MARIADB_USER: mcp_ci
+          MARIADB_PASSWORD: ci-only
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, dom, xml, curl, tokenizer, pdo_mysql, gd
+          ini-values: variables_order=EGPCS
+          coverage: none
+          tools: composer:v2
+      - run: composer install --prefer-dist --no-progress --no-interaction
+      - run: vendor/bin/phpunit --testdox --colors=never --fail-on-skipped tests/Integration
+        env:
+          MCP_TEST_DB: '1'
+          DB_HOST: 127.0.0.1
+          DB_NAME: mcp_test
+          DB_USER: mcp_ci
+          DB_PASS: ci-only

@@ -914,6 +914,57 @@ return [
             $c->get(\App\Delivery\Services\GuestPaymentService::class),
         ),
 
+    // ─── MCP (/mcp) — доступ к разделам сайта из Claude ─────────
+    \App\Cashflow\Services\PosterHttp::class => fn() => new \App\Cashflow\Services\PosterHttp(Config::get('POSTER_API_TOKEN')),
+    'mcp.base_url' => fn() => (string) preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/')),
+    // Чеки Poster без сессии сайта: у запроса MCP её нет.
+    \App\Mcp\Tools\PaydayTools::CHECKS => fn($c) => new PosterCheckService(
+        $c->get(PosterApiProviderInterface::class),
+        $c->get(TelegramNotifierInterface::class),
+        $c->get(LocalSettingsRepositoryInterface::class),
+        new \App\Mcp\Tools\MemoryStore(),
+        $c->get(\App\Payday3\Contracts\AuditLogInterface::class),
+    ),
+    \App\Mcp\Contracts\TokenRepositoryInterface::class => fn($c) => new \App\Mcp\Repositories\TokenRepository($c->get(Database::class)),
+    \App\Mcp\Contracts\OAuthRepositoryInterface::class => fn($c) => new \App\Mcp\Repositories\OAuthRepository($c->get(Database::class)),
+    \App\Mcp\Contracts\CallLogInterface::class => fn($c) => new \App\Mcp\Repositories\CallLogRepository($c->get(Database::class)),
+    // Новый раздел = новый класс в этом списке.
+    \App\Mcp\Services\ToolRegistry::class => function ($c) {
+        $services = static fn(string $id): object => $c->get($id);
+        return new \App\Mcp\Services\ToolRegistry([
+            new \App\Mcp\Tools\PaydayTools($services),
+            new \App\Mcp\Tools\CashflowTools($services),
+            new \App\Mcp\Tools\OrderTools($services),
+            new \App\Mcp\Tools\StopListTools($services),
+            new \App\Mcp\Tools\ScheduleTools($services),
+            new \App\Mcp\Tools\BloggerTools($services),
+            new \App\Mcp\Tools\KitchenTools($services),
+            new \App\Mcp\Tools\ReservationTools($services),
+        ]);
+    },
+    \App\Mcp\Http\McpController::class => fn($c) => new \App\Mcp\Http\McpController(
+        new \App\Mcp\Services\TokenAuthenticator(
+            $c->get(\App\Mcp\Contracts\TokenRepositoryInterface::class),
+        ),
+        new \App\Mcp\Services\McpServer(
+            $c->get(\App\Mcp\Services\ToolRegistry::class),
+            $c->get(\App\Mcp\Contracts\CallLogInterface::class),
+            $c->get(LoggerInterface::class),
+        ),
+        $c->get(LoggerInterface::class),
+        $c->get('mcp.base_url'),
+    ),
+    \App\Mcp\Http\OAuthController::class => fn($c) => new \App\Mcp\Http\OAuthController(
+        $c->get(\App\Mcp\Contracts\OAuthRepositoryInterface::class),
+        $c->get(\App\Mcp\Contracts\TokenRepositoryInterface::class),
+        $c->get('mcp.base_url'),
+    ),
+    \App\Mcp\Http\TokenPageController::class => fn($c) => new \App\Mcp\Http\TokenPageController(
+        $c->get(\App\Mcp\Contracts\TokenRepositoryInterface::class),
+        $c->get(\App\Mcp\Services\ToolRegistry::class),
+        $c->get('mcp.base_url'),
+    ),
+
     // The bot webhook also links Mini App guests who share their contact in
     // the chat. That part is optional: if it can't be built, bookings, afisha
     // and the rest of the bot keep working.

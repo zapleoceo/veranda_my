@@ -1,0 +1,268 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Integration\Mcp;
+
+use App\Infrastructure\Database;
+use App\Mcp\Contracts\ToolsetInterface;
+use App\Mcp\Domain\Tool;
+use App\Mcp\Http\McpController;
+use App\Mcp\Http\OAuthController;
+use App\Mcp\Repositories\CallLogRepository;
+use App\Mcp\Repositories\OAuthRepository;
+use App\Mcp\Repositories\Schema;
+use App\Mcp\Repositories\TokenRepository;
+use App\Mcp\Services\McpServer;
+use App\Mcp\Services\TokenAuthenticator;
+use App\Mcp\Services\ToolRegistry;
+use PHPUnit\Framework\TestCase;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Log\NullLogger;
+use Slim\Psr7\Factory\ServerRequestFactory;
+use Slim\Psr7\Response;
+
+/**
+ * Настоящая MariaDB. Запускается только с MCP_TEST_DB=1 на пустой тестовой
+ * базе (job «MCP на MariaDB» в ci.yml): таблицы здесь очищаются.
+ */
+final class McpDatabaseTest extends TestCase
+{
+    private const CALLBACK = 'https://claude.ai/api/mcp/auth_callback';
+    private const VERIFIER = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk';
+    private const CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM';
+
+    private Database $db;
+    private TokenRepository $tokens;
+    private OAuthRepository $codes;
+
+    protected function setUp(): void
+    {
+        if (getenv('MCP_TEST_DB') !== '1') self::markTestSkipped('Нужна тестовая MariaDB.');
+        $_SESSION = [];
+        $this->db = self::disposableDatabase();
+        // Как на проде.
+        $this->db->query("CREATE TABLE IF NOT EXISTS users (
+            id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE,
+            permissions_json TEXT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+        Schema::ensure($this->db);
+        foreach (['users', 'mcp_tokens', 'mcp_calls', 'mcp_oauth_codes'] as $t) $this->db->query("DELETE FROM {$t}");
+        $this->tokens = new TokenRepository($this->db);
+        $this->codes  = new OAuthRepository($this->db);
+        $this->addUser('staff@example.com', '{"schedule":1}');
+    }
+
+    /**
+     * Дальше таблицы очищаются, поэтому базу создаёт и помечает сам тест. Базу
+     * с таблицей users, но без метки, он не тронет, как бы она ни называлась.
+     */
+    private static function disposableDatabase(): Database
+    {
+        if (($_ENV['DB_HOST'] ?? '') !== '127.0.0.1' || ($_ENV['DB_NAME'] ?? '') !== 'mcp_test' || ($_ENV['DB_USER'] ?? '') !== 'mcp_ci') {
+            throw new \RuntimeException('Это не одноразовая база из ci.yml.');
+        }
+        $db = Database::getInstance();
+        $has = static fn (string $table): bool => $db->query(
+            'SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?', [$table]
+        )->fetch() !== false;
+        if (!$has('mcp_disposable_test_db')) {
+            if ($has('users') || $has('mcp_tokens')) throw new \RuntimeException('В базе есть таблицы, созданные не этим тестом.');
+            $db->query('CREATE TABLE mcp_disposable_test_db (id INT)');
+        }
+        return $db;
+    }
+
+    protected function tearDown(): void { $_SESSION = []; }
+
+    private function addUser(string $email, ?string $permissions, int $active = 1): void
+    {
+        $this->db->query("INSERT INTO users (email, permissions_json, is_active) VALUES (?, ?, ?)", [$email, $permissions, $active]);
+    }
+
+    private function deleteUser(string $email): void
+    {
+        $this->db->query("DELETE FROM users WHERE email = ?", [$email]);
+    }
+
+    private function mcp(string $token, string $method = 'tools/list', array $params = []): ResponseInterface
+    {
+        $set = new class implements ToolsetInterface {
+            public function tools(): array
+            {
+                return [
+                    new Tool('plan', 'План', 'd', ['schedule'], ['day' => ['type' => 'string']], static fn () => ['ok' => 1]),
+                    new Tool('money', 'Деньги', 'd', ['cashflow'], [], static fn () => ['ok' => 1]),
+                ];
+            }
+        };
+        $request = (new ServerRequestFactory())->createServerRequest('POST', '/mcp')->withHeader('Authorization', 'Bearer ' . $token);
+        $request->getBody()->write((string) json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params]));
+        return (new McpController(
+            new TokenAuthenticator($this->tokens),
+            new McpServer(new ToolRegistry([$set]), new CallLogRepository($this->db), new NullLogger()),
+            new NullLogger(),
+            'https://veranda.my',
+        ))->handle($request, new Response());
+    }
+
+    /** @return list<string>|int инструменты или код отказа */
+    private function toolsOf(string $token): array|int
+    {
+        $response = $this->mcp($token);
+        return $response->getStatusCode() === 200
+            ? array_column(json_decode((string) $response->getBody(), true)['result']['tools'], 'name')
+            : $response->getStatusCode();
+    }
+
+    /** @return list<string> вывод каждого процесса */
+    private function race(string $command, string $argument, int $count, ?callable $meanwhile = null): array
+    {
+        $start = microtime(true) + 1.0;
+        $running = [];
+        for ($i = 0; $i < $count; $i++) {
+            $process = proc_open([PHP_BINARY, __DIR__ . '/worker.php', $command, $argument, (string) $start], [1 => ['pipe', 'w']], $pipes);
+            $running[] = [$process, $pipes[1]];
+        }
+        time_sleep_until($start);
+        if ($meanwhile !== null) $meanwhile();
+        return array_map(static function (array $r): string {
+            $out = (string) stream_get_contents($r[1]);
+            self::assertSame(0, proc_close($r[0]));
+            return $out;
+        }, $running);
+    }
+
+    public function test_roles(): void
+    {
+        $this->addUser('admin@example.com', '{"admin":1}');
+        $this->addUser('empty@example.com', '{}');
+        $this->addUser('broken@example.com', '{oops');
+        $this->addUser('off@example.com', '{"admin":1}', 0);
+
+        self::assertSame(['plan'], $this->toolsOf((string) $this->tokens->issue('staff@example.com', 'x')));
+        self::assertSame(['plan', 'money'], $this->toolsOf((string) $this->tokens->issue('admin@example.com', 'x')));
+        self::assertSame([], $this->toolsOf((string) $this->tokens->issue('empty@example.com', 'x')));
+        self::assertSame([], $this->toolsOf((string) $this->tokens->issue('broken@example.com', 'x')));
+        foreach (['off@example.com', 'guest-or-blogger@example.com', ''] as $email) {
+            self::assertNull($this->tokens->issue($email, 'x'), $email);
+            self::assertNull($this->codes->issueCode('c', self::CALLBACK, self::CHALLENGE, $email), $email);
+        }
+        self::assertSame(401, $this->toolsOf('vrnd_mcp_' . str_repeat('0', 64)));
+    }
+
+    public function test_rights_are_taken_away_and_given_back(): void
+    {
+        $token = (string) $this->tokens->issue('staff@example.com', 'x');
+        $this->db->query("UPDATE users SET permissions_json = '{}' WHERE email = 'staff@example.com'");
+        self::assertSame([], $this->toolsOf($token));
+        $denied = json_decode((string) $this->mcp($token, 'tools/call', ['name' => 'plan'])->getBody(), true);
+        self::assertSame(-32602, $denied['error']['code']);
+        $this->db->query("UPDATE users SET permissions_json = '{\"cashflow\":1}' WHERE email = 'staff@example.com'");
+        self::assertSame(['money'], $this->toolsOf($token));
+        $this->db->query("UPDATE users SET is_active = 0 WHERE email = 'staff@example.com'");
+        self::assertSame(401, $this->toolsOf($token));
+    }
+
+    public function test_only_the_owner_or_admin_revokes(): void
+    {
+        $token = (string) $this->tokens->issue('staff@example.com', 'x');
+        $id    = $this->tokens->find($token)['id'];
+        self::assertFalse($this->tokens->revoke($id, 'other@example.com', 'other@example.com'));
+        self::assertTrue($this->tokens->revoke($id, 'staff@example.com', 'staff@example.com'));
+        self::assertFalse($this->tokens->revoke($id, 'staff@example.com', 'staff@example.com'));
+        self::assertSame(401, $this->toolsOf($token));
+    }
+
+    public function test_old_token_and_code_do_not_come_back_with_the_same_email(): void
+    {
+        $token = (string) $this->tokens->issue('staff@example.com', 'x');
+        $code  = (string) $this->codes->issueCode('c', self::CALLBACK, self::CHALLENGE, 'staff@example.com');
+        // Без revokeAll: защита не должна зависеть от порядка запросов при удалении.
+        $this->deleteUser('staff@example.com');
+        self::assertSame(401, $this->toolsOf($token));
+        $this->addUser('staff@example.com', '{"admin":1}');
+        self::assertSame(401, $this->toolsOf($token));
+        $row = $this->codes->consumeCode($code);
+        self::assertNull($this->tokens->issue($row['user_email'], 'x', $row['user_id']));
+    }
+
+    public function test_tokens_issued_while_the_user_is_deleted_and_added_again(): void
+    {
+        $out = $this->race('issue', 'staff@example.com', 3, function (): void {
+            for ($i = 0; $i < 20; $i++) {
+                $this->deleteUser('staff@example.com');
+                usleep(3000);
+                $this->addUser('staff@example.com', '{"admin":1}');
+                usleep(3000);
+            }
+        });
+        $issued = array_values(array_filter(explode("\n", implode("\n", $out))));
+        self::assertNotEmpty($issued);
+        // Последнее удаление: ни один выданный раньше токен не подходит к новой записи.
+        $this->deleteUser('staff@example.com');
+        $this->addUser('staff@example.com', '{"admin":1}');
+        foreach ($issued as $token) self::assertNull($this->tokens->find($token));
+    }
+
+    public function test_old_token_never_gets_rights_of_the_new_record_even_for_one_call(): void
+    {
+        $token = (string) $this->tokens->issue('staff@example.com', 'x');
+        $out = $this->race('find', $token, 3, function (): void {
+            for ($i = 0; $i < 40; $i++) {
+                $this->db->transaction(function () use ($i): void {
+                    $this->deleteUser('staff@example.com');
+                    $this->addUser('staff@example.com', '{"admin":1}');
+                });
+                usleep(2000);
+            }
+        });
+        // Сначала прежние права, потом отказ. Права новой записи (admin) не видны ни разу.
+        foreach ($out as $seen) {
+            self::assertStringNotContainsString('admin', $seen);
+            self::assertStringEndsWith("none\n", $seen);
+        }
+    }
+
+    public function test_one_code_used_by_many_at_once_works_once(): void
+    {
+        for ($round = 0; $round < 3; $round++) {
+            $code = (string) $this->codes->issueCode('c', self::CALLBACK, self::CHALLENGE, 'staff@example.com');
+            $out  = $this->race('consume', $code, 8);
+            self::assertSame(1, count(array_keys($out, 'yes', true)), implode(',', $out));
+        }
+    }
+
+    public function test_expired_code_is_refused_and_removed(): void
+    {
+        $code = (string) $this->codes->issueCode('c', self::CALLBACK, self::CHALLENGE, 'staff@example.com');
+        $this->db->query("UPDATE mcp_oauth_codes SET expires_at = NOW() - INTERVAL 1 SECOND");
+        self::assertNull($this->codes->consumeCode($code));
+        $this->codes->issueCode('c', self::CALLBACK, self::CHALLENGE, 'staff@example.com');
+        self::assertSame(1, (int) $this->db->query("SELECT COUNT(*) n FROM mcp_oauth_codes")->fetch()['n']);
+    }
+
+    public function test_whole_sign_in_then_a_logged_call(): void
+    {
+        $oauth = new OAuthController($this->codes, $this->tokens, 'https://veranda.my');
+        $post  = static fn (array $b) => (new ServerRequestFactory())->createServerRequest('POST', '/')
+            ->withAttribute('user_email', 'staff@example.com')->withParsedBody($b);
+        $client = json_decode((string) $oauth->register($post(['client_name' => 'Claude', 'redirect_uris' => [self::CALLBACK]]), new Response())->getBody(), true)['client_id'];
+        $ask = ['client_id' => $client, 'redirect_uri' => self::CALLBACK, 'response_type' => 'code',
+            'code_challenge' => self::CHALLENGE, 'code_challenge_method' => 'S256', 'resource' => 'https://veranda.my/mcp'];
+        $oauth->authorize((new ServerRequestFactory())->createServerRequest('GET', '/')->withAttribute('user_email', 'staff@example.com')->withQueryParams($ask), new Response());
+        $back = $oauth->authorize($post($ask + ['csrf' => $_SESSION['mcp_oauth_csrf'], 'decision' => 'allow']), new Response());
+        parse_str((string) parse_url($back->getHeaderLine('Location'), PHP_URL_QUERY), $q);
+
+        $answer = $oauth->token($post(['grant_type' => 'authorization_code', 'code' => $q['code'], 'client_id' => $client,
+            'redirect_uri' => self::CALLBACK, 'code_verifier' => self::VERIFIER, 'resource' => 'https://veranda.my/mcp']), new Response());
+        self::assertSame('no-store', $answer->getHeaderLine('Cache-Control'));
+        $token = json_decode((string) $answer->getBody(), true)['access_token'];
+
+        $this->mcp($token, 'tools/call', ['name' => 'plan', 'arguments' => ['day' => str_repeat('я', 500), 'secret' => 'x']]);
+        $row = $this->db->query("SELECT * FROM mcp_calls")->fetch();
+        self::assertSame(['staff@example.com', 'plan', 1], [$row['user_email'], $row['tool'], (int) $row['ok']]);
+        self::assertSame(['day' => 'текст, знаков: 500'], json_decode($row['arguments_json'], true));
+        self::assertStringNotContainsString($token, (string) json_encode($this->db->query("SELECT * FROM mcp_tokens")->fetchAll()));
+    }
+}

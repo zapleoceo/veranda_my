@@ -127,7 +127,7 @@ final class StaffAccessCheckTest extends TestCase
     public function test_empty_or_invalid_set_gives_no_rights_at_all(?string $json): void
     {
         $rights = UserPermissionsService::effective($json);
-        self::assertCount(20, $rights);
+        self::assertCount(21, $rights);
         self::assertSame([], array_filter($rights));
         self::assertSame(403, $this->open($this->service(['is_active' => 1, 'permissions_json' => $json]))->getStatusCode());
         self::assertSame('staff@example.com', $_SESSION['user_email'], 'вход остаётся, прав нет');

@@ -37,30 +37,29 @@ final class InDataAction
             return JsonResponder::fromException($response, $e);
         }
 
-        $sepay = array_map(
-            static fn(SepayTransaction $s) => self::sepayShape($s, false),
-            $data['sepayOpen'],
-        );
-        $hidden = array_map(
-            static fn(SepayTransaction $s) => self::sepayShape($s, true),
-            $data['sepayHidden'],
-        );
-        $poster = array_map(
-            static fn(PosterTransaction $p) => self::posterShape($p),
-            $data['poster'],
-        );
+        return JsonResponder::ok($response, self::shape($data));
+    }
 
-        return JsonResponder::ok($response, [
-            'range'       => $range->asArray(),
-            'sepay'       => $sepay,
-            'sepayHidden' => $hidden,
-            'poster'      => $poster,
+    /**
+     * Wire shape of PageDataAssembler::assemble() — shared by this endpoint
+     * and the MCP tool payday_day.
+     *
+     * @param  array<string,mixed> $data
+     * @return array<string,mixed>
+     */
+    public static function shape(array $data): array
+    {
+        return [
+            'range'       => $data['range']->asArray(),
+            'sepay'       => array_map(static fn(SepayTransaction $s) => self::sepayShape($s, false), $data['sepayOpen']),
+            'sepayHidden' => array_map(static fn(SepayTransaction $s) => self::sepayShape($s, true), $data['sepayHidden']),
+            'poster'      => array_map(static fn(PosterTransaction $p) => self::posterShape($p), $data['poster']),
             'links'       => $data['linksJson'],
             'rowState'    => [
                 'sepay'  => $data['rowStateBySepay']  ?? [],
                 'poster' => $data['rowStateByPoster'] ?? [],
             ],
-        ]);
+        ];
     }
 
     private static function sepayShape(SepayTransaction $s, bool $hidden): array
