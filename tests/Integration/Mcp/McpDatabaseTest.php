@@ -11,6 +11,7 @@ use App\Mcp\Http\McpController;
 use App\Mcp\Http\OAuthController;
 use App\Mcp\Repositories\CallLogRepository;
 use App\Mcp\Repositories\OAuthRepository;
+use App\Mcp\Repositories\Schema;
 use App\Mcp\Repositories\TokenRepository;
 use App\Mcp\Services\McpServer;
 use App\Mcp\Services\TokenAuthenticator;
@@ -24,7 +25,7 @@ use Slim\Psr7\Response;
 
 /**
  * Настоящая MariaDB. Запускается только с MCP_TEST_DB=1 на пустой тестовой
- * базе (job «MCP на MariaDB» в ci.yml): таблица users здесь пересоздаётся.
+ * базе (job «MCP на MariaDB» в ci.yml): таблицы здесь очищаются.
  */
 final class McpDatabaseTest extends TestCase
 {
@@ -42,12 +43,13 @@ final class McpDatabaseTest extends TestCase
         self::assertSame('mcp_test', $_ENV['DB_NAME'] ?? null, 'только тестовая база');
         $_SESSION = [];
         $this->db = Database::getInstance();
-        foreach (['users', 'mcp_tokens', 'mcp_calls', 'mcp_oauth_codes'] as $t) $this->db->query("DROP TABLE IF EXISTS {$t}");
         // Как на проде.
-        $this->db->query("CREATE TABLE users (
+        $this->db->query("CREATE TABLE IF NOT EXISTS users (
             id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE,
             permissions_json TEXT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+        Schema::ensure($this->db);
+        foreach (['users', 'mcp_tokens', 'mcp_calls', 'mcp_oauth_codes'] as $t) $this->db->query("DELETE FROM {$t}");
         $this->tokens = new TokenRepository($this->db);
         $this->codes  = new OAuthRepository($this->db);
         $this->addUser('staff@example.com', '{"schedule":1}');
