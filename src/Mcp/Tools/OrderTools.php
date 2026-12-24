@@ -33,7 +33,7 @@ final class OrderTools extends AbstractToolset
                         && ($search === '' || str_contains(mb_strtolower($i->name), $search)));
                     return [
                         'categories' => array_map($json, $menu->fetchCategories()),
-                        'products'   => array_map($json, array_values($items)),
+                        'products'   => array_map([self::class, 'compact'], array_values($items)),
                     ];
                 }),
 
@@ -53,5 +53,14 @@ final class OrderTools extends AbstractToolset
                     $this->get(OpenChecksProviderInterface::class)->fetchForTable($a->int('spot_id', 1), $a->int('table_id')))],
                 ['table_id']),
         ];
+    }
+
+    /** Без картинок и пустых полей: полное меню иначе не помещается в ответ клиента. */
+    private static function compact(object $item): array
+    {
+        return array_filter(
+            array_diff_key($item->toJson(), array_flip(['photo', 'sort', 'hidden'])),
+            static fn (mixed $v): bool => $v !== [] && $v !== false,
+        );
     }
 }

@@ -43,13 +43,27 @@ final class KitchenTools extends AbstractToolset
                     return [
                         'range'     => $range->asArray(),
                         'last_sync' => $data->getLastSyncLabel(),
-                        'receipts'  => $data->getReceipts([
+                        'receipts'  => array_map([self::class, 'compact'], $data->getReceipts([
                             'dateFrom' => $range->from, 'dateTo' => $range->to,
                             'station'  => $a->oneOf('station', self::STATIONS, 'all'),
                             'status'   => $a->oneOf('status', ['all', 'open', 'closed'], 'all'),
-                        ]),
+                        ])),
                     ];
                 }),
         ];
+    }
+
+    /** Только нужное для вопроса «сколько ждали»: полные строки не помещаются в ответ клиента. */
+    private static function compact(array $receipt): array
+    {
+        $receipt['items'] = array_map(static fn (array $i): array => array_filter([
+            'dish'         => $i['dish_name'],
+            'station'      => $i['station'],
+            'sent'         => substr($i['sent_at'], 11, 5),
+            'ready'        => substr($i['ready_at'], 11, 5),
+            'wait_seconds' => $i['wait_seconds'],
+            'excluded'     => $i['excluded'] === 1,
+        ], static fn (mixed $v): bool => $v !== '' && $v !== false), $receipt['items']);
+        return $receipt;
     }
 }
