@@ -6,6 +6,7 @@ namespace App\Controllers;
 
 use App\Infrastructure\Config;
 use App\Infrastructure\Permissions;
+use App\Infrastructure\SameOrigin;
 use App\Services\KitchenOnlineService;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -102,7 +103,7 @@ class KitchenOnlineController
             $response->getBody()->write('{"ok":false,"error":"Method not allowed"}');
             return $response->withHeader('Content-Type', 'application/json')->withHeader('Allow', 'POST')->withStatus(405);
         }
-        if (!Permissions::can('kitchen_online')) {
+        if (!Permissions::can('kitchen_online') || SameOrigin::violation($request, false) !== null) {
             $response->getBody()->write('{"ok":false,"error":"Forbidden"}');
             return $response->withHeader('Content-Type', 'application/json')->withStatus(403);
         }
