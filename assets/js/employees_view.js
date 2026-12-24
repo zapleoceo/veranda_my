@@ -1245,7 +1245,7 @@
     const buildPayComment = (kind, empId, empName) => {
         const creatorEmail = String((window.__USER_EMAIL__ || '')).trim();
         const creatorLabel = creatorEmail ? creatorEmail : '—';
-        const prefix = kind === 'salary' ? 'SLR' : 'TIPS';
+        const prefix = kind === 'salary' ? 'SLR' : (kind === 'bonus' ? 'BONUS' : 'TIPS');
         const namePart = empName ? (empName + ' ') : '';
         return `${prefix} ${namePart}ID=${String(empId)} by ${creatorLabel}`;
     };
@@ -1307,6 +1307,7 @@
                     payExtraAccount.appendChild(opt);
                 });
                 if (payExtraKind && String(payExtraKind.value) === 'salary') payExtraAccount.value = '1';
+                else if (payExtraKind?.value === 'bonus') payExtraAccount.selectedIndex = -1;
                 else payExtraAccount.value = '8';
             }
         } catch (e) {
@@ -1340,6 +1341,7 @@
         refreshPayExtraComment();
         if (payExtraAccount) {
             if (String(payExtraKind.value) === 'salary') payExtraAccount.value = '1';
+            else if (String(payExtraKind.value) === 'bonus') payExtraAccount.selectedIndex = -1;
             else payExtraAccount.value = '8';
         }
     });
@@ -1353,7 +1355,10 @@
         const accountFrom = Number(payExtraAccount.value || 0);
         const row = dataRows.find((x) => Number(x.user_id) === uid);
         const empName = row ? String(row.name || '').trim() : '';
-        if (!uid || !amount || !accountFrom) return;
+        if (!uid || !amount || !accountFrom) {
+            if (kind === 'bonus') setError('Выберите сотрудника, счёт списания и укажите сумму бонуса');
+            return;
+        }
 
         payExtraSubmitting = true;
         payExtraPay.disabled = true;
@@ -1373,7 +1378,7 @@
                 const nextItems = Array.isArray(cur.items) ? cur.items.slice() : [];
                 if (date) nextItems.unshift({ date, amount: -Math.abs((Number(j.amount_vnd || 0) || amount) * 100), account_id: accountFrom });
                 slrPaidById[String(uid)] = { total_amount: nextTotal, items: nextItems };
-            } else {
+            } else if (kind === 'tips') {
                 const cur = tipsPaidById[String(uid)] || { total_amount: 0, items: [] };
                 const nextTotal = Number(cur.total_amount || 0) + Math.abs(Number(j.amount_vnd || 0) || amount) * 100;
                 const nextItems = Array.isArray(cur.items) ? cur.items.slice() : [];

@@ -78,10 +78,10 @@ final class LinksAndMemoTest extends TestCase
         $first  = $svc->fetch($r);
         $second = $svc->fetch($r);
         $this->assertEquals($first, $second);
-        $this->assertCount(2, $poster->callsTo('finance.getTransactions'), 'Andrey + Tips once each');
+        $this->assertCount(3, $poster->callsTo('finance.getTransactions'), 'Andrey + Tips + Vietnam once each');
 
         $svc->fetch(DateRange::of('2026-09-17', '2026-09-17'));
-        $this->assertCount(4, $poster->callsTo('finance.getTransactions'), 'other range → live again');
+        $this->assertCount(6, $poster->callsTo('finance.getTransactions'), 'other range → live again');
     }
 
     public function test_method_lite_is_by_id(): void

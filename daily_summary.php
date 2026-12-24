@@ -15,6 +15,7 @@ if (PHP_SAPI !== 'cli') {
 
 require_once __DIR__ . '/src/classes/Database.php';
 require_once __DIR__ . '/src/Infrastructure/TelegramDns.php';
+require_once __DIR__ . '/src/Infrastructure/TelegramRoutes.php';
 
 $logPath = __DIR__ . '/daily_summary.log';
 $logLine = function (string $msg) use ($logPath): void {
@@ -47,7 +48,8 @@ date_default_timezone_set($apiTzName);
 $spotTz = new DateTimeZone($spotTzName);
 
 $tgToken = trim((string)($_ENV['TELEGRAM_BOT_TOKEN'] ?? $_ENV['TG_BOT_TOKEN'] ?? ''));
-$tgUserId = '169510539';
+// Куда слать — /admin/telegram («Сводка синков»); пока не задано — личка владельца.
+$tgTo = \App\Infrastructure\TelegramRoutes::decode('sync_report', null, static fn(string $k) => (string)($_ENV[$k] ?? ''));
 
 $logLine('START');
 
@@ -119,7 +121,7 @@ $collectErrorsForDate = function (string $filePath, string $dateYmd): array {
     return $out;
 };
 
-$sendTelegram = function (string $token, string $chatId, string $text): bool {
+$sendTelegram = function (string $token, string $chatId, string $text, ?int $threadId = null): bool {
     if ($token === '' || $chatId === '' || $text === '') return false;
     $url = "https://api.telegram.org/bot{$token}/sendMessage";
     $params = [
@@ -128,6 +130,7 @@ $sendTelegram = function (string $token, string $chatId, string $text): bool {
         'parse_mode' => 'HTML',
         'disable_web_page_preview' => '1',
     ];
+    if ($threadId !== null) $params['message_thread_id'] = $threadId;
     $ch = curl_init();
     curl_setopt($ch, CURLOPT_URL, $url);
     \App\Infrastructure\TelegramDns::apply($ch);
@@ -142,7 +145,7 @@ $sendTelegram = function (string $token, string $chatId, string $text): bool {
     return is_array($j) && !empty($j['ok']);
 };
 
-$sendTelegramFile = function (string $token, string $chatId, string $filePath, string $caption): bool {
+$sendTelegramFile = function (string $token, string $chatId, string $filePath, string $caption, ?int $threadId = null): bool {
     if ($token === '' || $chatId === '' || !is_file($filePath)) return false;
     $url = "https://api.telegram.org/bot{$token}/sendDocument";
     $ch = curl_init();
@@ -156,6 +159,7 @@ $sendTelegramFile = function (string $token, string $chatId, string $filePath, s
         'caption' => $caption,
         'document' => curl_file_create($filePath),
     ];
+    if ($threadId !== null) $post['message_thread_id'] = $threadId;
     curl_setopt($ch, CURLOPT_POSTFIELDS, $post);
     $resp = curl_exec($ch);
     curl_close($ch);
@@ -196,6 +200,7 @@ try {
         'menu_runs_json',
         'telegram_runs_json',
         'kitchen_runs_json',
+        \App\Infrastructure\TelegramRoutes::META_PREFIX . 'sync_report',
     ];
     $in = implode(',', array_fill(0, count($keys), '?'));
     $rows = $db->query("SELECT meta_key, meta_value FROM {$metaTable} WHERE meta_key IN ({$in})", $keys)->fetchAll();
@@ -207,6 +212,11 @@ try {
 } catch (Throwable $e) {
     $metaErr[] = $e->getMessage();
 }
+if (isset($meta[\App\Infrastructure\TelegramRoutes::META_PREFIX . 'sync_report'])) {
+    $tgTo = \App\Infrastructure\TelegramRoutes::decode('sync_report', $meta[\App\Infrastructure\TelegramRoutes::META_PREFIX . 'sync_report'], static fn(string $k) => (string)($_ENV[$k] ?? ''));
+}
+$tgChat = $tgTo['enabled'] ? $tgTo['chat'] : '';
+$tgThread = $tgTo['thread'];
 
 $menuLast = trim((string)($meta['menu_last_sync_at'] ?? '')) ?: $readLastTimestampFromLog($menuLog);
 $tgLast = trim((string)($meta['telegram_last_run_at'] ?? '')) ?: $readLastTimestampFromLog($tgLog);
@@ -287,27 +297,30 @@ $fmt = function (string $s): string {
 // Само число прогонов ни о чём не говорит, если не знать, сколько их должно
 // быть. Показываем «факт/ожидание» и помечаем строку, когда факт ниже нормы:
 //   OK — норма, ! — меньше 90% от ожидаемого, X — ни одного прогона за сутки.
-$runLine = function (string $title, string $last, int $count, int $expected, string $every): string {
-    if ($count <= 0) {
-        $mark = '❌';
-    } elseif ($count < $expected * 0.9) {
-        $mark = '⚠️';
-    } else {
-        $mark = '✅';
-    }
-    return '• <b>' . $title . '</b>: ' . $mark . ' ' . $count . '/' . $expected
-        . ' за сутки (' . $every . '), последний ' . $last;
-};
+// One emoji for the whole report: ✅ all ran as expected, ⚠️ something ran
+// less than 90% of the norm or not at all. Then one plain line per job.
+$runs = [
+    ['Меню', (int)$menuCount, 24],
+    ['Алерты кухни', (int)$tgCount, 1440],
+    ['Кухня из Poster', (int)$kitchenCount, 288],
+];
+$bad = false;
+$runLines = [];
+foreach ($runs as [$title, $count, $expected]) {
+    $short = $count < $expected * 0.9;
+    $bad = $bad || $short;
+    $runLines[] = $title . ': ' . $count . ' из ' . $expected . ($count <= 0 ? ' — не работал' : ($short ? ' — меньше нормы' : ''));
+}
+$waWord = str_starts_with($waStatus, 'online') ? 'работает' : ($waStatus === 'unknown' ? 'нет данных' : 'не работает');
+if ($waWord === 'не работает') $bad = true;
+$dayLabel = date('d.m', strtotime($yesterday) ?: time());
 
-$text = '<b>Сводка синков</b>' . PHP_EOL
-    . 'Дата: ' . $fmt($today) . ' (' . $fmt($spotTzName) . ')' . PHP_EOL
-    . '<i>прогоны за ' . $fmt($yesterday) . '</i>' . PHP_EOL . PHP_EOL
-    . $runLine('Меню', $fmt($menuLast), (int)$menuCount, 24, 'раз в час') . PHP_EOL
-    . $runLine('Телеграм-алерты', $fmt($tgLast), (int)$tgCount, 1440, 'раз в минуту') . PHP_EOL
-    . $runLine('Кухня (синк Poster)', $fmt($kitchenLast), (int)$kitchenCount, 288, 'раз в 5 мин') . PHP_EOL
-    . '• <b>WA listener</b>: ' . $fmt($waStatus) . PHP_EOL;
+$text = ($bad ? '⚠️' : '✅') . ' <b>Синки за ' . $fmt($dayLabel) . '</b> — ' . ($bad ? 'есть сбои' : 'всё в порядке') . PHP_EOL
+    . implode(PHP_EOL, array_map($fmt, $runLines)) . PHP_EOL
+    . 'WhatsApp: ' . $waWord
+    . (!empty($errLines) ? PHP_EOL . 'Ошибки — в файле следующим сообщением.' : '');
 
-$ok = $sendTelegram($tgToken, $tgUserId, $text);
+$ok = $sendTelegram($tgToken, $tgChat, $text, $tgThread);
 if (!$ok) {
     fwrite(STDERR, "Failed to send Telegram message\n");
     $logLine('SEND_MESSAGE_FAIL');
@@ -318,7 +331,7 @@ if (!$ok) {
 if (!empty($errLines)) {
     $tmp = '/tmp/veranda_sync_errors_' . preg_replace('/\D+/', '', $yesterday) . '.txt';
     file_put_contents($tmp, implode("\n", $errLines) . "\n");
-    $okFile = $sendTelegramFile($tgToken, $tgUserId, $tmp, 'Ошибки синков за ' . $yesterday);
+    $okFile = $sendTelegramFile($tgToken, $tgChat, $tmp, 'Ошибки синков за ' . $yesterday, $tgThread);
     $logLine($okFile ? 'SEND_FILE_OK' : 'SEND_FILE_FAIL');
 }
 

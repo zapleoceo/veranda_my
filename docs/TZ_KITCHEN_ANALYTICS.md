@@ -158,6 +158,7 @@
 - Модалка “предзаказ принят” — явное завершение потока и очистка черновика формы.
 
 **5.7. Админ бронирований (/reservations)**
+- Доступ: право reservations или admin — и на страницу, и на каждое действие. POST принимаются только со своей страницы (`SameOrigin`), как и пересинк в `/rawdata/` и переключатель логического закрытия.
 - Секция “Столы” (схема) — менеджерский инструмент управления доступностью/вместимостью.
 - Настройка `min ₫/guest` — единая точка управления минималкой предзаказа для TR3.
 - Принудительная подгрузка данных/диагностика пустой схемы — UX‑страховка при сбоях синка.
@@ -434,7 +435,7 @@ CREATE TABLE IF NOT EXISTS system_meta (
 Использование:
 - `Auth::handleCallback()` проверяет `email` + `is_active=1`.
 - `admin.php?tab=access` читает/пишет `permissions_json`, поддерживает `telegram_username` (если колонка добавлена).
-- `auth_check.php` читает `permissions_json` и формирует `$_SESSION['user_permissions']`.
+- `AuthMiddleware` на каждом запросе читает `is_active` и `permissions_json` (`UserPermissionsService`) и формирует `$_SESSION['user_permissions']`: отключённый сотрудник попадает на вход, при сбое базы — страница 503, вход сохраняется. `auth_check.php` сам права не читает. Право даёт только явное `1`/`true`/`"1"`; пустой или нечитаемый набор, отсутствующий ключ и другие значения права не дают.
 
 ```sql
 CREATE TABLE IF NOT EXISTS users (
@@ -572,7 +573,7 @@ CREATE TABLE IF NOT EXISTS users (
   - hourStart, hourEnd (0..23)
   - station (all|kitchen|bar) — через список workshop’ов
 - Действие resync:
-  - `?resync=1` запускает `scripts/kitchen/resync_range.php dateFrom dateTo jobId` в фоне
+  - `POST /rawdata/` с полем `resync=1` (право admin; без завершающего `/` сервер отвечает 301 и POST теряется) запускает `scripts/kitchen/resync_range.php dateFrom dateTo jobId` в фоне
   - meta: kitchen_resync_job_pid, kitchen_resync_job_status
 
 **6.3.1. SQL агрегат дашборда (среднее/максимум/нагрузка)**
@@ -631,7 +632,7 @@ GROUP BY sid, d_iso, h_int;
 - Источник: `kitchen_stats` (SQL с фильтрами, сортировка).
 - Действия:
   - toggle exclude (только при праве exclude_toggle): обновляет exclude_from_dashboard/exclude_auto.
-  - resync диапазона — аналогично dashboard.
+  - resync диапазона — POST, только admin (см. 6.3).
 - Доп. endpoint:
   - `/rawdata_receipts_chunk.php` — чанки/вспомогательная подгрузка (используется UI таблицы).
 

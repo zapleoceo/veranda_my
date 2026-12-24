@@ -56,6 +56,18 @@ final class BalanceShotServerTest extends TestCase
         self::assertSame(200, $action($this->request('2026-12-03'), new Response())->getStatusCode());
     }
 
+    public function testDiscrepancyOnlyDecidesFromComparableValues(): void
+    {
+        $full = new ActualBalances('2026-12-05', andrey: Money::vnd(10),
+            vietnam: Money::vnd(0), cash: Money::vnd(5), stash: Money::vnd(1));
+        $partial = new ActualBalances('2026-12-05', andrey: Money::vnd(10));
+        $poster = ['andrey' => 10, 'vietnam' => 0, 'cash' => 5, 'stash' => 1, 'total' => 16];
+        self::assertFalse(BalanceScreenshotAction::discrepancy($full, $poster));
+        self::assertTrue(BalanceScreenshotAction::discrepancy($full, array_replace($poster, ['total' => 17])));
+        self::assertNull(BalanceScreenshotAction::discrepancy($partial, $poster));
+        self::assertTrue(BalanceScreenshotAction::discrepancy($partial, array_replace($poster, ['andrey' => 9])));
+    }
+
     public function testInvalidDateDoesNotReadOrSend(): void
     {
         $actual = $this->createMock(ActualBalanceRepositoryInterface::class);

@@ -45,7 +45,10 @@ try {
 
     (new ReservationReminderService($db, $bot, $http))->run();
 
-    (new TelegramAlertService($db, $bot, $meta, $items, $threadId))->run();
+    // «Стоплист» under the kitchen board opens the staff screen of the Mini App.
+    $botName = (new \App\Delivery\Infrastructure\OrderAppConfig(new \App\OnlineOrder\Infrastructure\OnlineOrderConfig()))->botUsername();
+    $keyboard = TelegramAlertService::stoplistKeyboard($botName);
+    (new TelegramAlertService($db, $bot, $meta, $items, $threadId, $keyboard))->run();
 
 } catch (\Throwable $e) {
     Logger::get()->error('telegram_alerts.fatal', [

@@ -29,7 +29,7 @@
                     <div class="desc" id="progDesc"></div>
                 </div>
                 <button type="button" class="secondary" id="payExtraBtn"
-                        data-help-abs="Ручная выплата (Tips/Salary). Выбор сотрудника, типа, счёта и суммы. Перед выполнением — обязательная галочка «да проверил».">PayExtra</button>
+                        data-help-abs="Ручная выплата (Tips/Salary/Bonus). Выбор сотрудника, типа, счёта и суммы. Перед выполнением — обязательная галочка «да проверил».">PayExtra</button>
                 <button type="button" class="secondary" id="fixBtn"
                         data-help-abs="FIX — список SLR транзакций за 30 дней. Можно переназначить сотрудника в комментарии транзакции, если в Poster выплату оформили не на того.">FIX</button>
                 <button type="button" class="secondary" id="tabelBtn"
@@ -136,6 +136,7 @@
                     <select id="payExtraKind">
                         <option value="tips">Tips</option>
                         <option value="salary">Salary</option>
+                        <option value="bonus">Bonus</option>
                     </select>
                 </label>
                 <label>
@@ -218,7 +219,7 @@
             <div class="emp-style-4"><b>Два периода</b> — на странице два независимых диапазона дат:
                 <br>• <b>Период работы</b> — за какой период считаем Tips, Salary, Чеки, Часы (т.е. за какие смены платим).
                 <br>• <b>Период выплат</b> — где искать уже сделанные выплаты (TipsPaid/SlrPaid). По умолчанию = период работы + 3 дня (так как платим с задержкой). Кнопка «↻» сбрасывает к этому значению. Можно вручную задать любой диапазон.</div>
-            <div class="emp-style-4"><b>PayExtra</b> — ручная выплата (Tips/Salary) с выбором сотрудника, счета и комментарием.</div>
+            <div class="emp-style-4"><b>PayExtra</b> — ручная выплата (Tips/Salary/Bonus) с выбором сотрудника, счета и комментарием.</div>
             <div class="emp-style-4"><b>ИТОГО</b> — сумма по колонкам внизу таблицы.</div>
             <div class="emp-style-5">Пояснения по колонкам</div>
             <div class="emp-style-6"><b>ID</b> — ID сотрудника в Poster.</div>
@@ -245,4 +246,4 @@
 window.__USER_EMAIL__ = <?= json_encode((string) ($_SESSION['user_email'] ?? ''), JSON_UNESCAPED_UNICODE) ?>;
 window.__EMPLOYEES_CSRF__ = <?= json_encode($employeesCsrf, JSON_UNESCAPED_UNICODE) ?>;
 </script>
-<script src="/assets/js/employees_view.js?v=20260521_flag" defer></script>
+<script src="/assets/js/employees_view.js?v=20261205_bonus" defer></script>

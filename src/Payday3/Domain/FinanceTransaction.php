@@ -21,6 +21,8 @@ final class FinanceTransaction
         public readonly Money  $balance,
         public readonly string $date,             // 'Y-m-d H:i:s' or empty
         public readonly string $comment,
+        /** Expense of the Vietnam Company account — shown apart, never auto-matched. */
+        public readonly bool   $isVietnam = false,
     ) {}
 
     public function toJsonShape(): array
@@ -35,6 +37,7 @@ final class FinanceTransaction
             'balance'        => $this->balance->amount,
             'date'           => $this->date,
             'comment'        => $this->comment,
+            'is_vietnam'     => $this->isVietnam,
         ];
     }
 }

@@ -206,6 +206,11 @@ $navSections = [
             '/admin/reservations' => ['label' => 'Брони',    'perm' => 'admin'],
         ],
     ],
+    [
+        'title' => 'Claude',
+        // null — страница для любого сотрудника: свои токены MCP.
+        'links' => ['/admin/mcp' => ['label' => 'Подключение', 'perm' => null]],
+    ],
 ];
 $currentPath = $currentPath ?? '/admin';
 ?>
@@ -229,7 +234,7 @@ $currentPath = $currentPath ?? '/admin';
       foreach ($navSections as $section) {
           $links = [];
           foreach ($section['links'] as $href => $item) {
-              if ($_sbCan($item['perm'])) $links[$href] = $item;
+              if ($item['perm'] === null || $_sbCan($item['perm'])) $links[$href] = $item;
           }
           if ($links) $sbVisibleSections[] = ['title' => $section['title'], 'links' => $links];
       }

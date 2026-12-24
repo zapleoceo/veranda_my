@@ -8,6 +8,7 @@ use App\Classes\PosterAPI;
 use App\Payday3\Contracts\LocalSettingsRepositoryInterface;
 use App\Payday3\Contracts\PosterApiProviderInterface;
 use App\Payday3\Domain\DateRange;
+use App\Payday3\Domain\FinanceMatchPolicy;
 use App\Payday3\Domain\LocalSettings;
 use App\Payday3\Services\FinancePosterService;
 use PHPUnit\Framework\TestCase;
@@ -34,15 +35,16 @@ final class FinancePosterServiceTest extends TestCase
     /** @var list<array<string,mixed>> */
     private array $capturedParams = [];
 
-    private function makeService(int $andreyId = 1, int $tipsId = 8): FinancePosterService
+    /** @param array<int,list<array<string,mixed>>> $rows account_id → ответ Poster */
+    private function makeService(int $andreyId = 1, int $tipsId = 8, int $vietnamId = 9, array $rows = []): FinancePosterService
     {
         $this->capturedParams = [];
 
         $api = $this->createMock(PosterAPI::class);
         $api->method('request')->willReturnCallback(
-            function (string $method, array $params = [], string $httpMethod = 'GET') {
+            function (string $method, array $params = [], string $httpMethod = 'GET') use ($rows) {
                 $this->capturedParams[] = $params;
-                return [];
+                return $rows[(int) ($params['account_id'] ?? 0)] ?? [];
             }
         );
 
@@ -56,7 +58,7 @@ final class FinancePosterServiceTest extends TestCase
             serviceUserId:        1,
             accountAndreyId:      $andreyId,
             accountTipsId:        $tipsId,
-            accountVietnamId:     9,
+            accountVietnamId:     $vietnamId,
             balanceSyncAccountId: 1,
             allowedCategories:    [],
             customCategoryNames:  [],
@@ -69,7 +71,7 @@ final class FinancePosterServiceTest extends TestCase
     {
         $this->makeService()->fetch(DateRange::of('2026-07-01', '2026-07-30'));
 
-        $this->assertCount(2, $this->capturedParams, 'должно быть по запросу на каждый счёт');
+        $this->assertCount(3, $this->capturedParams, 'должно быть по запросу на каждый счёт');
         foreach ($this->capturedParams as $params) {
             $this->assertArrayHasKey('account_id', $params);
             $this->assertArrayNotHasKey(
@@ -80,23 +82,52 @@ final class FinancePosterServiceTest extends TestCase
         }
     }
 
-    public function test_queries_both_configured_accounts(): void
+    public function test_queries_every_configured_account(): void
     {
         $this->makeService(andreyId: 1, tipsId: 8)->fetch(DateRange::of('2026-07-01', '2026-07-30'));
 
         $ids = array_map(static fn(array $p): int => (int) $p['account_id'], $this->capturedParams);
         sort($ids);
 
-        $this->assertSame([1, 8], $ids, 'счёт чаевых обязан запрашиваться отдельно, а не «прилипать» по типу');
+        $this->assertSame([1, 8, 9], $ids, 'счёт чаевых обязан запрашиваться отдельно, а не «прилипать» по типу');
     }
 
     /** Незаполненный счёт в настройках не должен превращаться в запрос account_id=0. */
     public function test_skips_unconfigured_account(): void
     {
-        $this->makeService(andreyId: 1, tipsId: 0)->fetch(DateRange::of('2026-07-01', '2026-07-30'));
+        $this->makeService(andreyId: 1, tipsId: 0, vietnamId: 0)->fetch(DateRange::of('2026-07-01', '2026-07-30'));
 
         $this->assertCount(1, $this->capturedParams);
         $this->assertSame(1, (int) $this->capturedParams[0]['account_id']);
+    }
+
+    /**
+     * 23.12.2026: трата «Лосось для Игоря» (счёт Vietnam Comp) не попадала
+     * в payday3. Со счёта VC берём только расходы: приходы — это переводы со
+     * «Счета Андрея» (уже в таблице) и пополнения Grab (свой блок).
+     */
+    public function test_vietnam_account_adds_expenses_only_and_they_are_not_auto_matched(): void
+    {
+        $row = static fn(int $id, int $acc, int $cat, int $amount): array => [
+            'transaction_id' => (string) $id, 'account_id' => (string) $acc, 'category_id' => (string) $cat,
+            'type' => $amount < 0 ? '0' : '1', 'amount' => (string) $amount, 'date' => '2026-12-23 17:23:00',
+        ];
+        $rows = $this->makeService(rows: [
+            1 => [$row(14544, 1, 1, -141000000), $row(14536, 1, 22, -221850000)],
+            9 => [
+                $row(14545, 9, 1, 141000000),   // перевод чеков VC — вторая нога 14544
+                $row(14516, 9, 25, 40340800),   // Grab
+                $row(14600, 9, 1, -5000000),    // перевод на другой счёт
+                $row(14526, 9, 13, -45367500),  // лосось
+            ],
+        ])->fetch(DateRange::of('2026-12-23', '2026-12-23'));
+
+        $this->assertSame([14544, 14536, 14526], array_map(static fn($f) => $f->transactionId, $rows));
+        $this->assertSame([false, false, true], array_map(static fn($f) => $f->isVietnam, $rows));
+        $this->assertSame(-453675, $rows[2]->amount->amount);
+        $this->assertTrue($rows[2]->toJsonShape()['is_vietnam']);
+        $this->assertTrue(FinanceMatchPolicy::isExpenseCandidate($rows[1]));
+        $this->assertFalse(FinanceMatchPolicy::isExpenseCandidate($rows[2]), 'с письмами BIDV сама не связывается');
     }
 
     /** Даты уходят в формате Ymd, как ждёт Poster, и с таймзоной спота. */

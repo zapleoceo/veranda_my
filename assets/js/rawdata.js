@@ -178,6 +178,8 @@ document.addEventListener('DOMContentLoaded', () => {
             const form = document.getElementById('rawdataFilters');
             if (form && resync) {
                 form.addEventListener('submit', (e) => {
+                    // Фильтры — GET, запуск пересинка — только POST.
+                    form.method = resync.checked ? 'post' : 'get';
                     if (resync.checked) {
                         const ok = confirm('Подтвердить Resync? Это может занять время и нагрузить систему.');
                         if (!ok) e.preventDefault();

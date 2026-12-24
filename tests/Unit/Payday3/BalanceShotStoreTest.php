@@ -62,6 +62,26 @@ final class BalanceShotStoreTest extends TestCase
         $this->assertSame('old', $store->read($legacy));
     }
 
+    public function test_archive_marks_only_confirmed_daily_sends_and_known_discrepancies(): void
+    {
+        $store = new BalanceShotStore($this->dir);
+        $unknown = $store->save('old', 'image/png');
+        $diff = $store->save('difference', 'image/png', true);
+        $match = $store->save('match', 'image/png', false);
+        $store->markDailySent('20260101'); // historical marker has no file identity
+        $store->markDailySent('20260102', $diff['name']);
+        $rows = array_column($store->list(), null, 'name');
+
+        $this->assertNull($rows[$unknown['name']]['discrepancy']);
+        $this->assertFalse($rows[$unknown['name']]['daily_sent']);
+        $this->assertTrue($rows[$diff['name']]['discrepancy']);
+        $this->assertTrue($rows[$diff['name']]['daily_sent']);
+        $this->assertFalse($rows[$match['name']]['discrepancy']);
+        $this->assertFalse($rows[$match['name']]['daily_sent']);
+        $this->assertSame($match['name'], $store->latest()['name']);
+        $this->assertSame('difference', $store->read($diff['name']));
+    }
+
     public function test_empty_store_has_no_latest(): void
     {
         $store = new BalanceShotStore($this->dir);

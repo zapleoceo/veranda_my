@@ -27,7 +27,7 @@
                 </select>
             </label>
             <label style="display:flex;align-items:center;gap:6px">
-                <input type="checkbox" id="useLogicalClose"<?= $useLogicalClose ? ' checked' : '' ?>>
+                <input type="checkbox" id="useLogicalClose"<?= $useLogicalClose ? ' checked' : '' ?><?= \App\Infrastructure\Permissions::can('kitchen_online') ? '' : ' disabled' ?>>
                 <span style="font-weight:900">УчитыватьВрЛогЗакр</span>
             </label>
         </div>

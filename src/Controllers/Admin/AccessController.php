@@ -9,6 +9,7 @@ use App\Infrastructure\Database;
 use App\Infrastructure\Permissions;
 use App\Infrastructure\SessionCsrf;
 use App\Infrastructure\TelegramUserDirectory;
+use App\Mcp\Repositories\TokenRepository;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 
@@ -33,6 +34,7 @@ class AccessController
         'vposter_button' => 'Кнопка "Бронь в Постере"',
         'exclude_toggle' => 'Игнор + ✅ Принято',
         'telegram_ack'   => '✅ Принято (Telegram)',
+        'stoplist'       => 'Стоп-лист (Mini App, нужен Telegram-ник)',
         'aibot_finance'  => 'Бот: финансы (Telegram)',
         'aibot_office'   => 'Бот: задачи в офис (Telegram)',
     ];
@@ -149,6 +151,8 @@ class AccessController
             $flash['err'] = 'Нельзя удалить свой аккаунт.';
             return;
         }
+        // Сначала токены MCP: иначе они ожили бы, если человека добавят снова.
+        (new TokenRepository($this->db))->revokeAll($del, $selfEmail);
         $this->db->query("DELETE FROM {$this->db->t('users')} WHERE email = ? LIMIT 1", [$del]);
         $flash['ok'] = "Пользователь {$del} удалён.";
     }

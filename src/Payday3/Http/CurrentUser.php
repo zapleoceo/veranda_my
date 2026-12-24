@@ -19,6 +19,13 @@ final class CurrentUser
         return trim((string)($_SESSION['user_email'] ?? $_SESSION['user_name'] ?? ''));
     }
 
+    /** Server-authenticated profile only. Never derive a person's name from their email. */
+    public static function displayName(): ?string
+    {
+        $name = $_SESSION['user_name'] ?? null;
+        return is_string($name) ? $name : null;
+    }
+
     /** "Name email" label used in Telegram audit notes. */
     public static function label(): string
     {

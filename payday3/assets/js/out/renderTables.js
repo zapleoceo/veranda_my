@@ -12,6 +12,13 @@ import { esc, fmtVnd as fmt }    from '../ui/format.js';
 /** Cells per finance row — see renderOutFinance(). */
 export const FINANCE_COLUMNS = 7;
 
+// BIDV stores expense magnitudes. Sign only the display, never the values
+// consumed by matching, selection or the Poster creation dialog.
+function fmtExpense(amount) {
+    const magnitude = Math.abs(Number(amount) || 0);
+    return fmt(magnitude === 0 ? 0 : -magnitude);
+}
+
 export function renderOutMail(rows, links, { showHidden = false } = {}) {
     const byMail = new Map();
     for (const l of links) {
@@ -41,7 +48,7 @@ export function renderOutMail(rows, links, { showHidden = false } = {}) {
             </td>
             <td class="pd3-col pd3-col--content">${esc(r.content)}</td>
             <td class="pd3-col pd3-col--time nowrap">${esc(time)}</td>
-            <td class="pd3-col pd3-col--sum  nowrap right">${esc(r.amount_fmt)}</td>
+            <td class="pd3-col pd3-col--sum  nowrap right">${fmtExpense(r.amount)}</td>
             <td class="pd3-col pd3-col--create">${createTxButtonHtml({ amount: r.amount, date: r.date, type: TX_TYPE.EXPENSE })}</td>
             <td class="pd3-col pd3-col--cb">
                 <input type="checkbox" class="pd3-cb pd3-cb--out-mail" data-mail-uid="${uid}" data-sum="${esc(r.amount)}">
@@ -83,23 +90,34 @@ export function renderOutFinance(rows, links) {
             <td class="pd3-col pd3-col--method">${esc(r.category_id || '')}</td>
             <td class="pd3-col pd3-col--total  nowrap right"><strong>${esc(r.amount_fmt)}</strong></td>
             <td class="pd3-col pd3-col--card   nowrap right">${fmt(r.balance)}</td>
-            <td class="pd3-col pd3-col--content">${esc(r.comment)}</td>
+            <td class="pd3-col pd3-col--content">${r.is_vietnam ? '<strong title="Счёт Vietnam Company">VC</strong> · ' : ''}${esc(r.comment)}</td>
         </tr>`;
     }).join('');
 }
 
+// Vietnam Company expenses are summed apart: «Итого» stays the turnover of
+// the bank accounts, comparable with the «Деньги» table.
 export function updateOutFooter(mailRows, financeRows) {
     let mailTotal = 0;
     for (const r of mailRows) mailTotal += Number(r.amount) || 0;
     let finTotal = 0;
-    for (const r of financeRows) finTotal += Math.abs(Number(r.amount) || 0);
+    let vcTotal = 0;
+    let vcCount = 0;
+    for (const r of financeRows) {
+        const magnitude = Math.abs(Number(r.amount) || 0);
+        if (r.is_vietnam) { vcTotal += magnitude; vcCount++; } else finTotal += magnitude;
+    }
 
     const $mt = document.getElementById('pd3OutMailTotal');
     const $mc = document.getElementById('pd3OutMailCount');
     const $ft = document.getElementById('pd3OutFinanceTotal');
     const $fc = document.getElementById('pd3OutFinanceCount');
-    if ($mt) $mt.textContent = fmt(mailTotal);
+    if ($mt) $mt.textContent = fmtExpense(mailTotal);
     if ($mc) $mc.textContent = String(mailRows.length);
     if ($ft) $ft.textContent = fmt(finTotal);
-    if ($fc) $fc.textContent = String(financeRows.length);
+    if ($fc) $fc.textContent = String(financeRows.length - vcCount);
+    const $vt = document.getElementById('pd3OutFinanceVietnam');
+    const $vc = document.getElementById('pd3OutFinanceVietnamCount');
+    if ($vt) $vt.textContent = fmtExpense(vcTotal);
+    if ($vc) $vc.textContent = String(vcCount);
 }

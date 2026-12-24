@@ -47,7 +47,7 @@ final class BalanceShotStore
      * @return array{name:string, at:string, bytes:int, mime:string}
      * @throws \RuntimeException when the file cannot be written
      */
-    public function save(string $bytes, string $mime): array
+    public function save(string $bytes, string $mime, ?bool $discrepancy = null): array
     {
         $this->ensureDir();
         $ext  = $mime === 'image/jpeg' ? 'jpg' : 'png';
@@ -60,6 +60,10 @@ final class BalanceShotStore
             @unlink($tmp);
             throw new \RuntimeException('Не удалось сохранить снимок.');
         }
+        // Optional archive-only flag. A metadata error must not affect the image or its delivery.
+        if ($discrepancy !== null) {
+            @file_put_contents($this->discrepancyMarker($name), $discrepancy ? '1' : '0', LOCK_EX);
+        }
         return [
             'name'  => $name,
             'at'    => $now->format(\DateTimeInterface::ATOM),
@@ -71,13 +75,18 @@ final class BalanceShotStore
     /**
      * Newest first.
      *
-     * @return list<array{name:string, at:string, bytes:int, mime:string}>
+     * @return list<array{name:string, at:string, bytes:int, mime:string, discrepancy:?bool, daily_sent:bool}>
      */
     public function list(): array
     {
         $out = [];
+        $sent = $this->confirmedDailyShots();
         foreach ($this->names() as $name) {
-            $out[] = $this->meta($name);
+            $row = $this->meta($name);
+            $flag = @file_get_contents($this->discrepancyMarker($name), false, null, 0, 2);
+            $row['discrepancy'] = match ($flag) { '1' => true, '0' => false, default => null };
+            $row['daily_sent'] = isset($sent[$name]);
+            $out[] = $row;
         }
         return $out;
     }
@@ -107,13 +116,38 @@ final class BalanceShotStore
         return is_file($this->dailyMarker($ymd));
     }
 
-    public function markDailySent(string $ymd): void
+    public function markDailySent(string $ymd, ?string $name = null): void
     {
         $this->ensureDir();
-        @file_put_contents($this->dailyMarker($ymd), date('c'));
+        // Keep the existing successful-send marker and its timestamp; old markers remain valid.
+        $stamp = date('c');
+        if ($name !== null && self::isValidName($name)) {
+            $stamp .= "\n" . $name;
+        }
+        @file_put_contents($this->dailyMarker($ymd), $stamp, LOCK_EX);
     }
 
     // ─── internals ──────────────────────────────────────────────
+
+    /** @return array<string, true> Only receipts actually associated with a file. */
+    private function confirmedDailyShots(): array
+    {
+        $confirmed = [];
+        foreach (glob($this->dir . DIRECTORY_SEPARATOR . '.daily_*') ?: [] as $path) {
+            if (!preg_match('/^\.daily_\d{8}$/D', basename($path))) continue;
+            $raw = @file_get_contents($path, false, null, 0, 128);
+            if (!is_string($raw)) continue;
+            $parts = explode("\n", $raw, 3);
+            $name = $parts[1] ?? '';
+            if (self::isValidName($name)) $confirmed[$name] = true;
+        }
+        return $confirmed;
+    }
+
+    private function discrepancyMarker(string $name): string
+    {
+        return $this->dir . DIRECTORY_SEPARATOR . '.diff_' . $name;
+    }
 
     private function dailyMarker(string $ymd): string
     {

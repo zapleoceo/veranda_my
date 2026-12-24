@@ -36,6 +36,7 @@ final class GuestMenuService
         private readonly int                          $defaultPrepMin,
         private readonly ?PosterMenuProviderInterface $live = null,
         private readonly ?SiteMenuLayoutInterface     $site = null,
+        private readonly ?DishStopService $dishStops = null,
     ) {}
 
     /** @return array<int, MenuItem> sellable products keyed by id (browsing copy) */
@@ -50,9 +51,13 @@ final class GuestMenuService
      *
      * @return array<int, MenuItem>
      */
-    public function liveCatalog(): array
+    public function liveCatalog(bool $courier = false): array
     {
-        return self::sellable(($this->live ?? $this->menu)->fetchActiveProducts());
+        $catalog = self::sellable(($this->live ?? $this->menu)->fetchActiveProducts());
+        if ($courier && $this->dishStops !== null) {
+            foreach ($this->dishStops->activeIds() as $id) unset($catalog[$id]);
+        }
+        return $catalog;
     }
 
     /** @param MenuItem[] $items */
@@ -105,7 +110,15 @@ final class GuestMenuService
     public function view(): array
     {
         $layout = $this->site === null ? [] : $this->safe(fn() => $this->site->layout(), []);
-        return $layout ? $this->siteView($layout) : $this->posterView();
+        $view = $layout ? $this->siteView($layout) : $this->posterView();
+        if ($this->dishStops !== null) {
+            // The browsing menu is cached for minutes; stops apply at once.
+            // delivery — off the courier menu; stop_ids — not cooked at all (pickup too).
+            $stops = $this->dishStops->active();
+            $view['delivery_stop_ids'] = $stops['delivery'];
+            $view['stop_ids'] = $stops['all'];
+        }
+        return $view;
     }
 
     /**

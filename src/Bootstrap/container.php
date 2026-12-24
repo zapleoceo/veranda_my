@@ -136,7 +136,7 @@ return [
 
     Database::class => fn() => Database::getInstance(),
 
-    UserPermissionsService::class        => fn($c) => new UserPermissionsService($c->get(Database::class)),
+    UserPermissionsService::class        => fn($c) => new UserPermissionsService(fn() => $c->get(Database::class)),
     KitchenOnlineService::class         => fn($c) => new KitchenOnlineService($c->get(Database::class)),
     RawdataService::class               => fn($c) => new RawdataService($c->get(Database::class)),
     MenuPublicService::class            => fn($c) => new MenuPublicService($c->get(Database::class)),
@@ -426,14 +426,20 @@ return [
             $c->get(FinanceTransferServiceInterface::class),
             $c->get(\App\Payday3\Contracts\GrabTopUpServiceInterface::class),
         ),
+    \App\Payday3\Repositories\BalanceShotAuthors::class =>
+        fn($c) => new \App\Payday3\Repositories\BalanceShotAuthors(fn() => $c->get(Database::class)),
     BalanceScreenshotAction::class => fn($c) => new BalanceScreenshotAction(
         $c->get(TelegramNotifierInterface::class),
         $c->get(LoggerInterface::class),
         new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir()),
         $c->get(ActualBalanceRepositoryInterface::class),
         $c->get(PosterBalanceServiceInterface::class),
+        $c->get(\App\Payday3\Repositories\BalanceShotAuthors::class),
     ),
-    BalanceShotsAction::class     => fn() => new BalanceShotsAction(new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir())),
+    BalanceShotsAction::class => fn($c) => new BalanceShotsAction(
+        new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir()),
+        $c->get(\App\Payday3\Repositories\BalanceShotAuthors::class), $c->get(LoggerInterface::class),
+    ),
     BalanceShotFileAction::class  => fn() => new BalanceShotFileAction(new \App\Payday3\Services\BalanceShotStore(\App\Payday3\Services\BalanceShotStore::defaultDir())),
 
     // ─── Balance UPLD flow (Факт. − Poster → finance.createTransactions)
@@ -728,6 +734,9 @@ return [
     },
     \App\Delivery\Infrastructure\StaffNotifySettings::class => fn($c) =>
         new \App\Delivery\Infrastructure\StaffNotifySettings(fn() => $c->get(Database::class)),
+    // Where the bot's reports go (/admin/telegram → «Куда что отправлять»).
+    \App\Infrastructure\TelegramRoutes::class => fn($c) =>
+        new \App\Infrastructure\TelegramRoutes(fn() => $c->get(Database::class)),
     // Whether the Mini App takes orders (open cash shift, from 10:00, staff pause) + the group status message.
     \App\Delivery\Services\OrderIntake::class => fn($c) =>
         new \App\Delivery\Services\OrderIntake(
@@ -736,6 +745,30 @@ return [
             $c->get(\App\Delivery\Infrastructure\StaffNotifySettings::class),
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken(),
         ),
+    \App\Delivery\Services\DishStopService::class => fn($c) => new \App\Delivery\Services\DishStopService(
+        $c->get(Database::class),
+        // «Не готовим» hides the dish on the register (menu.updateDish visible[spot]).
+        new \App\Delivery\Services\PosterDishVisibility(
+            $c->get(PosterApiProviderInterface::class),
+            $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class)->spotId(),
+        ),
+        // A placed or lifted stop shows on the kitchen board at once.
+        static function () use ($c): void {
+            $token = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken();
+            $chat  = trim((string) Config::get('TELEGRAM_CHAT_ID', ''));
+            if ($token === '' || $chat === '') return;
+            (new \App\Services\KitchenBoardStops(
+                $c->get(Database::class),
+                new \App\Repositories\MetaRepository($c->get(Database::class)),
+                new \App\Infrastructure\TelegramBotClient($token, new \App\Infrastructure\HttpClient(timeoutSeconds: 6), $chat),
+                \App\Services\TelegramAlertService::stoplistKeyboard($c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botUsername()),
+            ))->refresh();
+        },
+    ),
+    \App\Delivery\Http\DishStopController::class => fn($c) => new \App\Delivery\Http\DishStopController(
+        $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)),
+    \App\Delivery\Http\StopListController::class => fn($c) => new \App\Delivery\Http\StopListController(
+        $c->get(\App\Delivery\Services\DishStopService::class), $c->get(\App\Delivery\Services\GuestMenuService::class)),
     \App\Delivery\Services\GuestMenuService::class => fn($c) =>
         new \App\Delivery\Services\GuestMenuService(
             new \App\Order\Services\CachingMenuProvider(
@@ -748,6 +781,7 @@ return [
             $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
             // Sections, categories and dishes as the site menu (/links/menu) shows them.
             $c->get(\App\Delivery\Contracts\SiteMenuLayoutInterface::class),
+            $c->get(\App\Delivery\Services\DishStopService::class),
         ),
     \App\Delivery\Contracts\SiteMenuLayoutInterface::class => fn($c) =>
         new \App\Delivery\Repositories\MysqlSiteMenuLayout(fn() => $c->get(Database::class)),
@@ -779,6 +813,15 @@ return [
                     : preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/'))
                         . $c->get(\App\Delivery\Services\GuestPaymentService::class)->qrPath($o->payableVnd(), $o->reference(), true),
             preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/')) . '/order/',
+            // «🔔 Новый заказ» → the chat/topic of route new_order on /admin/telegram.
+            static function (string $html) use ($c): void {
+                $to = $c->get(\App\Infrastructure\TelegramRoutes::class)->target('new_order');
+                $token = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken();
+                if ($to === null || $token === '') return;
+                $ok = (new \App\Infrastructure\TelegramBotClient($token, new \App\Infrastructure\HttpClient(timeoutSeconds: 8), $to['chat']))
+                    ->sendMessage($html, $to['thread']);
+                if (!$ok) error_log('[tma/new_order] notice not delivered to ' . $to['chat']);
+            },
         ),
     \App\Delivery\Services\GuestPaymentService::class => fn($c) =>
         new \App\Delivery\Services\GuestPaymentService(
@@ -843,6 +886,7 @@ return [
             $c->get(\App\Delivery\Services\LocationService::class),
             $c->get(\App\Delivery\Services\PaymentConfirmationService::class),
             $c->get(\App\Delivery\Services\OrderIntake::class),
+            $c->get(\App\Delivery\Services\DishStopService::class),
         ),
     \App\Delivery\Services\PaymentConfirmationService::class => fn($c) =>
         new \App\Delivery\Services\PaymentConfirmationService(
@@ -869,6 +913,57 @@ return [
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class),
             $c->get(\App\Delivery\Services\GuestPaymentService::class),
         ),
+
+    // ─── MCP (/mcp) — доступ к разделам сайта из Claude ─────────
+    \App\Cashflow\Services\PosterHttp::class => fn() => new \App\Cashflow\Services\PosterHttp(Config::get('POSTER_API_TOKEN')),
+    'mcp.base_url' => fn() => (string) preg_replace('#^http://#', 'https://', rtrim(Config::baseUrl(), '/')),
+    // Чеки Poster без сессии сайта: у запроса MCP её нет.
+    \App\Mcp\Tools\PaydayTools::CHECKS => fn($c) => new PosterCheckService(
+        $c->get(PosterApiProviderInterface::class),
+        $c->get(TelegramNotifierInterface::class),
+        $c->get(LocalSettingsRepositoryInterface::class),
+        new \App\Mcp\Tools\MemoryStore(),
+        $c->get(\App\Payday3\Contracts\AuditLogInterface::class),
+    ),
+    \App\Mcp\Contracts\TokenRepositoryInterface::class => fn($c) => new \App\Mcp\Repositories\TokenRepository($c->get(Database::class)),
+    \App\Mcp\Contracts\OAuthRepositoryInterface::class => fn($c) => new \App\Mcp\Repositories\OAuthRepository($c->get(Database::class)),
+    \App\Mcp\Contracts\CallLogInterface::class => fn($c) => new \App\Mcp\Repositories\CallLogRepository($c->get(Database::class)),
+    // Новый раздел = новый класс в этом списке.
+    \App\Mcp\Services\ToolRegistry::class => function ($c) {
+        $services = static fn(string $id): object => $c->get($id);
+        return new \App\Mcp\Services\ToolRegistry([
+            new \App\Mcp\Tools\PaydayTools($services),
+            new \App\Mcp\Tools\CashflowTools($services),
+            new \App\Mcp\Tools\OrderTools($services),
+            new \App\Mcp\Tools\StopListTools($services),
+            new \App\Mcp\Tools\ScheduleTools($services),
+            new \App\Mcp\Tools\BloggerTools($services),
+            new \App\Mcp\Tools\KitchenTools($services),
+            new \App\Mcp\Tools\ReservationTools($services),
+        ]);
+    },
+    \App\Mcp\Http\McpController::class => fn($c) => new \App\Mcp\Http\McpController(
+        new \App\Mcp\Services\TokenAuthenticator(
+            $c->get(\App\Mcp\Contracts\TokenRepositoryInterface::class),
+        ),
+        new \App\Mcp\Services\McpServer(
+            $c->get(\App\Mcp\Services\ToolRegistry::class),
+            $c->get(\App\Mcp\Contracts\CallLogInterface::class),
+            $c->get(LoggerInterface::class),
+        ),
+        $c->get(LoggerInterface::class),
+        $c->get('mcp.base_url'),
+    ),
+    \App\Mcp\Http\OAuthController::class => fn($c) => new \App\Mcp\Http\OAuthController(
+        $c->get(\App\Mcp\Contracts\OAuthRepositoryInterface::class),
+        $c->get(\App\Mcp\Contracts\TokenRepositoryInterface::class),
+        $c->get('mcp.base_url'),
+    ),
+    \App\Mcp\Http\TokenPageController::class => fn($c) => new \App\Mcp\Http\TokenPageController(
+        $c->get(\App\Mcp\Contracts\TokenRepositoryInterface::class),
+        $c->get(\App\Mcp\Services\ToolRegistry::class),
+        $c->get('mcp.base_url'),
+    ),
 
     // The bot webhook also links Mini App guests who share their contact in
     // the chat. That part is optional: if it can't be built, bookings, afisha

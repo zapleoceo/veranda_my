@@ -1431,29 +1431,72 @@ html.pd3-scale-1-5 .pd3-modal-host { zoom: 1.5; }
 .pd3-card__actions .pd3-pill.pd3-pill--alert:hover { color: #e5484d; }
 .pd3-card__actions .pd3-pill.pd3-pill--ok:hover    { color: #30a46c; }
 
-/* ── Снимки баланса (галерея внизу страницы) ─────────────── */
-.pd3-shots { margin-top: 16px; }
-.pd3-shots__grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-    gap: 12px;
-    padding: 12px;
+/* Balance archive: scoped controls, not part of the balance-card image. */
+.pd3-shots { margin-top: var(--pd3-s-6); padding: 0; max-width: 420px; }
+.pd3-shots [hidden] { display: none !important; }
+.pd3-shots summary { cursor: pointer; list-style: none; border-bottom: 0; min-height: 36px; }
+.pd3-shots summary::-webkit-details-marker { display: none; }
+.pd3-shots summary::after { content: '▾'; color: var(--muted, #abaebd); }
+.pd3-shots [open] > summary::after { transform: rotate(180deg); }
+.pd3-shots__status { margin-left: auto; font-size: 11px; white-space: nowrap; }
+.pd3-shots__layout { display: grid; gap: 8px; padding: 0 8px 8px; }
+.pd3-shots__calendar, .pd3-shots__day { min-width: 0; }
+.pd3-shots__day { border-top: 1px solid var(--border, #30313c); padding-top: 8px; }
+.pd3-shots__monthbar, .pd3-shots__daytop, .pd3-shots__dialogtop {
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
 }
-.pd3-shot { margin: 0; }
-.pd3-shot img {
-    display: block;
-    width: 100%;
-    height: auto;
-    border-radius: 6px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+.pd3-shots__daytop, .pd3-shots__dialogtop { align-items: flex-start; margin-bottom: 6px; }
+.pd3-shots__monthbar > div { display: flex; gap: 2px; }
+.pd3-shots h4 { margin: 0; color: var(--text, #f6f4ef); font-size: 13px; line-height: 1.2; }
+.pd3-shots__dialogtop h4 { font-size: 20px; margin: 3px 0; }
+.pd3-shots p { margin: 0; }
+.pd3-shots__daytop p { font-size: 11px; }
+.pd3-shots__label { color: #f1c785; text-transform: uppercase; letter-spacing: .08em; font-size: 10px; font-weight: 750; }
+.pd3-shots__daytop .pd3-shots__label { display: none; }
+.pd3-shots__week, .pd3-shots__days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.pd3-shots__week { text-align: center; margin: 5px 0 3px; font-size: 9px; font-weight: 650; color: var(--muted, #abaebd); }
+.pd3-shots button {
+    font: inherit; color: var(--text, #f6f4ef); cursor: pointer; border-radius: 6px;
+    border: 1px solid var(--border, #30313c); background: #252733;
 }
-.pd3-shot figcaption { font-size: 12px; margin-top: 4px; opacity: 0.8; }
-.pd3-shot--latest img { border-color: #22c55e; box-shadow: 0 0 0 1px #22c55e; }
-.pd3-shot__badge {
-    display: inline-block; margin-left: 6px; padding: 1px 6px;
-    border-radius: 999px; background: #22c55e; color: #052e16; font-weight: 600;
+.pd3-shots button:hover { border-color: #a08058; }
+.pd3-shots button:focus-visible, .pd3-shots a:focus-visible, .pd3-shots summary:focus-visible { outline: 2px solid #f1c785; outline-offset: 2px; }
+.pd3-shots__monthbar button, .pd3-shots__daytop button, .pd3-shots__dialogtop button {
+    inline-size: 36px; block-size: 36px; padding: 0; flex-shrink: 0; font-size: 18px; line-height: 1;
 }
-.pd3-shots__empty { padding: 12px; margin: 0; }
+.pd3-shots .pd3-shots__date {
+    min-inline-size: 0; min-block-size: 36px; padding: 1px 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 2px; color: var(--muted, #abaebd);
+    border-color: transparent; font-size: 12px; font-weight: 650; line-height: 1;
+}
+.pd3-shots__date.pd3-shots__date--has { color: var(--text, #f6f4ef); }
+.pd3-shots .pd3-shots__date[aria-pressed="true"] { background: #3b3028; border-color: #ae8857; color: #ffe2ad; }
+.pd3-shots__marks { display: flex; align-items: center; justify-content: center; gap: 2px; min-height: 4px; }
+.pd3-shot-mark { display: inline-block; width: 4px; height: 4px; flex: 0 0 auto; border-radius: 50%; background: #aab7ff; }
+.pd3-shot-mark--daily { background: #75d8ba; }
+.pd3-shot-mark--diff { background: #ffaba4; border-radius: 1px; transform: rotate(45deg) scale(.9); }
+.pd3-shots__legend { display: flex; flex-wrap: wrap; gap: 2px 10px; margin-top: 6px; color: var(--muted, #abaebd); font-size: 10px; }
+.pd3-shots__legend span { display: flex; align-items: center; gap: 5px; }
+#pd3ShotsList { max-height: 240px; overflow-y: auto; }
+.pd3-shots__entry { display: grid; width: 100%; grid-template-columns: max-content minmax(0, 1fr) auto; gap: 6px; align-items: center; min-height: 36px; padding: 4px 6px; text-align: left; margin: 0 0 4px; font-size: 12px; }
+.pd3-shots__entry strong { font-variant-numeric: tabular-nums; }
+.pd3-shots__entry > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pd3-shots__dialog { width: min(704px, calc(100vw - 24px)); max-width: none; max-height: calc(100vh - 26px); padding: 15px; border: 1px solid var(--border, #30313c); border-radius: 15px; color: var(--text, #f6f4ef); background: var(--card, #191b23); }
+.pd3-shots__dialog::backdrop { background: #090a10c9; }
+.pd3-shots__dialog img { display: block; max-width: 100%; height: auto; margin: 0 auto 10px; }
+.pd3-shots__dialog a { display: inline-block; padding: 7px 0; }
+
+/* Beside the tables (class set by ui/shots.js when it fits): a narrow strip
+   for the mouse. Never squeezes the tables. */
+.pd3-main-row.is-beside { display: flex; align-items: flex-start; gap: 8px; }
+.pd3-main-row.is-beside > .pd3-graph-card { flex: 0 0 auto; }
+.pd3-main-row.is-beside > .pd3-shots { flex: 1 0 150px; min-width: 0; max-width: 200px; margin-top: 0; }
+.is-beside .pd3-shots summary { min-height: 0; padding: 4px 8px; gap: 4px; }
+.is-beside .pd3-shots__layout { padding: 0 6px 6px; }
+.is-beside .pd3-shots .pd3-shots__date { min-block-size: 24px; font-size: 11px; }
+.is-beside .pd3-shots__week, .is-beside .pd3-shots__days { gap: 1px; }
+.is-beside .pd3-shots__monthbar button, .is-beside .pd3-shots__daytop button { inline-size: 20px; block-size: 20px; font-size: 14px; }
+.is-beside .pd3-shots__entry { min-height: 26px; }
 
 .pd3-bal-stamp {
     font-size: 13px; font-weight: 600; padding: 6px 12px 0;

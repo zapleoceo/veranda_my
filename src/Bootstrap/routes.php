@@ -87,6 +87,16 @@ use Slim\Routing\RouteCollectorProxy;
 
 // Root: админ → /admin, гость → главная на языке браузера (/en/, /ru/, /vi/).
 $app->get('/', function ($req, $res) {
+    // The bot's Main Mini App (BotFather) points at the site root. A launch
+    // with a start parameter — t.me/<bot>?startapp=stoplist, order_<id> —
+    // belongs to the Mini App: hand it over. The browser keeps the
+    // #tgWebAppData fragment across the redirect, so Telegram's launch data
+    // (and the start parameter inside it) reach /order/ intact.
+    $start = (string)($req->getQueryParams()['tgWebAppStartParam'] ?? '');
+    if (preg_match('/^[A-Za-z0-9_-]{1,64}$/', $start)) {
+        return $res->withHeader('Location', '/order/?tgWebAppStartParam=' . $start)
+            ->withHeader('Cache-Control', 'no-store')->withStatus(302);
+    }
     if (!empty($_SESSION['user_email'])) {
         return $res->withHeader('Location', '/admin')->withStatus(302);
     }
@@ -111,8 +121,8 @@ $app->get('/auth_callback.php', [CallbackController::class, 'handle']);
 
 // Legacy /dashboard, /dashboard/, /dashboard.php → /admin (DashboardController
 // inside the Admin group renders the same kitchen-stats chart via layout.php
-// with sidebar). The ?resync=1 launcher that used to live in dashboard/index.php
-// is reachable at /rawdata?resync=1 (RawdataController already owns it).
+// with sidebar). Пересинк кухни за период: POST /rawdata/ с полем resync=1
+// (право admin) или /admin/sync.
 $app->get('/dashboard',     function ($req, $res) { return $res->withHeader('Location', '/admin')->withStatus(302); });
 $app->get('/dashboard/',    function ($req, $res) { return $res->withHeader('Location', '/admin')->withStatus(302); });
 $app->get('/dashboard.php', function ($req, $res) { return $res->withHeader('Location', '/admin')->withStatus(302); });
@@ -168,12 +178,25 @@ $app->group('/admin', function (RouteCollectorProxy $group) {
     $group->map(['GET', 'POST'], '/menu', [MenuController::class, 'index'])
         ->add(RequirePermission::for('admin'));
     $group->map(['GET', 'POST'], '/access', [AccessController::class, 'index']);
+    // Личные токены MCP: страница любого сотрудника, чужие видит только admin.
+    $group->map(['GET', 'POST'], '/mcp', [\App\Mcp\Http\TokenPageController::class, 'index']);
     $group->map(['GET', 'POST'], '/bloggers', [BloggersController::class, 'index']);
     $group->map(['GET', 'POST'], '/reservations', [ReservationsAdminController::class, 'index'])
         ->add(RequirePermission::for('reservations'));
     $group->map(['GET', 'POST'], '/logs', [LogsController::class, 'index'])
         ->add(RequirePermission::for('admin'));
 })->add(AuthMiddleware::class);
+
+// MCP — доступ к Веранде из Claude. /mcp проверяет личный токен сам, без сессии
+// и CSRF; права берутся из /admin/access на каждый запрос. OAuth — вход для
+// программ, куда токен вставить нельзя. Описание: src/Mcp/README.md.
+$app->map(['GET', 'POST', 'DELETE'], '/mcp', [\App\Mcp\Http\McpController::class, 'handle']);
+$app->get('/.well-known/oauth-protected-resource[/mcp]', [\App\Mcp\Http\OAuthController::class, 'resource']);
+$app->get('/.well-known/oauth-authorization-server', [\App\Mcp\Http\OAuthController::class, 'server']);
+$app->post('/mcp/oauth/register', [\App\Mcp\Http\OAuthController::class, 'register']);
+$app->post('/mcp/oauth/token', [\App\Mcp\Http\OAuthController::class, 'token']);
+$app->map(['GET', 'POST'], '/mcp/oauth/authorize', [\App\Mcp\Http\OAuthController::class, 'authorize'])
+    ->add(AuthMiddleware::class);
 
 // Phase 4: staff-facing modules (auth-protected). Patterns accept the
 // trailing slash variant ([/]) too so direct .htaccess hits delegated
@@ -239,8 +262,10 @@ $app->get('/bloggers/logout', [BloggerCabinetController::class, 'logout']);
 // Без сессии: доступ только по X-Report-Secret == BANYA_REPORT_SECRET.
 $app->get('/internal/banya-month-summary', [\App\Controllers\BanyaReportController::class, 'monthSummary']);
 
-// Phase 4: reservations (auth-protected)
+// Phase 4: reservations. Право `reservations` (или admin) — на страницу и на
+// каждое её действие; проверки внутри контроллера сужают отдельные действия.
 $app->map(['GET', 'POST'], '/reservations[/]', [ReservationsController::class, 'index'])
+    ->add(RequirePermission::for('reservations'))
     ->add(AuthMiddleware::class);
 
 // Финансовый отчёт (P&L) — живая выручка/расходы из Poster. Право `cashflow`
@@ -337,6 +362,9 @@ $app->group('/payday3', function (RouteCollectorProxy $g) {
     ->add(RequirePermission::for('payday'))
     ->add(AuthMiddleware::class);
 
+// The stop list lives in the Mini App now; old links open it there.
+$app->get('/delivery-manager[/]', [\App\Delivery\Http\DishStopController::class,'page']);
+
 // /neworder — Manager Order. Session authentication and the separately
 // assigned neworder permission cover the page and every API endpoint.
 // Mutations additionally retain CSRF and Origin protection.
@@ -390,6 +418,11 @@ $app->group('/order/api', function (RouteCollectorProxy $api) {
     $api->post('/orders/{id:[0-9]+}/check-payment', [\App\Delivery\Http\OrderApiController::class, 'checkPayment']);
     $api->post('/orders/{id:[0-9]+}/cancel', [\App\Delivery\Http\OrderApiController::class, 'cancel']);
     $api->post('/profile',           [\App\Delivery\Http\OrderApiController::class, 'profile']);
+    // Staff stop list (right «Стоп-лист» in /admin/access).
+    $api->get('/stops',              [\App\Delivery\Http\StopListController::class, 'index']);
+    $api->get('/stops/history',      [\App\Delivery\Http\StopListController::class, 'history']);
+    $api->post('/stops',             [\App\Delivery\Http\StopListController::class, 'create']);
+    $api->post('/stops/{id:[0-9]+}/end', [\App\Delivery\Http\StopListController::class, 'end']);
 })->add(\App\Delivery\Http\TelegramAuthMiddleware::class);
 $app->get('/order/assets/{file:.+}', [StaticController::class, 'orderAssets']);
 

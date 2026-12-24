@@ -24,7 +24,52 @@ final class StageNotifier
         private readonly ?\Closure                     $qrFor = null,
         /** Mini App page that opens one order: …/order/?order=<id> */
         private readonly string                        $appUrl = '',
+        /**
+         * @var (\Closure(string): void)|null «🔔 Новый заказ» to the group set
+         * on /admin/telegram (route new_order); null — not wired.
+         */
+        private readonly ?\Closure                     $announce = null,
     ) {}
+
+    /**
+     * The group notice: what happened and the number first, then only what
+     * staff act on — dishes one per line, sum and payment, time, address or
+     * pickup. One emoji, no ids or technical words. The guest's name only
+     * when the order is paid from their deposit (staff charge that card).
+     *
+     * @param string[] $labels «Борщ/Borscht × 2 (без лука)»
+     */
+    public static function announcement(GuestOrder $o, array $labels = [], string $guestName = ''): string
+    {
+        $delivery = $o->mode === GuestOrder::MODE_DELIVERY;
+        $name = trim($guestName);
+        $pay = match (true) {
+            $o->payMethod === GuestOrder::PAY_QR      => 'оплачен переводом',
+            $o->payMethod === GuestOrder::PAY_DEPOSIT => $name !== '' ? 'списать с депозита: ' . self::esc($name) : 'списать с депозита гостя',
+            $delivery                                 => 'наличными курьеру',
+            default                                   => 'оплата на кассе',
+        };
+        $lines = ["🔔 <b>Новый заказ №{$o->id}</b> · " . ($delivery ? 'доставка' : 'самовывоз')];
+        foreach ($labels as $label) $lines[] = '• ' . self::esc(self::russianName((string)$label));
+        $lines[] = self::money($o->payableVnd()) . ', ' . $pay;
+        $lines[] = $o->scheduledAt !== null ? 'Ко времени: ' . $o->scheduledAt->format('d.m H:i') : 'Как можно скорее';
+        if ($delivery && trim($o->addressText) !== '') $lines[] = 'Адрес: ' . self::esc($o->addressText);
+        return implode("\n", $lines);
+    }
+
+    /** «Креветка темпура/Tempura shrimp × 1» → «Креветка темпура × 1»: the Russian part when there is one. */
+    public static function russianName(string $label): string
+    {
+        $tail = '';
+        $name = $label;
+        if (preg_match('/^(.*?)(\s×\s.*)$/u', $label, $m)) { $name = $m[1]; $tail = $m[2]; }
+        if (str_contains($name, '/')) {
+            foreach (explode('/', $name) as $part) {
+                if (preg_match('/\p{Cyrillic}/u', $part)) { $name = trim($part); break; }
+            }
+        }
+        return trim($name) . $tail;
+    }
 
     /** Inline button that opens this order in the Mini App. */
     private function orderButton(GuestOrder $o, string $text): array
@@ -47,6 +92,11 @@ final class StageNotifier
             : ($o->payMethod === GuestOrder::PAY_DEPOSIT
                 ? '💳 <b>С ДЕПОЗИТА</b> гостя — закрыть чек депозитом'
                 : '💵 ' . ($o->mode === GuestOrder::MODE_DELIVERY ? 'Наличными курьеру' : 'Оплата на кассе'));
+
+        if ($this->announce !== null) {
+            // A notice must never cost an order that is already in Poster.
+            try { ($this->announce)(self::announcement($o, $labels, $guestName)); } catch (\Throwable) {}
+        }
 
         $this->bot->toStaff(
             "📱 <b>Mini App: заказ №{$o->id}</b> (Poster #{$o->incomingOrderId})\n"

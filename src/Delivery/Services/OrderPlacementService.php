@@ -101,7 +101,7 @@ final class OrderPlacementService
 
         // ── Prices from the live menu ───────────────────────────────
         try {
-            $priced = $this->pricer->price($req->lines, $this->menu->liveCatalog());
+            $priced = $this->pricer->price($req->lines, $this->menu->liveCatalog($req->mode === GuestOrder::MODE_DELIVERY));
         } catch (\InvalidArgumentException $e) {
             throw new OrderAppError('menu_changed', 409, $e);
         } catch (\Throwable $e) {
