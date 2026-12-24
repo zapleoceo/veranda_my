@@ -7,6 +7,7 @@ namespace App\Mcp\Services;
 use App\Mcp\Contracts\CallLogInterface;
 use App\Mcp\Domain\Args;
 use App\Mcp\Domain\Caller;
+use App\Mcp\Domain\Tool;
 use App\Mcp\Domain\ToolError;
 use Psr\Log\LoggerInterface;
 
@@ -90,8 +91,7 @@ final class McpServer
             $text = 'Не получилось получить данные: ошибка сервера или внешнего сервиса (Poster, почта). Подробности записаны в лог.';
         }
         try {
-            // Только объявленные аргументы: в остальных может оказаться что угодно.
-            $this->log->record($caller, $name, array_intersect_key($arguments, $tool->properties), $ok, (int) ((hrtime(true) - $started) / 1_000_000));
+            $this->log->record($caller, $name, self::loggable($arguments, $tool), $ok, (int) ((hrtime(true) - $started) / 1_000_000));
         } catch (\Throwable $e) {
             // Без записи в журнал данные не отдаём.
             $this->logger->error('mcp.log_failed', ['tool' => $name, 'error' => $e::class]);
@@ -99,6 +99,27 @@ final class McpServer
         }
 
         return self::result($id, ['content' => [['type' => 'text', 'text' => $text]], 'isError' => !$ok]);
+    }
+
+    /**
+     * Что видно в журнале: объявленные числа, флажки, даты и варианты из списка.
+     * Вместо свободного текста (поиск) — только его длина: там может быть что угодно.
+     *
+     * @param array<string,mixed> $arguments
+     * @return array<string,int|float|bool|string>
+     */
+    private static function loggable(array $arguments, Tool $tool): array
+    {
+        $out = [];
+        foreach (array_intersect_key($arguments, $tool->properties) as $key => $v) {
+            if (is_int($v) || is_float($v) || is_bool($v)
+                || (is_string($v) && (preg_match('/\A\d{4}-\d{2}(-\d{2})?\z/', $v) || in_array($v, $tool->properties[$key]['enum'] ?? [], true)))) {
+                $out[$key] = $v;
+            } else {
+                $out[$key] = is_string($v) ? 'текст, знаков: ' . mb_strlen($v) : 'не то значение';
+            }
+        }
+        return $out;
     }
 
     private static function result(mixed $id, mixed $result): array

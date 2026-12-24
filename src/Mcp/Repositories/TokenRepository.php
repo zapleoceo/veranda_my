@@ -32,12 +32,12 @@ final class TokenRepository implements TokenRepositoryInterface
         $row = $this->db->query(
             // Токен принадлежит записи users.id: после удаления и повторного
             // добавления того же email старый токен к новой записи не подходит.
-            "SELECT t.id, t.user_email FROM {$this->table()} t
-             JOIN {$this->db->t('users')} u ON u.id = t.user_id AND u.email = t.user_email
+            "SELECT t.id, t.user_email, u.permissions_json FROM {$this->table()} t
+             JOIN {$this->db->t('users')} u ON u.id = t.user_id AND u.email = t.user_email AND u.is_active = 1
              WHERE t.token_hash = ? AND t.revoked_at IS NULL LIMIT 1",
             [self::hash($token)]
         )->fetch();
-        return is_array($row) ? ['id' => (int) $row['id'], 'user_email' => (string) $row['user_email']] : null;
+        return is_array($row) ? ['id' => (int) $row['id']] + $row : null;
     }
 
     public function touch(int $id): void

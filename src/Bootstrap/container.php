@@ -945,7 +945,6 @@ return [
     \App\Mcp\Http\McpController::class => fn($c) => new \App\Mcp\Http\McpController(
         new \App\Mcp\Services\TokenAuthenticator(
             $c->get(\App\Mcp\Contracts\TokenRepositoryInterface::class),
-            $c->get(UserPermissionsService::class),
         ),
         new \App\Mcp\Services\McpServer(
             $c->get(\App\Mcp\Services\ToolRegistry::class),

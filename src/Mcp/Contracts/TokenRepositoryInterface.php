@@ -14,7 +14,12 @@ interface TokenRepositoryInterface
      */
     public function issue(string $email, string $name, ?int $userId = null): ?string;
 
-    /** @return array{id:int,user_email:string}|null действующий токен живой записи сотрудника */
+    /**
+     * Действующий токен действующего сотрудника вместе с его правами — одним
+     * чтением: между двумя запросами запись могли удалить и завести заново.
+     *
+     * @return array{id:int,user_email:string,permissions_json:?string}|null
+     */
     public function find(string $token): ?array;
 
     /** Отметка «последнее использование», не чаще раза в минуту. */

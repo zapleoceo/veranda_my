@@ -25,7 +25,15 @@ final class FakeTokens implements TokenRepositoryInterface
         $this->rows[$token] = ['id' => count($this->rows) + 1, 'user_email' => $email, 'name' => $name];
         return $token;
     }
-    public function find(string $token): ?array { return $this->rows[$token] ?? null; }
+    /** Права по email; null — сотрудника нет или он отключён. */
+    public ?\Closure $permissionsOf = null;
+
+    public function find(string $token): ?array
+    {
+        if (!isset($this->rows[$token])) return null;
+        $json = $this->permissionsOf !== null ? ($this->permissionsOf)($this->rows[$token]['user_email']) : '{}';
+        return $json === null ? null : $this->rows[$token] + ['permissions_json' => $json];
+    }
     public function touch(int $id): void { $this->touched[] = $id; }
     public function listActive(?string $email = null): array
     {

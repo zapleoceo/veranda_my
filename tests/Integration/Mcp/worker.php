@@ -15,6 +15,12 @@ time_sleep_until((float) $startAt);
 
 if ($command === 'consume') {
     echo (new OAuthRepository($db))->consumeCode($argument) === null ? 'no' : 'yes';
+} elseif ($command === 'find') {
+    // Читает токен, пока основной процесс подменяет запись сотрудника.
+    $tokens = new TokenRepository($db);
+    for ($until = microtime(true) + 0.6; microtime(true) < $until;) {
+        echo $tokens->find($argument)['permissions_json'] ?? 'none', "\n";
+    }
 } elseif ($command === 'issue') {
     // Выдаёт токены, пока основной процесс удаляет и заново добавляет сотрудника.
     $tokens = new TokenRepository($db);

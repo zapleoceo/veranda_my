@@ -16,7 +16,6 @@ use App\Mcp\Repositories\TokenRepository;
 use App\Mcp\Services\McpServer;
 use App\Mcp\Services\TokenAuthenticator;
 use App\Mcp\Services\ToolRegistry;
-use App\Services\UserPermissionsService;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\NullLogger;
@@ -100,7 +99,7 @@ final class McpDatabaseTest extends TestCase
         $request = (new ServerRequestFactory())->createServerRequest('POST', '/mcp')->withHeader('Authorization', 'Bearer ' . $token);
         $request->getBody()->write((string) json_encode(['jsonrpc' => '2.0', 'id' => 1, 'method' => $method, 'params' => $params]));
         return (new McpController(
-            new TokenAuthenticator($this->tokens, new UserPermissionsService($this->db)),
+            new TokenAuthenticator($this->tokens),
             new McpServer(new ToolRegistry([$set]), new CallLogRepository($this->db), new NullLogger()),
             new NullLogger(),
             'https://veranda.my',
@@ -206,6 +205,25 @@ final class McpDatabaseTest extends TestCase
         foreach ($issued as $token) self::assertNull($this->tokens->find($token));
     }
 
+    public function test_old_token_never_gets_rights_of_the_new_record_even_for_one_call(): void
+    {
+        $token = (string) $this->tokens->issue('staff@example.com', 'x');
+        $out = $this->race('find', $token, 3, function (): void {
+            for ($i = 0; $i < 40; $i++) {
+                $this->db->transaction(function () use ($i): void {
+                    $this->deleteUser('staff@example.com');
+                    $this->addUser('staff@example.com', '{"admin":1}');
+                });
+                usleep(2000);
+            }
+        });
+        // Сначала прежние права, потом отказ. Права новой записи (admin) не видны ни разу.
+        foreach ($out as $seen) {
+            self::assertStringNotContainsString('admin', $seen);
+            self::assertStringEndsWith("none\n", $seen);
+        }
+    }
+
     public function test_one_code_used_by_many_at_once_works_once(): void
     {
         for ($round = 0; $round < 3; $round++) {
@@ -244,7 +262,7 @@ final class McpDatabaseTest extends TestCase
         $this->mcp($token, 'tools/call', ['name' => 'plan', 'arguments' => ['day' => str_repeat('я', 500), 'secret' => 'x']]);
         $row = $this->db->query("SELECT * FROM mcp_calls")->fetch();
         self::assertSame(['staff@example.com', 'plan', 1], [$row['user_email'], $row['tool'], (int) $row['ok']]);
-        self::assertSame(['day' => str_repeat('я', 100)], json_decode($row['arguments_json'], true));
+        self::assertSame(['day' => 'текст, знаков: 500'], json_decode($row['arguments_json'], true));
         self::assertStringNotContainsString($token, (string) json_encode($this->db->query("SELECT * FROM mcp_tokens")->fetchAll()));
     }
 }

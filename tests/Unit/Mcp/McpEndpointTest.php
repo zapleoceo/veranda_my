@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Tests\Unit\Mcp;
 
-use App\Infrastructure\Database;
 use App\Mcp\Contracts\ToolsetInterface;
 use App\Mcp\Domain\Args;
 use App\Mcp\Domain\Tool;
@@ -12,7 +11,6 @@ use App\Mcp\Http\McpController;
 use App\Mcp\Services\McpServer;
 use App\Mcp\Services\TokenAuthenticator;
 use App\Mcp\Services\ToolRegistry;
-use App\Services\UserPermissionsService;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\NullLogger;
@@ -40,24 +38,26 @@ final class McpEndpointTest extends TestCase
 
     private function controller(): McpController
     {
-        $statement = $this->createMock(\PDOStatement::class);
-        $statement->method('fetch')->willReturnCallback(fn () => $this->user);
-        $db = $this->createMock(Database::class);
-        $db->method('t')->willReturn('users');
-        $db->method('query')->willReturnCallback(fn () => $this->dbDown ? throw new \PDOException('gone away') : $statement);
+        $this->tokens->permissionsOf = fn (): ?string => match (true) {
+            $this->dbDown => throw new \PDOException('gone away'),
+            is_array($this->user) && $this->user['is_active'] === 1 => $this->user['permissions_json'],
+            default => null,
+        };
 
         $set = new class implements ToolsetInterface {
             public function tools(): array
             {
                 return [
-                    new Tool('pay', 'Pay', 'd', ['payday'], Args::RANGE, static fn (Args $a) => $a->range()->asArray()),
+                    new Tool('pay', 'Pay', 'd', ['payday'], Args::RANGE + [
+                        'status' => ['type' => 'string', 'enum' => ['all', 'open']], 'search' => ['type' => 'string'], 'id' => ['type' => 'integer'],
+                    ], static fn (Args $a) => $a->range()->asArray()),
                     new Tool('plan', 'Plan', 'd', ['schedule'], [], static fn () => ['ok' => 1]),
                     new Tool('broken', 'Broken', 'd', ['payday'], [], static fn () => throw new \RuntimeException('SQLSTATE secret')),
                 ];
             }
         };
         return new McpController(
-            new TokenAuthenticator($this->tokens, new UserPermissionsService($db)),
+            new TokenAuthenticator($this->tokens),
             new McpServer(new ToolRegistry([$set]), $this->log, new NullLogger()),
             new NullLogger(),
             'https://veranda.my',
@@ -183,6 +183,13 @@ final class McpEndpointTest extends TestCase
         $args = ['date_from' => '2026-12-01', 'date_to' => '2026-12-01', 'password' => 'секрет'];
         $this->rpc('tools/call', ['name' => 'pay', 'arguments' => $args]);
         self::assertSame(['date_from' => '2026-12-01', 'date_to' => '2026-12-01'], $this->log->rows[0][3]);
+
+        $this->rpc('tools/call', ['name' => 'pay', 'arguments' => [
+            'status' => 'open', 'id' => 7, 'search' => 'Иван +84 900 vrnd_mcp_secret', 'date_from' => "2026-12-01\n",
+        ]]);
+        self::assertSame(['status' => 'open', 'id' => 7, 'search' => 'текст, знаков: 28', 'date_from' => 'текст, знаков: 11'], $this->log->rows[1][3]);
+        $this->rpc('tools/call', ['name' => 'pay', 'arguments' => ['status' => 'секрет', 'id' => ['секрет']]]);
+        self::assertStringNotContainsString('секрет', (string) json_encode($this->log->rows, JSON_UNESCAPED_UNICODE));
 
         $this->log->down = true;
         $answer = $this->rpc('tools/call', ['name' => 'pay', 'arguments' => $args]);
