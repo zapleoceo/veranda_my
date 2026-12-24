@@ -69,7 +69,7 @@ final class StaffPagesAccessTest extends TestCase
     {
         $_SESSION = ['user_permissions' => $permissions];
         $fields = ['resync' => '1', 'dateFrom' => '2030-01-01', 'dateTo' => '2030-01-02', 'status' => 'all'];
-        $request = (new ServerRequestFactory())->createServerRequest($method, '/rawdata');
+        $request = (new ServerRequestFactory())->createServerRequest($method, 'https://veranda.test/rawdata/');
         $request = $method === 'POST' ? $request->withParsedBody($fields) : $request->withQueryParams($fields);
         return (new RawdataController($service))->index($request, new Response());
     }
@@ -140,7 +140,7 @@ final class StaffPagesAccessTest extends TestCase
         $_SESSION = $permissions === null ? [] : ['user_permissions' => $permissions];
         $service = $this->createMock(KitchenOnlineService::class);
         $service->expects($saved === null ? $this->never() : $this->once())->method('setLogicalClose')->with($saved);
-        $request = (new ServerRequestFactory())->createServerRequest($method, '/kitchen_online/')
+        $request = (new ServerRequestFactory())->createServerRequest($method, 'https://veranda.test/kitchen_online/')
             ->withQueryParams(['ajax' => '1', 'action' => 'set_logclose']);
         $request->getBody()->write((string) json_encode(['use' => $saved ? 1 : 0]));
 
