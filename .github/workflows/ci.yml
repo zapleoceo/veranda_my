@@ -94,8 +94,10 @@ jobs:
       mariadb:
         image: mariadb:10.6
         env:
-          MARIADB_ROOT_PASSWORD: ci-only
+          MARIADB_RANDOM_ROOT_PASSWORD: '1'
           MARIADB_DATABASE: mcp_test
+          MARIADB_USER: mcp_ci
+          MARIADB_PASSWORD: ci-only
         ports: ['3306:3306']
         options: >-
           --health-cmd="healthcheck.sh --connect --innodb_initialized"
@@ -115,5 +117,5 @@ jobs:
           MCP_TEST_DB: '1'
           DB_HOST: 127.0.0.1
           DB_NAME: mcp_test
-          DB_USER: root
+          DB_USER: mcp_ci
           DB_PASS: ci-only

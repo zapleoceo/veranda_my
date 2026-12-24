@@ -40,9 +40,8 @@ final class McpDatabaseTest extends TestCase
     protected function setUp(): void
     {
         if (getenv('MCP_TEST_DB') !== '1') self::markTestSkipped('Нужна тестовая MariaDB.');
-        self::assertSame('mcp_test', $_ENV['DB_NAME'] ?? null, 'только тестовая база');
         $_SESSION = [];
-        $this->db = Database::getInstance();
+        $this->db = self::disposableDatabase();
         // Как на проде.
         $this->db->query("CREATE TABLE IF NOT EXISTS users (
             id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE,
@@ -53,6 +52,26 @@ final class McpDatabaseTest extends TestCase
         $this->tokens = new TokenRepository($this->db);
         $this->codes  = new OAuthRepository($this->db);
         $this->addUser('staff@example.com', '{"schedule":1}');
+    }
+
+    /**
+     * Дальше таблицы очищаются, поэтому базу создаёт и помечает сам тест. Базу
+     * с таблицей users, но без метки, он не тронет, как бы она ни называлась.
+     */
+    private static function disposableDatabase(): Database
+    {
+        if (($_ENV['DB_HOST'] ?? '') !== '127.0.0.1' || ($_ENV['DB_NAME'] ?? '') !== 'mcp_test' || ($_ENV['DB_USER'] ?? '') !== 'mcp_ci') {
+            throw new \RuntimeException('Это не одноразовая база из ci.yml.');
+        }
+        $db = Database::getInstance();
+        $has = static fn (string $table): bool => $db->query(
+            'SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?', [$table]
+        )->fetch() !== false;
+        if (!$has('mcp_disposable_test_db')) {
+            if ($has('users') || $has('mcp_tokens')) throw new \RuntimeException('В базе есть таблицы, созданные не этим тестом.');
+            $db->query('CREATE TABLE mcp_disposable_test_db (id INT)');
+        }
+        return $db;
     }
 
     protected function tearDown(): void { $_SESSION = []; }
