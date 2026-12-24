@@ -178,12 +178,25 @@ $app->group('/admin', function (RouteCollectorProxy $group) {
     $group->map(['GET', 'POST'], '/menu', [MenuController::class, 'index'])
         ->add(RequirePermission::for('admin'));
     $group->map(['GET', 'POST'], '/access', [AccessController::class, 'index']);
+    // Личные токены MCP: страница любого сотрудника, чужие видит только admin.
+    $group->map(['GET', 'POST'], '/mcp', [\App\Mcp\Http\TokenPageController::class, 'index']);
     $group->map(['GET', 'POST'], '/bloggers', [BloggersController::class, 'index']);
     $group->map(['GET', 'POST'], '/reservations', [ReservationsAdminController::class, 'index'])
         ->add(RequirePermission::for('reservations'));
     $group->map(['GET', 'POST'], '/logs', [LogsController::class, 'index'])
         ->add(RequirePermission::for('admin'));
 })->add(AuthMiddleware::class);
+
+// MCP — доступ к Веранде из Claude. /mcp проверяет личный токен сам, без сессии
+// и CSRF; права берутся из /admin/access на каждый запрос. OAuth — вход для
+// программ, куда токен вставить нельзя. Описание: src/Mcp/README.md.
+$app->map(['GET', 'POST', 'DELETE'], '/mcp', [\App\Mcp\Http\McpController::class, 'handle']);
+$app->get('/.well-known/oauth-protected-resource[/mcp]', [\App\Mcp\Http\OAuthController::class, 'resource']);
+$app->get('/.well-known/oauth-authorization-server', [\App\Mcp\Http\OAuthController::class, 'server']);
+$app->post('/mcp/oauth/register', [\App\Mcp\Http\OAuthController::class, 'register']);
+$app->post('/mcp/oauth/token', [\App\Mcp\Http\OAuthController::class, 'token']);
+$app->map(['GET', 'POST'], '/mcp/oauth/authorize', [\App\Mcp\Http\OAuthController::class, 'authorize'])
+    ->add(AuthMiddleware::class);
 
 // Phase 4: staff-facing modules (auth-protected). Patterns accept the
 // trailing slash variant ([/]) too so direct .htaccess hits delegated

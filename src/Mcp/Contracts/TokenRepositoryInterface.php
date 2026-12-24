@@ -1,0 +1,26 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Mcp\Contracts;
+
+/** Личные токены. Сам токен не хранится, только его SHA-256. */
+interface TokenRepositoryInterface
+{
+    /** Создаёт токен и возвращает его открытый вид — единственный раз. */
+    public function issue(string $email, string $name): string;
+
+    /** @return array{id:int,user_email:string}|null действующий токен */
+    public function find(string $token): ?array;
+
+    /** Отметка «последнее использование», не чаще раза в минуту. */
+    public function touch(int $id): void;
+
+    /** @return list<array{id:int,user_email:string,name:string,created_at:string,last_used_at:?string}> действующие токены */
+    public function listActive(?string $email = null): array;
+
+    /** Отзыв; с $email — только собственный токен. False — такого действующего нет. */
+    public function revoke(int $id, string $by, ?string $email = null): bool;
+
+    public function revokeAll(string $email, string $by): void;
+}

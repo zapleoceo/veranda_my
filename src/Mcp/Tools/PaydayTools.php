@@ -1,0 +1,119 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Mcp\Tools;
+
+use App\Mcp\Domain\Args;
+use App\Mcp\Domain\Tool;
+use App\Payday3\Contracts\ActualBalanceRepositoryInterface;
+use App\Payday3\Contracts\FinanceServiceInterface;
+use App\Payday3\Contracts\FinanceTransferServiceInterface;
+use App\Payday3\Contracts\GrabTopUpServiceInterface;
+use App\Payday3\Contracts\IncomeFinanceLinkRepositoryInterface;
+use App\Payday3\Contracts\MailServiceInterface;
+use App\Payday3\Contracts\OutLinkRepositoryInterface;
+use App\Payday3\Contracts\PosterBalanceServiceInterface;
+use App\Payday3\Contracts\PosterCashShiftServiceInterface;
+use App\Payday3\Contracts\PosterLookupServiceInterface;
+use App\Payday3\Contracts\PosterSuppliesServiceInterface;
+use App\Payday3\Http\Actions\InDataAction;
+use App\Payday3\Http\JsonResponder;
+use App\Payday3\Http\PageDataAssembler;
+use App\Payday3\Services\PosterCheckService;
+
+/** Payday3 — сверка денег дня. */
+final class PaydayTools extends AbstractToolset
+{
+    /** Сервис чеков без сессии сайта (см. container.php). */
+    public const CHECKS = 'mcp.checks';
+
+    public function tools(): array
+    {
+        $p = ['payday'];
+        return [
+            new Tool('payday_day', 'Payday: приход за период',
+                'Приход: платежи из банка (sepay), чеки Poster с оплатой картой (poster) и связи между ними (links). '
+                . 'rowState — состояние каждой строки сверки. Период до 31 дня. Данные из базы сайта: последняя синхронизация, не прямой запрос в Poster.',
+                $p, Args::RANGE,
+                fn (Args $a) => InDataAction::shape($this->get(PageDataAssembler::class)->assemble($a->range()))),
+
+            new Tool('payday_expenses', 'Payday: расход за период',
+                'Расход: списания из писем банка BIDV (mail), финансовые транзакции Poster (finance) и связи между ними (links). '
+                . 'is_vietnam=true — расход со счёта Vietnam Company, в итог расхода страницы не входит. income_links — банковские поступления, связанные с транзакциями Poster без чека.',
+                $p, Args::RANGE + ['include_hidden' => ['type' => 'boolean', 'description' => 'Показать и скрытые письма. По умолчанию нет.']],
+                function (Args $a): array {
+                    $range = $a->range();
+                    $hidden = $a->bool('include_hidden');
+                    return [
+                        'range'        => $range->asArray(),
+                        'mail'         => JsonResponder::shapes($this->get(MailServiceInterface::class)->fetch($range, $hidden)),
+                        'finance'      => JsonResponder::shapes($this->get(FinanceServiceInterface::class)->fetch($range)),
+                        'links'        => JsonResponder::shapes($this->get(OutLinkRepositoryInterface::class)->listInRange($range)),
+                        'income_links' => JsonResponder::shapes($this->get(IncomeFinanceLinkRepositoryInterface::class)->listInRange($range)),
+                    ];
+                }),
+
+            new Tool('payday_balances', 'Payday: остатки на счетах',
+                'Остатки: poster — сейчас в Poster, actual — последний введённый вручную факт на дату date или раньше.',
+                $p, ['date' => ['type' => 'string', 'description' => 'Дата факта, ГГГГ-ММ-ДД. По умолчанию сегодня.']],
+                function (Args $a): array {
+                    $date = $a->date('date');
+                    return [
+                        'poster' => $this->get(PosterBalanceServiceInterface::class)->snapshot(),
+                        'actual' => $this->get(ActualBalanceRepositoryInterface::class)->latestFor($date)?->toJsonShape(),
+                    ];
+                }),
+
+            new Tool('payday_transfers', 'Payday: переводы Vietnam, Tips и Grab',
+                'Карточка «Финансовые транзакции»: сколько нужно перевести на Vietnam Company и Tips (total_vnd), какие переводы уже есть в Poster (found) '
+                . 'и что с пополнением Grab. Внимание: sum_minor — сотые доли донга, делите на 100.',
+                $p, Args::RANGE,
+                function (Args $a): array {
+                    $range = $a->range();
+                    $transfers = $this->get(FinanceTransferServiceInterface::class);
+                    return [
+                        'range'   => $range->asArray(),
+                        'vietnam' => $transfers->vietnam($range),
+                        'tips'    => $transfers->tips($range),
+                        'grab'    => $this->get(GrabTopUpServiceInterface::class)->status($range),
+                    ];
+                }),
+
+            new Tool('payday_cash_shifts', 'Payday: кассовые смены',
+                'Кассовые смены Poster за период. С shift_id — операции одной смены.',
+                $p, Args::RANGE + ['shift_id' => ['type' => 'integer', 'description' => 'Номер смены из списка.']],
+                function (Args $a): array {
+                    $shifts = $this->get(PosterCashShiftServiceInterface::class);
+                    $id = $a->int('shift_id', 0);
+                    return $id > 0 ? ['transactions' => $shifts->detail((string) $id)] : ['shifts' => $shifts->list($a->range())];
+                }),
+
+            new Tool('payday_supplies', 'Payday: поставки',
+                'Поставки Poster за период и счета, с которых они оплачены.',
+                $p, Args::RANGE,
+                fn (Args $a) => $this->get(PosterSuppliesServiceInterface::class)->listWithAccounts($a->range())),
+
+            new Tool('payday_checks', 'Payday: чеки Poster',
+                'Чеки за период с позициями: открытые (status 1), закрытые (2) и удалённые (3). С transaction_id — один чек.',
+                $p, Args::RANGE + [
+                    'transaction_id' => ['type' => 'integer', 'description' => 'Номер чека; ищется внутри периода.'],
+                    'limit'          => ['type' => 'integer', 'description' => 'Сколько чеков вернуть. По умолчанию 50.'],
+                ],
+                function (Args $a): array {
+                    /** @var PosterCheckService $checks */
+                    $checks = $this->get(self::CHECKS);
+                    $id = $a->int('transaction_id', 0);
+                    return $id > 0 ? $checks->find($id, $a->range()) : ['checks' => $checks->listRecent($a->range(), $a->int('limit', 50))];
+                }),
+
+            new Tool('payday_finance_lookup', 'Payday: счета и категории',
+                'Справочники Poster: номера и названия денежных счетов и категорий финансовых транзакций.',
+                $p, [],
+                fn () => [
+                    'accounts'   => (object) $this->get(PosterLookupServiceInterface::class)->financeAccounts(),
+                    'categories' => (object) $this->get(PosterLookupServiceInterface::class)->financeCategories(),
+                ]),
+        ];
+    }
+}

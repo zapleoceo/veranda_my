@@ -108,7 +108,7 @@ final class StopListController
     }
 
     /** One log entry for the screen: no e-mails of colleagues beyond the name part. */
-    private static function row(array $r): array
+    public static function row(array $r): array
     {
         $actor = (string)$r['actor'];
         if (str_contains($actor, '@') && !str_starts_with($actor, '@')) $actor = strstr($actor, '@', true);
