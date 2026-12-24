@@ -36,10 +36,13 @@ final class PaydayTools extends AbstractToolset
                 'Приход: платежи из банка (sepay), чеки Poster с оплатой картой (poster) и связи между ними (links). '
                 . 'rowState — состояние каждой строки сверки. Период до 31 дня. Данные из базы сайта: последняя синхронизация, не прямой запрос в Poster.',
                 $p, Args::RANGE,
-                fn (Args $a) => array_diff_key(
-                    InDataAction::shape($this->get(PageDataAssembler::class)->assemble($a->range())),
-                    ['sepayHidden' => 1],
-                )),
+                function (Args $a): array {
+                    $day = InDataAction::shape($this->get(PageDataAssembler::class)->assemble($a->range()));
+                    unset($day['sepayHidden']);
+                    // В тексте перевода бывает имя гостя.
+                    $day['sepay'] = array_map(static fn (array $s): array => array_diff_key($s, ['content' => 1]), $day['sepay']);
+                    return $day;
+                }),
 
             new Tool('payday_expenses', 'Payday: расход за период',
                 'Расход: списания из писем банка BIDV (mail), финансовые транзакции Poster (finance) и связи между ними (links). '
