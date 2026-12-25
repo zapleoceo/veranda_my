@@ -49,6 +49,12 @@ final class Schema
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 PRIMARY KEY (user_id, request_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_order_reservations')} (
+                user_id INT NOT NULL,
+                request_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                guest_order_id BIGINT UNSIGNED NOT NULL UNIQUE,
+                PRIMARY KEY (user_id, request_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
             $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_oauth_codes')} (
                 code_hash CHAR(64) PRIMARY KEY,
                 client_hash CHAR(64) NOT NULL,

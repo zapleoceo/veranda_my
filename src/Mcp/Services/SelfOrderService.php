@@ -51,10 +51,15 @@ final class SelfOrderService
         $receipts = new OrderRequestRepository($this->db);
         $fingerprint = hash('sha256', json_encode([$user->id, $request, $maxTotalVnd], JSON_THROW_ON_ERROR));
         $prior = $receipts->claim($userId, $requestId, $fingerprint);
-        if ($prior !== null) return $prior;
+        if ($prior !== null) return $this->reconcile($receipts, $userId, $user, $requestId, $prior);
 
         try {
-            $order = $this->placement->place($user, $request, new \DateTimeImmutable('now', new \DateTimeZone('Asia/Ho_Chi_Minh')), $maxTotalVnd);
+            $order = $this->placement->place(
+                $user, $request, new \DateTimeImmutable('now', new \DateTimeZone('Asia/Ho_Chi_Minh')), $maxTotalVnd,
+                static function (int $id) use ($receipts, $userId, $requestId): void {
+                    $receipts->bindOrder($userId, $requestId, $id);
+                },
+            );
             $result = [
                 'request_id' => $requestId,
                 'state' => $order->state,
@@ -75,9 +80,21 @@ final class SelfOrderService
 
     public function status(Caller $caller, string $requestId): array
     {
-        [$userId] = $this->identity($caller);
+        [$userId, $user] = $this->identity($caller);
         self::validateId($requestId);
-        return (new OrderRequestRepository($this->db))->status($userId, $requestId);
+        $receipts = new OrderRequestRepository($this->db);
+        return $this->reconcile($receipts, $userId, $user, $requestId, $receipts->status($userId, $requestId));
+    }
+
+    /** Recover only the order associated before the original external call.
+     * No external write or new request key in this path. */
+    private function reconcile(OrderRequestRepository $receipts, int $userId, TelegramUser $user, string $requestId, array $result): array
+    {
+        if (($result['state'] ?? '') !== 'check_required') return $result;
+        $id = $receipts->orderId($userId, $requestId);
+        if ($id === null) return $result; // old or never-reserved request; no guessing
+        $existing = $this->placement->existingPickup($user, $id);
+        return $existing === null ? $result : ['request_id' => $requestId, 'state' => 'placed'] + $existing;
     }
 
     private static function validateId(string $id): void

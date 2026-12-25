@@ -31,6 +31,30 @@ final class OrderRequestRepository
         return self::decode($row['result_json'], $requestId);
     }
 
+    /** Persistent correlation, stored before the first Poster create.
+     * A second bind or a missing receipt fails closed. */
+    public function bindOrder(int $userId, string $requestId, int $orderId): void
+    {
+        if ($orderId <= 0) throw new ToolError('Неверный номер заказа.');
+        $writes = $this->db->query(
+            "INSERT INTO {$this->db->t('mcp_order_reservations')} (user_id, request_id, guest_order_id)
+             SELECT user_id, request_id, ? FROM {$this->table()}
+             WHERE user_id = ? AND request_id = ? AND result_json IS NULL",
+            [$orderId, $userId, $requestId]
+        )->rowCount();
+        if ($writes !== 1) throw new ToolError('Не удалось связать номер заказа с запросом.');
+    }
+
+    public function orderId(int $userId, string $requestId): ?int
+    {
+        Schema::ensure($this->db);
+        $row = $this->db->query(
+            "SELECT guest_order_id FROM {$this->db->t('mcp_order_reservations')} WHERE user_id = ? AND request_id = ?",
+            [$userId, $requestId]
+        )->fetch();
+        return is_array($row) ? (int) $row['guest_order_id'] : null;
+    }
+
     public function finish(int $userId, string $requestId, array $result): void
     {
         $this->db->query(

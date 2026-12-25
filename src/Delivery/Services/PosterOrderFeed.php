@@ -30,12 +30,25 @@ final class PosterOrderFeed implements PosterOrderFeedInterface
     public function findIncomingByMarker(string $marker): ?int
     {
         $rows = $this->poster->client()->request('incomingOrders.getIncomingOrders', [], 'GET');
-        foreach (array_reverse((array)$rows) as $r) {
-            if (is_array($r) && str_contains((string)($r['comment'] ?? ''), $marker)) {
-                return (int)($r['incoming_order_id'] ?? 0) ?: null;
-            }
+        return self::matchingIncomingId((array) $rows, $marker);
+    }
+
+    /** The service marker is the exact first line, not part of a guest comment.
+     * Prefixes such as order 12 vs 123 and ambiguous duplicate markers must
+     * never be accepted as proof of the requested order. */
+    public static function matchingIncomingId(array $rows, string $marker): ?int
+    {
+        if ($marker === '') return null;
+        $ids = [];
+        foreach ($rows as $r) {
+            if (!is_array($r)) continue;
+            $first = preg_split('/\r\n|\r|\n/', (string) ($r['comment'] ?? ''), 2)[0] ?? '';
+            if ($first !== $marker) continue;
+            $id = (int) ($r['incoming_order_id'] ?? 0);
+            if ($id <= 0) return null;
+            $ids[$id] = true;
         }
-        return null;
+        return count($ids) === 1 ? (int) array_key_first($ids) : null;
     }
 
     public function check(int $transactionId): ?array

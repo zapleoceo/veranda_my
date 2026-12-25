@@ -70,8 +70,12 @@ final class OrderPlacementService
         }
     }
 
-    public function place(TelegramUser $user, PlaceOrderRequest $req, \DateTimeImmutable $now, ?int $maxTotalVnd = null): GuestOrder
+    /** @param null|\Closure(int):void $onReserved records the caller's durable correlation before any order write to Poster */
+    public function place(TelegramUser $user, PlaceOrderRequest $req, \DateTimeImmutable $now, ?int $maxTotalVnd = null, ?\Closure $onReserved = null): GuestOrder
     {
+        if ($onReserved !== null && $req->payMethod === GuestOrder::PAY_QR) {
+            throw new OrderAppError('pay_invalid');
+        }
         $profile = $this->accounts->profile($user) ?? throw new OrderAppError('login_required', 401);
 
         if ($this->intake !== null && !$this->intake->isOpen()) {
@@ -216,6 +220,16 @@ final class OrderPlacementService
             $address?->fullText() ?? '', $travelMin, $lines, $scheduledAt, $now,
             GuestOrder::STATE_CREATING, null, $address?->point?->lat, $address?->point?->lng,
         );
+        if ($onReserved !== null) {
+            try {
+                $onReserved($id);
+            } catch (\Throwable $e) {
+                // Without a durable correlation the caller cannot safely find
+                // a possibly delivered result. Stop before writing to Poster.
+                $this->orders->markFailed($id);
+                throw new OrderAppError('receipt_unavailable', 503, $e);
+            }
+        }
         $incomingId = $this->writeToPoster($id, new IncomingOrderDraft(
             phone:            self::posterPhone($profile->phone),
             firstName:        $guestName,
@@ -237,6 +251,27 @@ final class OrderPlacementService
             $this->log('notify failed', ['order' => $id, 'err' => $e->getMessage()]);
         }
         return $order;
+    }
+
+    /**
+     * Read-only evidence for the existing pickup; never create a second order.
+     * The supplied ID must be the already reserved order for this exact guest.
+     * 'placed' proves only incoming order creation, not readiness or payment.
+     *
+     * @return ?array{order_id:int,poster_incoming_id:int,total_vnd:int,mode:string,pay:string}
+     */
+    public function existingPickup(TelegramUser $user, int $id): ?array
+    {
+        $order = $this->orders->find($id);
+        if ($order === null || $order->tgUserId !== $user->id || $order->mode !== GuestOrder::MODE_PICKUP
+            || !in_array($order->payMethod, [GuestOrder::PAY_CASH, GuestOrder::PAY_DEPOSIT], true)) return null;
+        $incoming = $order->state === GuestOrder::STATE_PLACED ? $order->incomingOrderId : null;
+        if (($incoming ?? 0) <= 0 && in_array($order->state, [GuestOrder::STATE_CREATING, GuestOrder::STATE_FAILED], true)) {
+            $incoming = $this->recover($order->id);
+        }
+        if (($incoming ?? 0) <= 0) return null;
+        return ['order_id' => $order->id, 'poster_incoming_id' => $incoming, 'total_vnd' => $order->payableVnd(),
+            'mode' => $order->mode, 'pay' => $order->payMethod];
     }
 
     /**
