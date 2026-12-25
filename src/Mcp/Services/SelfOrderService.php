@@ -83,7 +83,14 @@ final class SelfOrderService
         [$userId, $user] = $this->identity($caller);
         self::validateId($requestId);
         $receipts = new OrderRequestRepository($this->db);
-        return $this->reconcile($receipts, $userId, $user, $requestId, $receipts->status($userId, $requestId));
+        $result = $this->reconcile($receipts, $userId, $user, $requestId, $receipts->status($userId, $requestId));
+        if (($result['state'] ?? '') === 'placed' && (int) ($result['order_id'] ?? 0) > 0) {
+            try {
+                $proof = $this->placement->pickupGuestProof($user, (int) $result['order_id']);
+                if ($proof !== null) $result['guest_proof'] = $proof;
+            } catch (\Throwable) { /* Never turn a valid receipt into a failed read. */ }
+        }
+        return $result;
     }
 
     /** Recover only the order associated before the original external call.

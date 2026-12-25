@@ -275,6 +275,54 @@ final class OrderPlacementService
     }
 
     /**
+     * Read-only comparison of the expected guest card to the actual incoming
+     * order and linked check. Only the original Telegram owner may inspect.
+     * Never disclose a different guest's ID or infer payment from an order.
+     */
+    public function pickupGuestProof(TelegramUser $user, int $id): ?array
+    {
+        $order = $this->orders->find($id);
+        if ($order === null || $order->tgUserId !== $user->id || $order->mode !== GuestOrder::MODE_PICKUP
+            || $order->clientId <= 0) return null;
+        $out = ['local_guest_bound' => true, 'incoming_guest' => 'unknown', 'check_guest' => 'unknown',
+            'transaction_id' => null, 'transaction_status' => null];
+        if ($this->feed === null) return $out;
+        $incomingId = $order->incomingOrderId;
+        if (($incomingId ?? 0) <= 0 && in_array($order->state, [GuestOrder::STATE_CREATING, GuestOrder::STATE_FAILED], true)) {
+            $incomingId = $this->recover($id);
+        }
+        $txId = $order->transactionId;
+        if (($incomingId ?? 0) > 0) {
+            try {
+                $incoming = $this->feed->incomingOrder($incomingId);
+                if ($incoming !== null) {
+                    $out['incoming_guest'] = self::guestMatch($order->clientId, $incoming['client_id'] ?? null);
+                    // Poster is authoritative if it returns a linked check.
+                    $txId = $incoming['transaction_id'] ?? $txId;
+                }
+            } catch (\Throwable) { /* Receipt remains valid; this evidence is unavailable. */ }
+        }
+        if (($txId ?? 0) > 0) {
+            $out['transaction_id'] = $txId;
+            try {
+                $check = $this->feed->check($txId);
+                if ($check !== null) {
+                    $out['check_guest'] = self::guestMatch($order->clientId, $check['client_id'] ?? null);
+                    $out['transaction_status'] = $check['status'];
+                }
+            } catch (\Throwable) { /* No inferred guest or payment. */ }
+        }
+        return $out;
+    }
+
+    private static function guestMatch(int $expected, ?int $actual): string
+    {
+        if ($actual === null) return 'unknown';
+        if ($actual === 0) return 'not_linked';
+        return $actual === $expected ? 'matched' : 'different';
+    }
+
+    /**
      * The transfer for a prepaid order arrived: write it to Poster as
      * prepaid and tell everyone. Safe to call again: a failed write stays
      * «paid, not submitted» and the cron retries; a lost answer is found

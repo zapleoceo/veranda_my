@@ -35,4 +35,13 @@ final class PosterOrderFeedStatusTest extends TestCase
         self::assertNull(\App\Delivery\Services\PosterOrderFeed::matchingIncomingId($rows, $m));
         self::assertNull(\App\Delivery\Services\PosterOrderFeed::matchingIncomingId(array_slice($rows, 0, 2), $m));
     }
+    public function test_client_id_zero_and_unknown_are_not_the_same(): void
+    {
+        self::assertNull(PosterOrderFeed::clientId([]));
+        self::assertNull(PosterOrderFeed::clientId(['client_id' => null]));
+        self::assertNull(PosterOrderFeed::clientId(['client_id' => '']));
+        self::assertSame(0, PosterOrderFeed::clientId(['client_id' => '0']));
+        self::assertSame(42, PosterOrderFeed::clientId(['client_id' => '42']));
+        self::assertNull(PosterOrderFeed::clientId(['client_id' => -1]));
+    }
 }

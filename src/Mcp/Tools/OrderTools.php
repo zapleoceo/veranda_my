@@ -119,7 +119,7 @@ final class OrderTools extends AbstractToolset
                 }, ['request_id', 'items', 'pay', 'max_total_vnd'], readOnly: false),
 
             new Tool('order_pickup_status', 'Результат личного заказа',
-                'Результат собственного запроса. check_required означает, что нужно сверить заказ, а не повторять создание.',
+                'Результат собственного запроса, включая проверку привязки гостя в Poster (guest_proof; unknown — поле недоступно). check_required означает, что нужно сверить заказ, а не повторять создание.',
                 $p, ['request_id' => ['type' => 'string']],
                 fn (Args $a, Caller $caller) => $this->get(SelfOrderService::class)->status($caller, $a->string('request_id')),
                 ['request_id']),
