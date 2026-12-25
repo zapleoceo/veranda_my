@@ -126,6 +126,31 @@ final class McpEndpointTest extends TestCase
         self::assertSame([1], $this->tokens->touched);
     }
 
+    public function test_write_requires_audit_before_handler(): void
+    {
+        $counter = new class { public int $calls = 0; };
+        $set = new class($counter) implements ToolsetInterface {
+            public function __construct(private object $counter) {}
+            public function tools(): array
+            {
+                return [new Tool('write', 'Write', 'd', ['payday'], [], function () {
+                    $this->counter->calls++;
+                    return ['ok' => true];
+                }, readOnly: false)];
+            }
+        };
+        $server = new McpServer(new ToolRegistry([$set]), $this->log, new NullLogger());
+        $caller = new \App\Mcp\Domain\Caller('staff@example.com', 1, ['payday' => true], true);
+        $call = ['jsonrpc' => '2.0', 'id' => 1, 'method' => 'tools/call', 'params' => ['name' => 'write']];
+        $this->log->down = true;
+        self::assertSame(-32603, $server->handle($call, $caller)['error']['code']);
+        self::assertSame(0, $counter->calls);
+        $this->log->down = false;
+        self::assertFalse($server->handle($call, $caller)['result']['isError']);
+        self::assertSame(1, $counter->calls);
+        self::assertSame(['write:started', 'write'], array_column($this->log->rows, 2));
+    }
+
     public function test_bad_arguments_are_explained_and_internal_errors_are_hidden(): void
     {
         foreach (['2026-02-30', 'вчера', '2026-12-1', 5] as $bad) {

@@ -23,6 +23,6 @@ final class TokenAuthenticator
         $row = $this->tokens->find($m[1]);
         if ($row === null) return null;
         $this->tokens->touch($row['id']);
-        return new Caller($row['user_email'], $row['id'], UserPermissionsService::effective($row['permissions_json']));
+        return new Caller($row['user_email'], $row['id'], UserPermissionsService::effective($row['permissions_json']), (int) ($row['write_enabled'] ?? 0) === 1);
     }
 }

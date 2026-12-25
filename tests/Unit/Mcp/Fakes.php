@@ -48,6 +48,16 @@ final class FakeTokens implements TokenRepositoryInterface
         return false;
     }
     public function revokeAll(string $email, string $by): void {}
+    public function setWrite(int $id, string $email, bool $enabled): bool
+    {
+        foreach ($this->rows as $token => $row) {
+            if ($row['id'] === $id && $row['user_email'] === $email) {
+                $this->rows[$token]['write_enabled'] = $enabled;
+                return true;
+            }
+        }
+        return false;
+    }
 }
 
 final class FakeOAuth implements OAuthRepositoryInterface

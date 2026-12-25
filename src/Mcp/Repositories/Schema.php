@@ -37,6 +37,18 @@ final class Schema
                 KEY idx_mcp_calls_created (created_at),
                 KEY idx_mcp_calls_user (user_email, created_at)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_write_grants')} (
+                token_id BIGINT UNSIGNED PRIMARY KEY,
+                granted_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_order_requests')} (
+                user_id INT NOT NULL,
+                request_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+                fingerprint CHAR(64) NOT NULL,
+                result_json TEXT NULL,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, request_id)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
             $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_oauth_codes')} (
                 code_hash CHAR(64) PRIMARY KEY,
                 client_hash CHAR(64) NOT NULL,

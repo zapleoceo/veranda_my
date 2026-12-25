@@ -32,4 +32,7 @@ interface TokenRepositoryInterface
     public function revoke(int $id, string $by, ?string $email = null): bool;
 
     public function revokeAll(string $email, string $by): void;
+
+    /** Явное разрешение записи для своего подключения, не для чужого токена. */
+    public function setWrite(int $id, string $email, bool $enabled): bool;
 }

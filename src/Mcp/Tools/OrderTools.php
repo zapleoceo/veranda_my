@@ -6,6 +6,11 @@ namespace App\Mcp\Tools;
 
 use App\Mcp\Domain\Args;
 use App\Mcp\Domain\Tool;
+use App\Mcp\Domain\Caller;
+use App\Mcp\Domain\ToolError;
+use App\Mcp\Services\SelfOrderService;
+use App\Delivery\Domain\GuestOrder;
+use App\Delivery\Domain\PlaceOrderRequest;
 use App\Order\Contracts\OpenChecksProviderInterface;
 use App\Order\Contracts\PosterLocationProviderInterface;
 use App\Order\Contracts\PosterMenuProviderInterface;
@@ -52,6 +57,72 @@ final class OrderTools extends AbstractToolset
                 fn (Args $a) => ['checks' => array_map($json,
                     $this->get(OpenChecksProviderInterface::class)->fetchForTable($a->int('spot_id', 1), $a->int('table_id')))],
                 ['table_id']),
+
+            new Tool('order_pickup_create', 'Заказать самовывоз',
+                'Реальный личный заказ от имени владельца токена через Mini App → Poster. Только после явного поручения пользователя. '
+                . 'Не повторяйте вызов с новым request_id после ошибки или потери ответа; проверяйте order_pickup_status. '
+                . 'Номера блюд из order_menu; оплата наличными при получении или собственным депозитом.',
+                $p, [
+                    'request_id' => ['type' => 'string', 'description' => 'Уникальный постоянный ключ для этого поручения (8–64 символа).'],
+                    'items' => ['type' => 'array', 'items' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'product_id' => ['type' => 'integer', 'minimum' => 1],
+                            'count' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 50],
+                            'modificator_id' => ['type' => 'integer', 'minimum' => 0],
+                            'modifications' => ['type' => 'array', 'items' => [
+                                'type' => 'object',
+                                'properties' => ['id' => ['type' => 'integer', 'minimum' => 1], 'count' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 50]],
+                                'required' => ['id', 'count'], 'additionalProperties' => false,
+                            ]],
+                            'comment' => ['type' => 'string', 'maxLength' => 300],
+                        ],
+                        'required' => ['product_id', 'count'],
+                        'additionalProperties' => false,
+                    ]],
+                    'comment' => ['type' => 'string', 'maxLength' => 400],
+                    'pay' => ['type' => 'string', 'enum' => ['cash', 'wallet']],
+                    'max_total_vnd' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Максимальная согласованная сумма в донгах.'],
+                ],
+                function (Args $a, Caller $caller): array {
+                    $items = $a->list('items');
+                    foreach ($items as $row) {
+                        if (!is_array($row) || array_diff_key($row, array_flip(['product_id', 'count', 'modificator_id', 'modifications', 'comment']))
+                            || !is_int($row['product_id'] ?? null) || $row['product_id'] <= 0
+                            || !is_int($row['count'] ?? null) || $row['count'] <= 0 || $row['count'] > 50
+                            || (isset($row['modificator_id']) && (!is_int($row['modificator_id']) || $row['modificator_id'] < 0))) {
+                            throw new ToolError('Нужны корректные product_id, count и необязательный modificator_id.');
+                        }
+                        if (array_key_exists('comment', $row) && (!is_string($row['comment']) || mb_strlen($row['comment']) > 300)) {
+                            throw new ToolError('Некорректный комментарий позиции.');
+                        }
+                        $mods = $row['modifications'] ?? [];
+                        if (!is_array($mods) || !array_is_list($mods)) throw new ToolError('Некорректные добавки.');
+                        foreach ($mods as $mod) {
+                            if (!is_array($mod) || array_diff_key($mod, array_flip(['id', 'count']))
+                                || !is_int($mod['id'] ?? null) || $mod['id'] <= 0
+                                || !is_int($mod['count'] ?? null) || $mod['count'] < 1 || $mod['count'] > 50) {
+                                throw new ToolError('Некорректная добавка.');
+                            }
+                        }
+                    }
+                    $comment = $a->string('comment');
+                    if (mb_strlen($comment) > PlaceOrderRequest::MAX_COMMENT) throw new ToolError('Комментарий слишком длинный.');
+                    $request = PlaceOrderRequest::fromInput([
+                        'items' => $items, 'mode' => GuestOrder::MODE_PICKUP,
+                        'pay' => $a->oneOf('pay', ['cash', 'wallet'], ''),
+                        'comment' => $comment,
+                    ]);
+                    return $this->get(SelfOrderService::class)->place(
+                        $caller, $a->string('request_id'), $request, $a->int('max_total_vnd')
+                    );
+                }, ['request_id', 'items', 'pay', 'max_total_vnd'], readOnly: false),
+
+            new Tool('order_pickup_status', 'Результат личного заказа',
+                'Результат собственного запроса. check_required означает, что нужно сверить заказ, а не повторять создание.',
+                $p, ['request_id' => ['type' => 'string']],
+                fn (Args $a, Caller $caller) => $this->get(SelfOrderService::class)->status($caller, $a->string('request_id')),
+                ['request_id']),
         ];
     }
 

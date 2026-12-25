@@ -928,6 +928,10 @@ return [
     \App\Mcp\Contracts\TokenRepositoryInterface::class => fn($c) => new \App\Mcp\Repositories\TokenRepository($c->get(Database::class)),
     \App\Mcp\Contracts\OAuthRepositoryInterface::class => fn($c) => new \App\Mcp\Repositories\OAuthRepository($c->get(Database::class)),
     \App\Mcp\Contracts\CallLogInterface::class => fn($c) => new \App\Mcp\Repositories\CallLogRepository($c->get(Database::class)),
+    \App\Mcp\Services\SelfOrderService::class => fn($c) => new \App\Mcp\Services\SelfOrderService(
+        $c->get(Database::class),
+        $c->get(\App\Delivery\Services\OrderPlacementService::class),
+    ),
     // Новый раздел = новый класс в этом списке.
     \App\Mcp\Services\ToolRegistry::class => function ($c) {
         $services = static fn(string $id): object => $c->get($id);

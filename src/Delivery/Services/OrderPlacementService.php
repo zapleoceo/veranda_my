@@ -70,7 +70,7 @@ final class OrderPlacementService
         }
     }
 
-    public function place(TelegramUser $user, PlaceOrderRequest $req, \DateTimeImmutable $now): GuestOrder
+    public function place(TelegramUser $user, PlaceOrderRequest $req, \DateTimeImmutable $now, ?int $maxTotalVnd = null): GuestOrder
     {
         $profile = $this->accounts->profile($user) ?? throw new OrderAppError('login_required', 401);
 
@@ -142,6 +142,9 @@ final class OrderPlacementService
 
         // What the guest pays: food + delivery.
         $payable = $amount + $feeVnd;
+        if ($maxTotalVnd !== null && ($maxTotalVnd < 1 || $payable > $maxTotalVnd)) {
+            throw new OrderAppError('price_changed', 409);
+        }
 
         // Cash only below the limit; from it the order is prepaid in full.
         if ($req->payMethod === GuestOrder::PAY_CASH && $this->rules !== null && !$this->rules->cashAllowedFor($payable)) {

@@ -31,7 +31,7 @@ final class ToolCatalogTest extends TestCase
     /** @return list<string> */
     private static function names(array $rights): array
     {
-        $caller = new Caller('x@example.com', 1, UserPermissionsService::effective((string) json_encode(array_fill_keys($rights, 1))));
+        $caller = new Caller('x@example.com', 1, UserPermissionsService::effective((string) json_encode(array_fill_keys($rights, 1))), true);
         return array_map(static fn ($t) => $t->name, self::registry()->availableTo($caller));
     }
 
@@ -41,7 +41,7 @@ final class ToolCatalogTest extends TestCase
             'нет прав'   => [[], []],
             'payday'     => [['payday'], ['payday_day', 'payday_expenses', 'payday_balances', 'payday_transfers', 'payday_cash_shifts', 'payday_supplies', 'payday_checks', 'payday_finance_lookup']],
             'cashflow'   => [['cashflow'], ['cashflow_month', 'cashflow_day_revenue', 'cashflow_day_checks', 'cashflow_day_column']],
-            'neworder'   => [['neworder'], ['order_menu', 'order_locations', 'order_open_checks']],
+            'neworder'   => [['neworder'], ['order_menu', 'order_locations', 'order_open_checks', 'order_pickup_create', 'order_pickup_status']],
             'stoplist'   => [['stoplist'], ['stoplist_active', 'stoplist_history']],
             'schedule'   => [['schedule'], ['schedule_current', 'schedule_staff', 'schedule_versions']],
             'bloggers'   => [['bloggers'], ['bloggers_report']],
@@ -56,6 +56,16 @@ final class ToolCatalogTest extends TestCase
     public function test_each_right_opens_only_its_section(array $rights, array $tools): void
     {
         self::assertSame($tools, self::names($rights));
+    }
+
+    public function test_read_only_token_cannot_order(): void
+    {
+        $registry = self::registry();
+        $caller = new Caller('x@example.com', 1, ['neworder' => true]);
+        self::assertNull($registry->find('order_pickup_create', $caller));
+        self::assertNotNull($registry->find('order_pickup_status', $caller));
+        self::assertNotNull($registry->find('order_pickup_create', new Caller('x@example.com', 1, ['neworder' => true], true)));
+        self::assertNull($registry->find('order_pickup_create', new Caller('x@example.com', 1, ['schedule' => true], true)));
     }
 
     public function test_admin_does_not_get_payday_as_on_the_site(): void
@@ -102,14 +112,14 @@ final class ToolCatalogTest extends TestCase
 
     public function test_every_description_is_valid_for_clients(): void
     {
-        $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true));
+        $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(24, $tools);
+        self::assertCount(26, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);
             self::assertInstanceOf(\stdClass::class, $d->inputSchema->properties, $d->name);
-            self::assertTrue($d->annotations->readOnlyHint, 'первый этап — только чтение');
+            self::assertSame($d->name !== 'order_pickup_create', $d->annotations->readOnlyHint);
         }
     }
 
