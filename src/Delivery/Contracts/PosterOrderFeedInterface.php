@@ -9,13 +9,13 @@ namespace App\Delivery\Contracts;
  */
 interface PosterOrderFeedInterface
 {
-    /** @return ?array{status:int, transaction_id:?int} incomingOrders.getIncomingOrder */
+    /** @return ?array{status:int, transaction_id:?int, client_id?:?int} incomingOrders.getIncomingOrder */
     public function incomingOrder(int $incomingOrderId): ?array;
 
     /**
      * The check with its kitchen events (dash.getTransaction include_history).
      *
-     * @return ?array{status:int, instances: array<int, list<array{sent:?string,ready:?string,was_deleted:bool}>>}
+     * @return ?array{status:int, client_id?:?int, instances: array<int, list<array{sent:?string,ready:?string,was_deleted:bool}>>}
      */
     public function check(int $transactionId): ?array;
 

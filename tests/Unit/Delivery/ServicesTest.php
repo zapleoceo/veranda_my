@@ -333,6 +333,30 @@ final class ServicesTest extends TestCase
         self::assertSame([], $this->writer->drafts);
     }
 
+    public function test_pickup_guest_verification_distinguishes_local_binding_and_actual_check(): void
+    {
+        $this->links->link(5, 1043);
+        $feed = new FakeFeed(['status' => 1, 'transaction_id' => 123, 'client_id' => 1043],
+            ['status' => 1, 'instances' => [], 'client_id' => 0]);
+        $placement = $this->placement(null, $feed);
+        $req = PlaceOrderRequest::fromInput([
+            'mode' => 'pickup', 'pay' => 'cash', 'items' => [['product_id' => 301, 'count' => 1]],
+        ]);
+        $o = $placement->place($this->user, $req, $this->now, 95000);
+        self::assertSame(1043, $this->writer->drafts[0]->clientId);
+        $proof = $placement->pickupGuestProof($this->user, $o->id);
+        self::assertSame(['local_guest_bound' => true, 'incoming_guest' => 'matched',
+            'check_guest' => 'not_linked', 'transaction_id' => 123, 'transaction_status' => 1], $proof);
+        $feed->check['client_id'] = 1043;
+        self::assertSame('matched', $placement->pickupGuestProof($this->user, $o->id)['check_guest']);
+        $feed->check['client_id'] = 99;
+        self::assertSame('different', $placement->pickupGuestProof($this->user, $o->id)['check_guest']);
+        unset($feed->check['client_id']);
+        self::assertSame('unknown', $placement->pickupGuestProof($this->user, $o->id)['check_guest']);
+        self::assertNull($placement->pickupGuestProof(new TelegramUser(6, 'other'), $o->id));
+        self::assertCount(1, $this->writer->drafts);
+    }
+
     public function test_checkout_requires_login(): void
     {
         $this->expectExceptionMessage('login_required');

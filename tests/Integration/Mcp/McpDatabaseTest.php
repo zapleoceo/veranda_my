@@ -271,7 +271,9 @@ final class McpDatabaseTest extends TestCase
             $status = $service->status($caller, 'recover-001');
             self::assertSame('placed', $status['state']);
             self::assertSame(531, $status['poster_incoming_id']);
-            self::assertSame($status, $service->place($caller, 'recover-001', $req, 95000));
+            $receiptOnly = $status;
+            unset($receiptOnly['guest_proof']);
+            self::assertSame($receiptOnly, $service->place($caller, 'recover-001', $req, 95000));
             self::assertCount(1, $writer->drafts);
 
             $this->addUser('other@example.com', '{"neworder":1}');

@@ -24,7 +24,7 @@ final class PosterOrderFeed implements PosterOrderFeedInterface
         $row = is_array($resp) && isset($resp[0]) && is_array($resp[0]) ? $resp[0] : $resp;
         if (!is_array($row) || (int)($row['incoming_order_id'] ?? 0) !== $incomingOrderId) return null;
         $tx = (int)($row['transaction_id'] ?? 0);
-        return ['status' => (int)($row['status'] ?? 0), 'transaction_id' => $tx > 0 ? $tx : null];
+        return ['status' => (int)($row['status'] ?? 0), 'transaction_id' => $tx > 0 ? $tx : null, 'client_id' => self::clientId($row)];
     }
 
     public function findIncomingByMarker(string $marker): ?int
@@ -71,8 +71,17 @@ final class PosterOrderFeed implements PosterOrderFeedInterface
         }
         return [
             'status'    => self::status($tx),
+            'client_id' => self::clientId($tx),
             'instances' => KitchenHistory::liveInstances((array)($tx['history'] ?? []), $qty),
         ];
+    }
+
+    /** Missing is unknown, explicit 0 is not linked; never confuse them. */
+    public static function clientId(array $row): ?int
+    {
+        $value = $row['client_id'] ?? null;
+        if (!is_int($value) && !(is_string($value) && ctype_digit($value))) return null;
+        return (int) $value >= 0 ? (int) $value : null;
     }
 
     /**
