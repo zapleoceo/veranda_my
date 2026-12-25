@@ -22,4 +22,17 @@ final class PosterOrderFeedStatusTest extends TestCase
         $this->assertSame(1, PosterOrderFeed::status(['status' => '1', 'sum' => '0']), 'open empty check is just open');
         $this->assertSame(3, PosterOrderFeed::status(['status' => '3', 'sum' => '6000000']));
     }
+    public function test_order_recovery_needs_exact_first_line_and_unique_id(): void
+    {
+        $m = 'TELEGRAM MINI APP · заказ №12';
+        $rows = [
+            ['incoming_order_id' => 8, 'comment' => $m . "3\ntext"],
+            ['incoming_order_id' => 9, 'comment' => "other\n" . $m],
+            ['incoming_order_id' => 10, 'comment' => $m . "\r\ntext"],
+        ];
+        self::assertSame(10, \App\Delivery\Services\PosterOrderFeed::matchingIncomingId($rows, $m));
+        $rows[] = ['incoming_order_id' => 11, 'comment' => $m . "\ntext"];
+        self::assertNull(\App\Delivery\Services\PosterOrderFeed::matchingIncomingId($rows, $m));
+        self::assertNull(\App\Delivery\Services\PosterOrderFeed::matchingIncomingId(array_slice($rows, 0, 2), $m));
+    }
 }

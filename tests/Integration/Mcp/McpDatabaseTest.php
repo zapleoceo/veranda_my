@@ -5,6 +5,30 @@ declare(strict_types=1);
 namespace Tests\Integration\Mcp;
 
 use App\Infrastructure\Database;
+use App\Delivery\Domain\PlaceOrderRequest;
+use App\Delivery\Infrastructure\InitDataValidator;
+use App\Delivery\Infrastructure\OrderAppConfig;
+use App\Delivery\Services\GuestAccountService;
+use App\Delivery\Services\GuestMenuService;
+use App\Delivery\Services\OrderPlacementService;
+use App\Delivery\Services\StageNotifier;
+use App\Mcp\Services\SelfOrderService;
+use App\OnlineOrder\Contracts\GeocoderInterface;
+use App\OnlineOrder\Contracts\DeliveryQuoteProviderInterface;
+use App\OnlineOrder\Domain\DeliveryQuote;
+use App\OnlineOrder\Domain\GeoPoint;
+use App\OnlineOrder\Infrastructure\OnlineOrderConfig;
+use App\OnlineOrder\Services\DeliveryQuoteService;
+use App\Order\Services\CartPricer;
+use Tests\Unit\Delivery\Support\Fakes;
+use Tests\Unit\Delivery\Support\FakeDirectory;
+use Tests\Unit\Delivery\Support\FakeLinks;
+use Tests\Unit\Delivery\Support\FakeMenu;
+use Tests\Unit\Delivery\Support\FakeStats;
+use Tests\Unit\Delivery\Support\FakeWriter;
+use Tests\Unit\Delivery\Support\FakeOrders;
+use Tests\Unit\Delivery\Support\FakeNotifier;
+use Tests\Unit\Delivery\Support\FakeFeed;
 use App\Mcp\Contracts\ToolsetInterface;
 use App\Mcp\Domain\Tool;
 use App\Mcp\Http\McpController;
@@ -21,6 +45,8 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Log\NullLogger;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
+
+require_once dirname(__DIR__, 2) . '/Unit/Delivery/Support/Fakes.php';
 
 /**
  * Настоящая MariaDB. Запускается только с MCP_TEST_DB=1 на пустой тестовой
@@ -44,10 +70,11 @@ final class McpDatabaseTest extends TestCase
         // Как на проде.
         $this->db->query("CREATE TABLE IF NOT EXISTS users (
             id INT NOT NULL AUTO_INCREMENT PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE,
-            permissions_json TEXT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1
+            permissions_json TEXT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1,
+            name VARCHAR(100) NULL, telegram_username VARCHAR(100) NULL, telegram_user_id BIGINT NULL UNIQUE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
         Schema::ensure($this->db);
-        foreach (['users', 'mcp_tokens', 'mcp_calls', 'mcp_oauth_codes', 'mcp_order_requests', 'mcp_write_grants'] as $t) $this->db->query("DELETE FROM {$t}");
+        foreach (['users', 'mcp_tokens', 'mcp_calls', 'mcp_oauth_codes', 'mcp_order_requests', 'mcp_order_reservations', 'mcp_write_grants'] as $t) $this->db->query("DELETE FROM {$t}");
         $this->tokens = new TokenRepository($this->db);
         $this->codes  = new OAuthRepository($this->db);
         $this->addUser('staff@example.com', '{"schedule":1}');
@@ -166,6 +193,103 @@ final class McpDatabaseTest extends TestCase
             self::fail('different payload accepted');
         } catch (\App\Mcp\Domain\ToolError) {
             self::assertSame($result, $repo->status(1, $id));
+        }
+    }
+
+    public function test_order_correlation_is_immutable_and_owner_scoped(): void
+    {
+        $repo = new \App\Mcp\Repositories\OrderRequestRepository($this->db);
+        $hash = hash('sha256', 'same cart');
+        self::assertNull($repo->claim(1, 'receipt-001', $hash));
+        $repo->bindOrder(1, 'receipt-001', 111);
+        self::assertSame(111, $repo->orderId(1, 'receipt-001'));
+        self::assertNull($repo->orderId(2, 'receipt-001'));
+        self::assertSame('check_required', $repo->claim(1, 'receipt-001', $hash)['state']);
+        self::assertNull($repo->claim(1, 'receipt-002', $hash)); // separate explicit order
+        $repo->bindOrder(1, 'receipt-002', 222);
+        self::assertSame(222, $repo->orderId(1, 'receipt-002'));
+        try {
+            $repo->bindOrder(1, 'receipt-001', 333);
+            self::fail('correlation replaced');
+        } catch (\PDOException) {}
+        self::assertSame(111, $repo->orderId(1, 'receipt-001'));
+        try {
+            $repo->bindOrder(2, 'receipt-001', 444);
+            self::fail('foreign or nonexistent receipt bound');
+        } catch (\App\Mcp\Domain\ToolError) {}
+    }
+
+    public function test_pickup_status_and_same_command_recover_after_mocked_crash(): void
+    {
+        $saved = [];
+        foreach (['TMA_PICKUP' => 'true', 'TMA_CASH' => 'true', 'ONLINEORDER_MIN_ORDER_VND' => '0'] as $key => $value) {
+            $saved[$key] = $_ENV[$key] ?? null;
+            $_ENV[$key] = $value;
+        }
+        try {
+            $this->addUser('buyer@example.com', '{"neworder":1}');
+            $this->db->query("UPDATE users SET name = 'Synthetic Buyer', telegram_user_id = 5 WHERE email = 'buyer@example.com'");
+            $token = (string) $this->tokens->issue('buyer@example.com', 'test');
+            $this->tokens->setWrite($this->tokens->find($token)['id'], 'buyer@example.com', true);
+            $caller = (new TokenAuthenticator($this->tokens))->authenticate('Bearer ' . $token);
+            self::assertNotNull($caller);
+
+            $links = new FakeLinks();
+            $links->link(5, 1043);
+            $dir = new FakeDirectory();
+            $dir->clients[1043] = Fakes::posterClient(1043);
+            $orders = new FakeOrders();
+            $writer = new FakeWriter();
+            $feed = new FakeFeed();
+            $shop = new OnlineOrderConfig();
+            $geo = new class implements GeocoderInterface {
+                public function geocode(string $address): ?GeoPoint { return null; }
+                public function reverse(GeoPoint $point): ?string { return null; }
+            };
+            $provider = new class implements DeliveryQuoteProviderInterface {
+                public function name(): string { return 'mock'; }
+                public function quote(GeoPoint $from, GeoPoint $to): DeliveryQuote { throw new \LogicException('pickup has no quote'); }
+            };
+            $placement = new OrderPlacementService(
+                new GuestAccountService($dir, $links, new InitDataValidator('123:unit')),
+                new GuestMenuService(new FakeMenu(Fakes::menu()), new FakeStats(), 15),
+                new CartPricer(), new DeliveryQuoteService($shop, $geo, $provider),
+                $writer, $orders, new StageNotifier($orders, new FakeNotifier()), new OrderAppConfig($shop), $feed,
+            );
+            $service = new SelfOrderService($this->db, $placement);
+            $req = PlaceOrderRequest::fromInput(['items' => [['product_id' => 301, 'count' => 1]], 'mode' => 'pickup', 'pay' => 'cash']);
+            $orders->failMarkPlaced = true;
+            try {
+                $service->place($caller, 'recover-001', $req, 95000);
+                self::fail('mock crash expected');
+            } catch (\RuntimeException $e) {
+                self::assertSame('mock crash after Poster success', $e->getMessage());
+            }
+            self::assertCount(1, $writer->drafts);
+            self::assertSame('check_required', $service->status($caller, 'recover-001')['state']);
+            $feed->foundByMarker = 531;
+            $status = $service->status($caller, 'recover-001');
+            self::assertSame('placed', $status['state']);
+            self::assertSame(531, $status['poster_incoming_id']);
+            self::assertSame($status, $service->place($caller, 'recover-001', $req, 95000));
+            self::assertCount(1, $writer->drafts);
+
+            $this->addUser('other@example.com', '{"neworder":1}');
+            $this->db->query("UPDATE users SET telegram_user_id = 6 WHERE email = 'other@example.com'");
+            $other = (new TokenAuthenticator($this->tokens))->authenticate('Bearer ' . $this->tokens->issue('other@example.com', 'test'));
+            self::assertSame('not_found', $service->status($other, 'recover-001')['state']);
+
+            // A second deliberate, identical order is not suppressed by cart contents.
+            $orders->failMarkPlaced = false;
+            $second = $service->place($caller, 'recover-002', $req, 95000);
+            self::assertSame('placed', $second['state']);
+            self::assertNotSame($status['order_id'], $second['order_id']);
+            self::assertSame(532, $second['poster_incoming_id']);
+            self::assertCount(2, $writer->drafts);
+        } finally {
+            foreach ($saved as $key => $value) {
+                if ($value === null) unset($_ENV[$key]); else $_ENV[$key] = $value;
+            }
         }
     }
 

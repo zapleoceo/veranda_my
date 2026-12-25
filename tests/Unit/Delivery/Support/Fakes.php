@@ -160,8 +160,10 @@ final class FakeOrders implements GuestOrderRepositoryInterface
     {
         return array_values(array_filter($this->rows, fn(GuestOrder $o) => $o->isReadyToSubmit()));
     }
+    public bool $failMarkPlaced = false;
     public function markPlaced(int $id, int $incomingOrderId): void
     {
+        if ($this->failMarkPlaced) throw new \RuntimeException('mock crash after Poster success');
         if (!in_array($this->rows[$id]->state, [GuestOrder::STATE_CREATING, GuestOrder::STATE_AWAITING, GuestOrder::STATE_EXPIRED], true)) return;
         $this->replace($id, state: GuestOrder::STATE_PLACED, incoming: $incomingOrderId);
     }

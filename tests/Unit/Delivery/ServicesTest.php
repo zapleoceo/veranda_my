@@ -93,7 +93,7 @@ final class ServicesTest extends TestCase
 
     public ?\App\Delivery\Infrastructure\DeliveryRules $rules = null;
 
-    private function placement(?DeliveryQuote $quote = null): OrderPlacementService
+    private function placement(?DeliveryQuote $quote = null, ?FakeFeed $feed = null): OrderPlacementService
     {
         $shop = new OnlineOrderConfig();
         $geo = new class($this) implements GeocoderInterface {
@@ -109,7 +109,7 @@ final class ServicesTest extends TestCase
         return new OrderPlacementService(
             $this->accounts(), $this->menuService(), new CartPricer(), new DeliveryQuoteService($shop, $geo, $provider, $this->rules),
             $this->writer, $this->orders, new StageNotifier($this->orders, $this->bot), new OrderAppConfig($shop, $this->rules),
-            null, null, $this->rules,
+            $feed, null, $this->rules,
         );
     }
 
@@ -280,6 +280,57 @@ final class ServicesTest extends TestCase
         self::assertSame(GuestOrder::MODE_PICKUP, $order->mode);
         self::assertSame(2, $this->writer->drafts[0]->serviceMode);
         self::assertStringContainsString('тест', $this->writer->drafts[0]->comment);
+    }
+
+    public function test_recover_existing_pickup_after_poster_success_before_local_status(): void
+    {
+        $this->links->link(5, 1043);
+        $req = PlaceOrderRequest::fromInput([
+            'mode' => 'pickup', 'pay' => 'cash', 'items' => [['product_id' => 301, 'count' => 2]],
+            'comment' => 'synthetic',
+        ]);
+        $feed = new FakeFeed();
+        $placement = $this->placement(null, $feed);
+        $reserved = null;
+        $this->orders->failMarkPlaced = true;
+        try {
+            $placement->place($this->user, $req, $this->now, 190000, function (int $id) use (&$reserved): void {
+                self::assertSame([], $this->writer->drafts, 'correlation precedes Poster');
+                $reserved = $id;
+            });
+            self::fail('mock crash');
+        } catch (\RuntimeException $e) {
+            self::assertSame('mock crash after Poster success', $e->getMessage());
+        }
+        self::assertNotNull($reserved);
+        self::assertCount(1, $this->writer->drafts);
+        self::assertNull($placement->existingPickup($this->user, $reserved));
+        $feed->foundByMarker = 531;
+        self::assertNull($placement->existingPickup(new TelegramUser(6, 'other'), $reserved));
+        $proof = $placement->existingPickup($this->user, $reserved);
+        self::assertSame(531, $proof['poster_incoming_id']);
+        self::assertSame($reserved, $proof['order_id']);
+        self::assertSame('pickup', $proof['mode']);
+        self::assertSame('cash', $proof['pay']);
+        self::assertSame(GuestOrder::STATE_CREATING, $this->orders->find($reserved)->state);
+        self::assertCount(1, $this->writer->drafts, 'read-only recovery never creates a duplicate');
+    }
+
+    public function test_correlation_failure_does_not_create_order_in_poster(): void
+    {
+        $this->links->link(5, 1043);
+        $req = PlaceOrderRequest::fromInput([
+            'mode' => 'pickup', 'pay' => 'cash', 'items' => [['product_id' => 301, 'count' => 2]],
+        ]);
+        try {
+            $this->placement()->place($this->user, $req, $this->now, 190000, static function (): void {
+                throw new \RuntimeException('receipt unavailable');
+            });
+            self::fail('accepted without receipt');
+        } catch (OrderAppError $e) {
+            self::assertSame('receipt_unavailable', $e->errorCode);
+        }
+        self::assertSame([], $this->writer->drafts);
     }
 
     public function test_checkout_requires_login(): void
