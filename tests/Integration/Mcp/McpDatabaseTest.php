@@ -174,6 +174,32 @@ final class McpDatabaseTest extends TestCase
         self::assertFalse((new TokenAuthenticator($this->tokens))->authenticate('Bearer ' . $token)->writeEnabled);
     }
 
+    public function test_staff_order_context_rechecks_live_permission_and_write_grant(): void
+    {
+        $this->addUser('orders@example.com', '{"neworder":1}');
+        $token = (string)$this->tokens->issue('orders@example.com', 'manager');
+        $auth = new TokenAuthenticator($this->tokens);
+        $row = $this->tokens->find($token);
+        self::assertTrue($this->tokens->setWrite($row['id'],'orders@example.com',true));
+        $caller = $auth->authenticate('Bearer ' . $token);
+        $context = new \App\Mcp\Services\StaffOrderContext($this->db);
+        $user = $context->userId($caller, true);
+        self::assertGreaterThan(0,$user);
+        self::assertNull($context->claim($user,'staff-key-0001',hash('sha256','cart')));
+        self::assertSame('check_required',$context->status($user,'staff-key-0001')['state']);
+        $context->finish($user,'staff-key-0001',['state'=>'accepted']);
+        self::assertSame('accepted',$context->status($user,'staff-key-0001')['state']);
+        self::assertTrue($this->tokens->setWrite($row['id'],'orders@example.com',false));
+        try {
+            $context->userId($caller,true);
+            self::fail('revoked write grant accepted');
+        } catch (\App\Mcp\Domain\ToolError) {}
+        self::assertSame($user,$context->userId($caller,false));
+        $this->db->query("UPDATE users SET permissions_json = '{}' WHERE id = ?",[$user]);
+        $this->expectException(\App\Mcp\Domain\ToolError::class);
+        $context->userId($caller,false);
+    }
+
     public function test_order_request_never_replays_and_is_owner_scoped(): void
     {
         $repo = new \App\Mcp\Repositories\OrderRequestRepository($this->db);

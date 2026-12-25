@@ -62,6 +62,16 @@ final class Args
         return $n;
     }
 
+    public function nonNegativeInt(string $key): int
+    {
+        $v = $this->values[$key] ?? null;
+        $n = filter_var($v, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]);
+        if ($v === null || $v === '' || is_bool($v) || $n === false) {
+            throw new ToolError("{$key}: required non-negative integer.");
+        }
+        return $n;
+    }
+
     public function string(string $key, string $default = ''): string
     {
         $v = $this->values[$key] ?? $default;

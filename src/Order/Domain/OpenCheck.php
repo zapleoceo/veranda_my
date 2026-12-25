@@ -16,6 +16,7 @@ final class OpenCheck
         public readonly int    $sumVnd,
         public readonly string $openedAt,
         public readonly array  $itemSummary,
+        public readonly ?int   $clientId = null,
     ) {}
 
     public function toJson(): array

@@ -16,7 +16,7 @@ interface OrdersServiceInterface
      * @throws \RuntimeException on transport / Poster error
      * @throws \InvalidArgumentException on validation
      */
-    public function createOrder(int $spotId, int $tableId, string $comment, array $lines): array;
+    public function createOrder(int $spotId, int $tableId, string $comment, array $lines, ?int $clientId = null): array;
 
     /**
      * Append cart lines to an existing transaction via

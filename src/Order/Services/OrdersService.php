@@ -62,7 +62,7 @@ final class OrdersService implements OrdersServiceInterface
         $this->defaultTabletId = is_numeric($envTablet) ? max(1, (int)$envTablet) : 1;
     }
 
-    public function createOrder(int $spotId, int $tableId, string $comment, array $lines): array
+    public function createOrder(int $spotId, int $tableId, string $comment, array $lines, ?int $clientId = null): array
     {
         if ($this->token === '') {
             throw new \RuntimeException('POSTER_API_TOKEN is not configured');
@@ -84,8 +84,12 @@ final class OrdersService implements OrdersServiceInterface
         if ($comment !== '') $payload['comment'] = $comment;
         // Poster expects an explicit client object; the generic walk-in
         // client (id 71 in RestPublica) is the operator-side fallback.
-        if ($this->clientId > 0) {
-            $payload['client'] = ['id' => $this->clientId];
+        $selectedClient = $clientId ?? $this->clientId;
+        if ($clientId !== null && $clientId <= 0) {
+            throw new \InvalidArgumentException('client_id required');
+        }
+        if ($selectedClient > 0) {
+            $payload['client'] = ['id' => $selectedClient];
         }
 
         $url = 'https://joinposter.com/api/orders?token=' . rawurlencode($this->token);

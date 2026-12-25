@@ -9,9 +9,9 @@ use App\Mcp\Domain\Tool;
 use App\Mcp\Domain\Caller;
 use App\Mcp\Domain\ToolError;
 use App\Mcp\Services\SelfOrderService;
+use App\Mcp\Services\StaffOrderService;
 use App\Delivery\Domain\GuestOrder;
 use App\Delivery\Domain\PlaceOrderRequest;
-use App\Order\Contracts\OpenChecksProviderInterface;
 use App\Order\Contracts\PosterLocationProviderInterface;
 use App\Order\Contracts\PosterMenuProviderInterface;
 
@@ -22,6 +22,24 @@ final class OrderTools extends AbstractToolset
     {
         $p    = ['neworder'];
         $json = static fn (object $o): array => $o->toJson();
+        $staffFields = [
+            'request_id' => ['type'=>'string','description'=>'Stable unique key, reuse on uncertain result.','minLength'=>8,'maxLength'=>64],
+            'spot_id' => ['type'=>'integer','minimum'=>1],
+            'table_id' => ['type'=>'integer','minimum'=>1],
+            'client_id' => ['type'=>'integer','minimum'=>0,'description'=>'Exact guest ID; zero is permitted only for an existing explicitly unbound check.'],
+            'items' => ['type'=>'array','minItems'=>1,'maxItems'=>20,'items'=>[
+                'type'=>'object','properties'=>[
+                    'product_id'=>['type'=>'integer','minimum'=>1],
+                    'count'=>['type'=>'integer','minimum'=>1,'maximum'=>50],
+                    'modificator_id'=>['type'=>'integer','minimum'=>0],
+                    'modifications'=>['type'=>'array','items'=>['type'=>'object','properties'=>['id'=>['type'=>'integer','minimum'=>1],'count'=>['type'=>'integer','minimum'=>1,'maximum'=>50]],'required'=>['id','count'],'additionalProperties'=>false]],
+                    'comment'=>['type'=>'string','maxLength'=>300],
+                ],'required'=>['product_id','count'],'additionalProperties'=>false,
+            ]],
+            'comment'=>['type'=>'string','maxLength'=>300],
+            'max_total_vnd'=>['type'=>'integer','minimum'=>1,'description'=>'Maximum authorized menu price before discounts, VND.'],
+        ];
+        $staffRequired = ['request_id','spot_id','table_id','client_id','items','max_total_vnd'];
         return [
             new Tool('order_menu', 'Меню Poster',
                 'Действующее меню из Poster: блюда, цены, модификаторы и категории.',
@@ -54,8 +72,8 @@ final class OrderTools extends AbstractToolset
                     'spot_id'  => ['type' => 'integer', 'description' => 'Номер заведения. По умолчанию 1.'],
                     'table_id' => ['type' => 'integer', 'description' => 'Номер стола.'],
                 ],
-                fn (Args $a) => ['checks' => array_map($json,
-                    $this->get(OpenChecksProviderInterface::class)->fetchForTable($a->int('spot_id', 1), $a->int('table_id')))],
+                fn (Args $a, Caller $caller) => $this->get(StaffOrderService::class)->openChecks(
+                    $caller, $a->int('spot_id', 1), $a->int('table_id')),
                 ['table_id']),
 
             new Tool('order_pickup_create', 'Заказать самовывоз',
@@ -123,6 +141,21 @@ final class OrderTools extends AbstractToolset
                 $p, ['request_id' => ['type' => 'string']],
                 fn (Args $a, Caller $caller) => $this->get(SelfOrderService::class)->status($caller, $a->string('request_id')),
                 ['request_id']),
+
+            new Tool('order_guest_lookup', 'Guest lookup', 'Find matching guest names and IDs. Results are bounded; never select an ambiguous guest.', $p,
+                ['name'=>['type'=>'string','minLength'=>3,'maxLength'=>120]],
+                fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->lookup($c, $a->string('name')), ['name']),
+            new Tool('order_staff_create', 'Create table order', 'Create a real dine-in order for an exact table and existing guest via neworder. Only after the user requests the order; never repeat with a new key after uncertainty. Does not pay or charge deposit.', $p,
+                array_replace($staffFields, ['client_id'=>['type'=>'integer','minimum'=>1,'description'=>'Exact existing guest ID from order_guest_lookup.']]),
+                fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->create($c,$a->string('request_id'),$a->int('spot_id'),$a->int('table_id'),$a->int('client_id'),$a->list('items'),$a->string('comment'),$a->int('max_total_vnd')),
+                $staffRequired, readOnly:false),
+            new Tool('order_staff_append', 'Append to existing check', 'Add dishes to an exact open check for the specified table and guest. Read order_open_checks first; no other check or new order. Does not change payment or deposit.', $p,
+                $staffFields + ['transaction_id'=>['type'=>'integer','minimum'=>1]],
+                fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->append($c,$a->string('request_id'),$a->int('spot_id'),$a->int('table_id'),$a->int('transaction_id'),$a->nonNegativeInt('client_id'),$a->list('items'),$a->string('comment'),$a->int('max_total_vnd')),
+                [...$staffRequired,'transaction_id'], readOnly:false),
+            new Tool('order_staff_status', 'Table order status', 'Read own existing request receipt without writing to Poster. check_required means reconcile, never retry with a new key.', $p,
+                ['request_id'=>['type'=>'string']],
+                fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->status($c,$a->string('request_id')), ['request_id']),
         ];
     }
 

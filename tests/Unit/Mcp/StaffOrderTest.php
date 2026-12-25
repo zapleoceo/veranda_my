@@ -1,0 +1,174 @@
+<?php
+declare(strict_types=1);
+
+namespace Tests\Unit\Mcp;
+
+use App\Classes\PosterAPI;
+use App\Delivery\Contracts\GuestDirectoryInterface;
+use App\Delivery\Contracts\PosterOrderFeedInterface;
+use App\Delivery\Domain\GuestProfile;
+use App\Mcp\Contracts\StaffOrderContextInterface;
+use App\Mcp\Domain\Caller;
+use App\Mcp\Domain\ToolError;
+use App\Mcp\Services\StaffOrderService;
+use App\Order\Contracts\OpenChecksProviderInterface;
+use App\Order\Contracts\OrdersServiceInterface;
+use App\Order\Contracts\PosterLocationProviderInterface;
+use App\Order\Contracts\PosterMenuProviderInterface;
+use App\Order\Domain\Hall;
+use App\Order\Domain\MenuItem;
+use App\Order\Domain\OpenCheck;
+use App\Order\Domain\Spot;
+use App\Order\Domain\TableDef;
+use App\Payday3\Contracts\NamedLockInterface;
+use App\Payday3\Contracts\PosterApiProviderInterface;
+use PHPUnit\Framework\TestCase;
+
+final class StaffOrderTest extends TestCase
+{
+    private const ITEMS = [['product_id'=>10,'count'=>2]];
+    private const TX = ['transaction_id'=>40,'spot_id'=>1,'table_id'=>17,'client_id'=>9,'status'=>1,'comment'=>'old note'];
+    private Caller $caller;
+    private OrdersServiceInterface $orders;
+    private PosterAPI $api;
+    private PosterOrderFeedInterface $feed;
+    private OpenChecksProviderInterface $checks;
+    private GuestDirectoryInterface $guests;
+    private StaffOrderService $service;
+
+    protected function setUp(): void
+    {
+        $this->caller = new Caller('staff@example.test', 3, ['neworder'=>true], true);
+        $context = new class implements StaffOrderContextInterface {
+            private array $rows = [];
+            public function userId(Caller $caller, bool $write): int {
+                if (!$caller->canAny('neworder') || ($write && !$caller->writeEnabled)) throw new ToolError('denied');
+                return $caller->tokenId;
+            }
+            public function claim(int $u, string $key, string $fingerprint): ?array {
+                if (isset($this->rows[$u][$key])) {
+                    if ($this->rows[$u][$key]['hash'] !== $fingerprint) throw new ToolError('key conflict');
+                    return $this->status($u,$key);
+                }
+                $this->rows[$u][$key] = ['hash'=>$fingerprint,'result'=>['state'=>'check_required']];
+                return null;
+            }
+            public function finish(int $u, string $key, array $result): void { $this->rows[$u][$key]['result']=$result; }
+            public function status(int $u, string $key): array { return $this->rows[$u][$key]['result'] ?? ['state'=>'not_found']; }
+        };
+        $this->orders = $this->createMock(OrdersServiceInterface::class);
+        $this->feed = $this->createMock(PosterOrderFeedInterface::class);
+        $this->checks = $this->createMock(OpenChecksProviderInterface::class);
+        $this->guests = $this->createMock(GuestDirectoryInterface::class);
+        $locations = $this->createStub(PosterLocationProviderInterface::class);
+        $locations->method('fetchAll')->willReturn(['spots'=>[new Spot(1,'Main',3)],
+            'halls'=>[new Hall(2,1,'Hall',1)],'tables'=>[new TableDef(17,2,'17',1)]]);
+        $menu = $this->createStub(PosterMenuProviderInterface::class);
+        $menu->method('fetchActiveProducts')->willReturn([new MenuItem(10,1,'Water',15000,false,'',[],[],0)]);
+        $this->api = $this->createMock(PosterAPI::class);
+        $provider = $this->createStub(PosterApiProviderInterface::class);
+        $provider->method('client')->willReturn($this->api);
+        $lock = $this->createStub(NamedLockInterface::class);
+        $lock->method('synchronized')->willReturnCallback(static fn(string $name,int $seconds,callable $fn)=>$fn());
+        $this->service = new StaffOrderService($context,$this->orders,$this->checks,$locations,$menu,$this->guests,$this->feed,$provider,$lock);
+    }
+
+    public function test_create_targets_explicit_guest_and_replay_never_creates_twice(): void
+    {
+        $this->guests->expects(self::once())->method('get')->with(9)->willReturn(GuestProfile::fromPoster(['client_id'=>9,'lastname'=>'Guest']));
+        $this->orders->expects(self::once())->method('createOrder')->with(1,17,self::callback(static fn($s)=>str_starts_with($s,'MCP neworder ') && str_ends_with($s,"\nhello")),self::callback(static fn($l)=>count($l)===1 && $l[0]->count===2.0),9)->willReturn(['order_id'=>80]);
+        $this->feed->method('incomingOrder')->with(80)->willReturn(['status'=>1,'transaction_id'=>40,'client_id'=>9]);
+        $this->api->method('request')->willReturn(self::TX);
+        $a=$this->service->create($this->caller,'request-0001',1,17,9,self::ITEMS,'hello',30000);
+        self::assertSame('verified',$a['state']);
+        self::assertSame(80,$a['poster_incoming_id']);
+        self::assertSame('verified',$this->service->create($this->caller,'request-0001',1,17,9,self::ITEMS,'hello',30000)['state']);
+        self::assertSame('not_found',$this->service->status(new Caller('other@example.test',4,['neworder'=>true]),'request-0001')['state']);
+        $this->expectException(ToolError::class);
+        $this->service->create($this->caller,'request-0001',1,17,9,self::ITEMS,'different',30000);
+    }
+
+    public function test_append_checks_guest_table_open_state_and_delta(): void
+    {
+        $reads=0;
+        $this->api->method('request')->willReturnCallback(static function($method) use (&$reads) {
+            if ($method==='dash.getTransaction') return self::TX;
+            if ($method==='dash.getTransactionProducts') return [['product_id'=>10,'num'=>++$reads===1 ? 1 : 3]];
+            throw new \LogicException($method);
+        });
+        $this->orders->expects(self::never())->method('createOrder');
+        $this->orders->expects(self::once())->method('appendToTransaction')->with(1,3,40,"old note\nnew note",self::callback(static fn($l)=>$l[0]->productId===10))->willReturn(['added'=>1]);
+        $result=$this->service->append($this->caller,'request-0002',1,17,40,9,self::ITEMS,'new note',30000);
+        self::assertSame('verified',$result['state']);
+        self::assertSame('verified',$this->service->append($this->caller,'request-0002',1,17,40,9,self::ITEMS,'new note',30000)['state']);
+    }
+
+    public function test_wrong_guest_or_closed_check_is_rejected_without_write(): void
+    {
+        $this->orders->expects(self::never())->method('appendToTransaction');
+        $this->api->method('request')->willReturnOnConsecutiveCalls(self::TX,array_replace(self::TX,['status'=>2]));
+        self::assertSame('rejected',$this->service->append($this->caller,'request-0003',1,17,40,8,self::ITEMS,'',30000)['state']);
+        self::assertSame('rejected',$this->service->append($this->caller,'request-0007',1,17,40,9,self::ITEMS,'',30000)['state']);
+    }
+
+    public function test_uncertain_external_append_is_never_retried(): void
+    {
+        $this->api->method('request')->willReturnCallback(static fn($m)=>$m==='dash.getTransaction'?self::TX:[['product_id'=>10,'num'=>1]]);
+        $this->orders->expects(self::once())->method('appendToTransaction')->willThrowException(new \RuntimeException('timeout'));
+        self::assertSame('check_required',$this->service->append($this->caller,'request-0004',1,17,40,9,self::ITEMS,'',30000)['state']);
+        self::assertSame('check_required',$this->service->append($this->caller,'request-0004',1,17,40,9,self::ITEMS,'',30000)['state']);
+    }
+
+    public function test_invalid_budget_does_not_write(): void
+    {
+        $this->guests->method('get')->willReturn(GuestProfile::fromPoster(['client_id'=>9,'lastname'=>'Guest']));
+        $this->orders->expects(self::never())->method('createOrder');
+        self::assertSame('rejected',$this->service->create($this->caller,'request-0005',1,17,9,self::ITEMS,'',29999)['state']);
+    }
+
+    public function test_read_only_or_wrong_role_cannot_mutate(): void
+    {
+        $this->orders->expects(self::never())->method('createOrder');
+        $this->expectException(ToolError::class);
+        $this->service->create(new Caller('staff@example.test',3,['neworder'=>true]),'request-0006',1,17,9,self::ITEMS,'',30000);
+    }
+
+    public function test_open_check_reports_only_id_and_name_not_contact_fields(): void
+    {
+        $this->checks->method('fetchForTable')->willReturn([new OpenCheck(40,15000,'today',['Water x 1'],9)]);
+        $this->guests->method('get')->willReturn(GuestProfile::fromPoster(['client_id'=>9,'lastname'=>'Guest','email'=>'private@example.test']));
+        $row=$this->service->openChecks($this->caller,1,17)['checks'][0];
+        self::assertSame(9,$row['client_id']);
+        self::assertSame('Guest',$row['guest_name']);
+        self::assertArrayNotHasKey('email',$row);
+    }
+
+    public function test_append_with_unconfirmed_quantity_is_not_reported_verified(): void
+    {
+        $this->api->method('request')->willReturnCallback(static fn($m)=>$m==='dash.getTransaction'?self::TX:[['product_id'=>10,'num'=>1]]);
+        $this->orders->expects(self::once())->method('appendToTransaction')->willReturn(['added'=>1]);
+        $receipt=$this->service->append($this->caller,'request-0008',1,17,40,9,self::ITEMS,'',30000);
+        self::assertSame('check_required',$receipt['state']);
+        self::assertTrue($receipt['poster_accepted']);
+        self::assertFalse($receipt['quantities_verified']);
+        self::assertSame('check_required',$this->service->status($this->caller,'request-0008')['state']);
+    }
+
+    public function test_missing_guest_in_list_is_resolved_from_exact_open_transaction(): void
+    {
+        $this->checks->method('fetchForTable')->willReturn([new OpenCheck(40,15000,'today',['Water x 1'])]);
+        $this->api->method('request')->willReturn(self::TX);
+        $this->guests->method('get')->with(9)->willReturn(GuestProfile::fromPoster(['client_id'=>9,'lastname'=>'Guest']));
+        $row=$this->service->openChecks($this->caller,1,17)['checks'][0];
+        self::assertSame(9,$row['client_id']);
+        self::assertSame('Guest',$row['guest_name']);
+    }
+
+    public function test_lookup_returns_ambiguous_guests_not_contacts_or_auto_selection(): void
+    {
+        $this->api->method('request')->willReturn([['client_id'=>9,'lastname'=>'Guest','email'=>'private@example.test'],
+            ['client_id'=>10,'lastname'=>'Guest','phone'=>'123456789'],['client_id'=>11,'lastname'=>'Guest','delete'=>1]]);
+        self::assertSame([['client_id'=>9,'name'=>'Guest'],['client_id'=>10,'name'=>'Guest']],
+            $this->service->lookup($this->caller,'guest')['guests']);
+    }
+}
