@@ -63,7 +63,7 @@ final class McpServer
         return [
             'protocolVersion' => in_array($asked, self::PROTOCOLS, true) ? $asked : self::PROTOCOLS[0],
             'capabilities'    => ['tools' => new \stdClass()],
-            'serverInfo'      => ['name' => 'veranda', 'title' => 'Veranda', 'version' => '1.0.0'],
+            'serverInfo'      => ['name' => 'veranda', 'title' => 'Veranda', 'version' => '1.1.0'],
             'instructions'    => self::INSTRUCTIONS,
         ];
     }
@@ -79,6 +79,14 @@ final class McpServer
         }
 
         $started = hrtime(true);
+        if (!$tool->readOnly) {
+            try {
+                $this->log->record($caller, $name . ':started', self::loggable($arguments, $tool), false, 0);
+            } catch (\Throwable $e) {
+                $this->logger->error('mcp.write_log_failed', ['tool' => $name, 'error' => $e::class]);
+                return self::error($id, -32603, 'Журнал недоступен; изменение не выполнялось.');
+            }
+        }
         $ok = false;
         try {
             $data = ($tool->handler)(new Args($arguments), $caller);
@@ -95,7 +103,7 @@ final class McpServer
         } catch (\Throwable $e) {
             // Без записи в журнал данные не отдаём.
             $this->logger->error('mcp.log_failed', ['tool' => $name, 'error' => $e::class]);
-            [$ok, $text] = [false, 'Журнал вызовов недоступен, поэтому данные не отданы. Повторите позже.'];
+            [$ok, $text] = [false, $tool->readOnly ? 'Журнал вызовов недоступен, поэтому данные не отданы. Повторите позже.' : 'Итоговый журнал недоступен. Изменение могло состояться; проверьте статус по тому же request_id, не повторяйте с новым ключом.'];
         }
 
         return self::result($id, ['content' => [['type' => 'text', 'text' => $text]], 'isError' => !$ok]);

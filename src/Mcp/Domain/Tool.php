@@ -33,7 +33,7 @@ final class Tool
 
     public function allowedFor(Caller $caller): bool
     {
-        return $caller->canAny(...$this->permissions);
+        return ($this->readOnly || $caller->writeEnabled) && $caller->canAny(...$this->permissions);
     }
 
     /** @return array<string,mixed> запись для tools/list */

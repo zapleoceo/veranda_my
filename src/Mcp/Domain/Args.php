@@ -77,6 +77,13 @@ final class Args
         return $v;
     }
 
+    public function list(string $key): array
+    {
+        $v = $this->values[$key] ?? null;
+        if (!is_array($v) || !array_is_list($v) || !$v) throw new ToolError("{$key}: требуется непустой список.");
+        return $v;
+    }
+
     private function has(string $key): bool
     {
         return !in_array($this->values[$key] ?? null, [null, ''], true);

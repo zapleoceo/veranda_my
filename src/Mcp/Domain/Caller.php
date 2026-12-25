@@ -12,6 +12,7 @@ final class Caller
         public readonly string $email,
         public readonly int    $tokenId,
         private readonly array $permissions,
+        public readonly bool   $writeEnabled = false,
     ) {}
 
     /** Достаточно любого из прав. */

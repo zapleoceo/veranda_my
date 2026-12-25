@@ -260,6 +260,28 @@ final class ServicesTest extends TestCase
         ]), $this->now);
     }
 
+    public function test_pickup_max_total_blocks_before_poster_and_reserve(): void
+    {
+        $this->links->link(5, 1043);
+        $req = PlaceOrderRequest::fromInput([
+            'mode' => 'pickup', 'pay' => 'cash', 'items' => [['product_id' => 301, 'count' => 2]],
+            'comment' => 'тест',
+        ]);
+        try {
+            $this->placement()->place($this->user, $req, $this->now, 1000);
+            $this->fail('price above maximum');
+        } catch (OrderAppError $e) {
+            self::assertSame('price_changed', $e->errorCode);
+        }
+        self::assertSame([], $this->writer->drafts);
+        self::assertSame(0, $this->orders->countSince($this->user->id, $this->now->modify('-1 day')));
+        $order = $this->placement()->place($this->user, $req, $this->now, 190000);
+        self::assertSame(GuestOrder::STATE_PLACED, $order->state);
+        self::assertSame(GuestOrder::MODE_PICKUP, $order->mode);
+        self::assertSame(2, $this->writer->drafts[0]->serviceMode);
+        self::assertStringContainsString('тест', $this->writer->drafts[0]->comment);
+    }
+
     public function test_checkout_requires_login(): void
     {
         $this->expectExceptionMessage('login_required');

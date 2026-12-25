@@ -47,7 +47,7 @@ final class McpDatabaseTest extends TestCase
             permissions_json TEXT NULL, is_active TINYINT(1) NOT NULL DEFAULT 1
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
         Schema::ensure($this->db);
-        foreach (['users', 'mcp_tokens', 'mcp_calls', 'mcp_oauth_codes'] as $t) $this->db->query("DELETE FROM {$t}");
+        foreach (['users', 'mcp_tokens', 'mcp_calls', 'mcp_oauth_codes', 'mcp_order_requests', 'mcp_write_grants'] as $t) $this->db->query("DELETE FROM {$t}");
         $this->tokens = new TokenRepository($this->db);
         $this->codes  = new OAuthRepository($this->db);
         $this->addUser('staff@example.com', '{"schedule":1}');
@@ -131,6 +131,42 @@ final class McpDatabaseTest extends TestCase
             self::assertSame(0, proc_close($r[0]));
             return $out;
         }, $running);
+    }
+
+    public function test_write_scope_is_explicit_and_only_own_token_can_change(): void
+    {
+        $token = (string) $this->tokens->issue('staff@example.com', 'x');
+        $row = $this->tokens->find($token);
+        self::assertSame(0, (int) $row['write_enabled']);
+        self::assertFalse($this->tokens->setWrite($row['id'], 'other@example.com', true));
+        self::assertTrue($this->tokens->setWrite($row['id'], 'staff@example.com', true));
+        self::assertSame(1, (int) $this->tokens->find($token)['write_enabled']);
+        self::assertTrue((new TokenAuthenticator($this->tokens))->authenticate('Bearer ' . $token)->writeEnabled);
+        self::assertFalse($this->tokens->setWrite($row['id'], 'other@example.com', false));
+        self::assertTrue($this->tokens->setWrite($row['id'], 'staff@example.com', false));
+        self::assertFalse((new TokenAuthenticator($this->tokens))->authenticate('Bearer ' . $token)->writeEnabled);
+    }
+
+    public function test_order_request_never_replays_and_is_owner_scoped(): void
+    {
+        $repo = new \App\Mcp\Repositories\OrderRequestRepository($this->db);
+        $id = 'request-0001';
+        $hash = hash('sha256', 'cart');
+        self::assertNull($repo->claim(1, $id, $hash));
+        self::assertSame('check_required', $repo->claim(1, $id, $hash)['state']);
+        self::assertSame('not_found', $repo->status(2, $id)['state']);
+        $result = ['request_id' => $id, 'state' => 'placed', 'order_id' => 123];
+        $repo->finish(1, $id, $result);
+        self::assertSame($result, $repo->claim(1, $id, $hash));
+        $repo->finish(1, $id, ['state' => 'other']);
+        self::assertSame($result, $repo->status(1, $id));
+        self::assertNull($repo->claim(2, $id, $hash));
+        try {
+            $repo->claim(1, $id, hash('sha256', 'different cart'));
+            self::fail('different payload accepted');
+        } catch (\App\Mcp\Domain\ToolError) {
+            self::assertSame($result, $repo->status(1, $id));
+        }
     }
 
     public function test_roles(): void

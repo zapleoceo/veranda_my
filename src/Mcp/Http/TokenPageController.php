@@ -29,7 +29,7 @@ final class TokenPageController
     public function index(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
     {
         $email   = (string) $request->getAttribute('user_email', '');
-        $caller  = new Caller($email, 0, (array) ($_SESSION['user_permissions'] ?? []));
+        $caller  = new Caller($email, 0, (array) ($_SESSION['user_permissions'] ?? []), true);
         $isAdmin = $caller->canAny('admin');
         $flashOk = $flashErr = '';
         $newToken = null;
@@ -45,6 +45,10 @@ final class TokenPageController
                 $name = is_string($body['name'] ?? null) ? trim($body['name']) : '';
                 $newToken = $this->tokens->issue($email, $name !== '' ? $name : 'Claude Code');
                 if ($newToken === null) $flashErr = 'Токен не создан: ваш доступ отключён.';
+            } elseif (isset($body['write_token'])) {
+                $enabled = ($body['write_enabled'] ?? null) === '1';
+                $done = $this->tokens->setWrite((int) $body['write_token'], $email, $enabled);
+                $done ? $flashOk = 'Режим подключения изменён.' : $flashErr = 'Подключение не изменено.';
             } elseif (isset($body['revoke'])) {
                 $done = $this->tokens->revoke((int) $body['revoke'], $email, $isAdmin ? null : $email);
                 $done ? $flashOk = 'Токен отозван.' : $flashErr = 'Такого действующего токена нет.';

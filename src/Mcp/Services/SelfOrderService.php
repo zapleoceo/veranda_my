@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Mcp\Services;
+
+use App\Delivery\Domain\OrderAppError;
+use App\Delivery\Domain\PlaceOrderRequest;
+use App\Delivery\Domain\TelegramUser;
+use App\Delivery\Services\OrderPlacementService;
+use App\Infrastructure\Database;
+use App\Infrastructure\TelegramUserDirectory;
+use App\Mcp\Domain\Caller;
+use App\Mcp\Domain\ToolError;
+use App\Mcp\Repositories\OrderRequestRepository;
+use App\Services\UserPermissionsService;
+
+/** Личный заказ сотрудника через тот же сервис, что в Mini App. */
+final class SelfOrderService
+{
+    public function __construct(
+        private readonly Database $db,
+        private readonly OrderPlacementService $placement,
+    ) {}
+
+    /** @return array{0:int,1:TelegramUser} */
+    private function identity(Caller $caller, bool $write = false): array
+    {
+        (new TelegramUserDirectory($this->db))->ensureSchema();
+        $row = $this->db->query(
+            "SELECT u.id, u.name, u.telegram_user_id, u.telegram_username, u.permissions_json
+             FROM {$this->db->t('mcp_tokens')} t JOIN {$this->db->t('users')} u
+               ON u.id = t.user_id AND u.email = t.user_email
+             LEFT JOIN {$this->db->t('mcp_write_grants')} g ON g.token_id = t.id
+             WHERE t.id = ? AND t.user_email = ? AND t.revoked_at IS NULL AND u.is_active = 1" . ($write ? ' AND g.token_id IS NOT NULL' : ''),
+            [$caller->tokenId, $caller->email]
+        )->fetch();
+        if (!is_array($row) || !UserPermissionsService::effective($row['permissions_json'])['neworder']) {
+            throw new ToolError('Нет действующего права на заказ.');
+        }
+        $tgId = (int) ($row['telegram_user_id'] ?? 0);
+        if ($tgId <= 0) throw new ToolError('Сначала привяжите свой Telegram в разделе Доступ и свою карту гостя в Mini App.');
+        return [(int) $row['id'], new TelegramUser($tgId, (string) $row['name'], '', (string) ($row['telegram_username'] ?? ''))];
+    }
+
+    /** Не повторяем внешний вызов даже после потери ответа или падения процесса. */
+    public function place(Caller $caller, string $requestId, PlaceOrderRequest $request, int $maxTotalVnd): array
+    {
+        [$userId, $user] = $this->identity($caller, true);
+        self::validateId($requestId);
+        $receipts = new OrderRequestRepository($this->db);
+        $fingerprint = hash('sha256', json_encode([$user->id, $request, $maxTotalVnd], JSON_THROW_ON_ERROR));
+        $prior = $receipts->claim($userId, $requestId, $fingerprint);
+        if ($prior !== null) return $prior;
+
+        try {
+            $order = $this->placement->place($user, $request, new \DateTimeImmutable('now', new \DateTimeZone('Asia/Ho_Chi_Minh')), $maxTotalVnd);
+            $result = [
+                'request_id' => $requestId,
+                'state' => $order->state,
+                'order_id' => $order->id,
+                'poster_incoming_id' => $order->incomingOrderId,
+                'total_vnd' => $order->payableVnd(),
+                'mode' => $order->mode,
+                'pay' => $order->payMethod,
+            ];
+        } catch (OrderAppError $e) {
+            // Ошибка сервиса может последовать за внешней записью. Не выдаём
+            // её за доказательство, что заказа нет; новый ключ не создавать.
+            $result = ['request_id' => $requestId, 'state' => 'check_required', 'error' => $e->errorCode];
+        }
+        $receipts->finish($userId, $requestId, $result);
+        return $result;
+    }
+
+    public function status(Caller $caller, string $requestId): array
+    {
+        [$userId] = $this->identity($caller);
+        self::validateId($requestId);
+        return (new OrderRequestRepository($this->db))->status($userId, $requestId);
+    }
+
+    private static function validateId(string $id): void
+    {
+        if (!preg_match('/\A[A-Za-z0-9_.:-]{8,64}\z/', $id)) throw new ToolError('request_id: 8–64 латинских символа, цифры, _.:-.');
+    }
+
+}

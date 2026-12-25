@@ -54,7 +54,7 @@ $when = static fn (?string $s): string => $s ? date('d.m.Y H:i', (int) strtotime
 <div class="card">
     <h2><?= $isAdmin ? 'Подключения всех сотрудников' : 'Мои подключения' ?></h2>
     <div class="scroll"><table>
-        <thead><tr><?php if ($isAdmin): ?><th>Сотрудник</th><?php endif; ?><th>Название</th><th>Создан</th><th>Последний запрос</th><th></th></tr></thead>
+        <thead><tr><?php if ($isAdmin): ?><th>Сотрудник</th><?php endif; ?><th>Название</th><th>Создан</th><th>Последний запрос</th><th>Режим</th><th></th></tr></thead>
         <tbody>
         <?php foreach ($tokens as $t): ?>
             <tr>
@@ -62,20 +62,32 @@ $when = static fn (?string $s): string => $s ? date('d.m.Y H:i', (int) strtotime
                 <td><?= $h((string) $t['name']) ?></td>
                 <td><?= $when($t['created_at']) ?></td>
                 <td><?= $when($t['last_used_at']) ?></td>
+                <td>
+                    <?= !empty($t['write_enabled']) ? 'Чтение и запись' : 'Чтение' ?>
+                    <?php if ((string) $t['user_email'] === $email): ?>
+                        <form method="POST">
+                            <input type="hidden" name="csrf" value="<?= $h($csrfToken) ?>">
+                            <input type="hidden" name="write_enabled" value="<?= empty($t['write_enabled']) ? '1' : '0' ?>">
+                            <button type="submit" name="write_token" value="<?= (int) $t['id'] ?>" class="btn btn-sm">
+                                <?= empty($t['write_enabled']) ? 'Разрешить запись' : 'Отключить запись' ?>
+                            </button>
+                        </form>
+                    <?php endif; ?>
+                </td>
                 <td><form method="POST" onsubmit="return confirm('Отключить? Программа сразу потеряет доступ.')">
                     <input type="hidden" name="csrf" value="<?= $h($csrfToken) ?>">
                     <button type="submit" name="revoke" value="<?= (int) $t['id'] ?>" class="btn btn-sm btn-danger">Отключить</button>
                 </form></td>
             </tr>
         <?php endforeach; ?>
-        <?php if ($tokens === []): ?><tr><td colspan="5" style="text-align:center;color:var(--muted)">Подключений пока нет</td></tr><?php endif; ?>
+        <?php if ($tokens === []): ?><tr><td colspan="6" style="text-align:center;color:var(--muted)">Подключений пока нет</td></tr><?php endif; ?>
         </tbody>
     </table></div>
 </div>
 
 <div class="card">
     <h2>Что доступно вам</h2>
-    <p class="muted">Список зависит от ваших прав на сайте. Сейчас Claude может только смотреть данные, менять — нет. Если права изменились, переподключите Veranda в Claude, чтобы обновить список.</p>
+    <p class="muted">Список зависит от ваших прав на сайте. Режим записи включается один раз на собственном подключении; разрешения разделов продолжают действовать. Если права изменились, переподключите Veranda в Claude, чтобы обновить список.</p>
     <?php if ($tools === []): ?><p>Пока ничего: нужных прав нет.</p><?php else: ?>
     <ul style="padding-left:1.2rem"><?php foreach ($tools as $tool): ?><li><?= $h($tool->title) ?></li><?php endforeach; ?></ul>
     <?php endif; ?>
