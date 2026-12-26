@@ -53,6 +53,24 @@
 - order_staff_status is read-only. accepted means the incoming order exists but a matching POS check is not proven yet. For create, verified refers to the guest and matching table/check, not the individual products. For append, verified includes the available product quantities. check_required means the outcome cannot be fully verified; never issue a fresh request ID to retry. Modifiers are sent through the existing OrdersService, but the basic transaction-product response is insufficient to verify their exact add-on configuration.
 - No guest contacts, balances, payment instruments, or unrelated records are returned. A real order requires explicit user instruction, including target, contents and cost; use mocks for tests.
 
+## Поставки и кассовые смены
+
+Эти инструменты используют действующее право `payday` и работают с токеном только для чтения.
+Существующие `payday_supplies` и `payday_cash_shifts` возвращают списки. С `shift_id` второй
+возвращает список операций одной смены.
+
+- `payday_supply(supply_id)` возвращает заголовок и позиции накладной, `payday_supply_items(supply_id)`
+  возвращает позиции. Поля `amount_minor` и `amount_excl_vat_minor` второго инструмента идут в
+  минимальных денежных единицах из ответа Poster. Суммы накладной с неподтверждённым масштабом,
+  комментарии, скидки и платежи не выводятся. ID фасовки не означает число упаковок.
+- `payday_supply_catalog(kind, search?, after_id?, limit?)` читает один из четырёх справочников.
+  `kind`: `suppliers`, `ingredients`, `storages` или `packs`. Страница до 200 записей, курсор
+  `next_after_id`. Базовая единица фасовки может иметь пустое имя и неопределённое количество.
+  Контакты поставщика и адреса склада в ответ не входят.
+- `payday_cash_shift(cash_shift_id)` читает одну смену. `payday_cash_shift_transaction(cash_shift_transaction_id)`
+  читает одну операцию. Поля смены с документированными минимальными единицами приведены к VND.
+  Масштаб суммы одиночной операции не подтверждён, поэтому её `amount_vnd` остаётся `null`.
+
 ## Как добавить инструмент
 
 1. Класс раздела в `Tools/` (наследник `AbstractToolset`): имя, описание, право, аргументы, обработчик.
@@ -60,7 +78,7 @@
 2. Новый класс — в список `ToolRegistry` в `src/Bootstrap/container.php`.
 3. Право и имя — в `tests/Unit/Mcp/ToolCatalogTest.php`.
 
-Суммы отдаём в целых донгах. Для новых инструментов с записью обязательны `readOnly: false`, запись в журнал
+Суммы отдаём в целых донгах, за исключением явно названных полей `*_minor`. Для новых инструментов с записью обязательны `readOnly: false`, запись в журнал
 до обращения к Poster и защита от повторного запроса.
 
 ## Таблицы
