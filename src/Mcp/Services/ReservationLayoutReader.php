@@ -11,6 +11,11 @@ use App\Payday3\Contracts\PosterApiProviderInterface;
 /** Pure reads: never use the web hall controller (it synchronizes settings on read). */
 final class ReservationLayoutReader
 {
+    private const MAX_HALL_ROWS = 100;
+    private const MAX_TABLE_ROWS = 200;
+    private const MAX_LABEL_CHARS = 80;
+    private const MAX_LABEL_BYTES = 320;
+
     public function __construct(
         private readonly PosterApiProviderInterface $poster,
         private readonly Database $db,
@@ -33,28 +38,43 @@ final class ReservationLayoutReader
         $rows = $this->poster->client()->request('spots.getTableHallTables', [
             'spot_id' => $spotId, 'hall_id' => $hallId, 'without_deleted' => 1,
         ], 'GET');
-        if (!is_array($rows) || !array_is_list($rows)) {
-            throw new ToolError('Table list is unavailable.');
+        $rows = self::checkedRows($rows, self::MAX_TABLE_ROWS, 'Table');
+        $identified = false;
+        $visible = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) continue;
+            $rowHall = self::id($row['hall_id'] ?? null);
+            $id = self::id($row['table_id'] ?? null);
+            $hasSpot = array_key_exists('spot_id', $row);
+            $rowSpot = $hasSpot ? self::id($row['spot_id']) : null;
+            // The hall was proven for this spot; some Poster table rows omit spot_id.
+            if ($rowHall === null || $id === null || ($hasSpot && $rowSpot === null)) continue;
+            $identified = true;
+            if ($rowHall !== $hallId || ($hasSpot && $rowSpot !== $spotId) || self::deleted($row)) continue;
+            $visible[] = [$id, $row];
         }
+        if ($rows !== [] && !$identified) throw new ToolError('Table list is unavailable: no identifiable rows.');
+        if ($visible === []) return ['spot_id' => $spotId, 'hall_id' => $hallId, 'tables' => []];
 
         $settings = [];
         $table = $this->db->t('reservation_table_settings');
-        foreach ($this->db->query(
+        // One extra record detects overflow instead of silently returning partial settings.
+        $limit = self::MAX_TABLE_ROWS + 1;
+        $stored = $this->db->query(
             "SELECT poster_table_id, scheme_num, display_name, bookable
-             FROM {$table} WHERE spot_id = ? AND hall_id = ?",
+             FROM {$table} WHERE spot_id = ? AND hall_id = ? LIMIT {$limit}",
             [$spotId, $hallId],
-        )->fetchAll() as $row) {
+        )->fetchAll();
+        if (count($stored) > self::MAX_TABLE_ROWS) {
+            throw new ToolError('Table settings exceed the safe limit (200 rows).');
+        }
+        foreach ($stored as $row) {
             $id = self::id($row['poster_table_id'] ?? null);
             if ($id !== null) $settings[$id] = $row;
         }
 
         $out = [];
-        foreach ($rows as $row) {
-            if (!is_array($row) || self::id($row['hall_id'] ?? null) !== $hallId
-                || (array_key_exists('spot_id', $row) && self::id($row['spot_id']) !== $spotId)
-                || self::deleted($row)) continue;
-            $id = self::id($row['table_id'] ?? null);
-            if ($id === null) continue;
+        foreach ($visible as [$id, $row]) {
             $cfg = $settings[$id] ?? [];
             $display = self::text($cfg['display_name'] ?? null);
             $scheme = self::id($cfg['scheme_num'] ?? null);
@@ -83,19 +103,31 @@ final class ReservationLayoutReader
     private function hallMap(int $spotId): array
     {
         $rows = $this->poster->client()->request('spots.getSpotTablesHalls', ['spot_id' => $spotId], 'GET');
-        if (!is_array($rows) || !array_is_list($rows)) {
-            throw new ToolError('Hall list is unavailable.');
-        }
+        $rows = self::checkedRows($rows, self::MAX_HALL_ROWS, 'Hall');
         $out = [];
+        $identified = false;
         foreach ($rows as $row) {
-            if (!is_array($row) || self::id($row['spot_id'] ?? null) !== $spotId || self::deleted($row)) continue;
+            if (!is_array($row)) continue;
+            $rowSpot = self::id($row['spot_id'] ?? null);
             $id = self::id($row['hall_id'] ?? $row['id'] ?? null);
+            if ($rowSpot === null || $id === null) continue;
+            $identified = true;
+            if ($rowSpot !== $spotId || self::deleted($row)) continue;
             $name = self::text($row['hall_name'] ?? $row['name'] ?? null);
-            if ($id === null || $name === '') continue;
+            if ($name === '') throw new ToolError('Hall list is unavailable: a hall name is missing.');
             $out[$id] = ['hall_id' => $id, 'hall_name' => $name];
         }
+        if ($rows !== [] && !$identified) throw new ToolError('Hall list is unavailable: no identifiable rows.');
         ksort($out);
         return $out;
+    }
+
+    /** Reject overflowing or unexpected responses; do not silently omit possible halls/tables. */
+    private static function checkedRows(mixed $rows, int $limit, string $kind): array
+    {
+        if (!is_array($rows) || !array_is_list($rows)) throw new ToolError("{$kind} list is unavailable.");
+        if (count($rows) > $limit) throw new ToolError("{$kind} list exceeds the safe limit ({$limit} rows).");
+        return $rows;
     }
 
     private static function id(mixed $value): ?int
@@ -114,6 +146,12 @@ final class ReservationLayoutReader
 
     private static function text(mixed $value): string
     {
-        return is_string($value) || is_int($value) ? trim((string)$value) : '';
+        if (!is_string($value) && !is_int($value)) return '';
+        $text = trim((string)$value);
+        if (strlen($text) > self::MAX_LABEL_BYTES || !mb_check_encoding($text, 'UTF-8')
+            || mb_strlen($text, 'UTF-8') > self::MAX_LABEL_CHARS) {
+            throw new ToolError('Hall or table label is unavailable: invalid or longer than 80 characters.');
+        }
+        return $text;
     }
 }
