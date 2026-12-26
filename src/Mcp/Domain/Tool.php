@@ -15,6 +15,7 @@ final class Tool
      * @param array<string,array<string,mixed>> $properties  JSON Schema аргументов
      * @param \Closure(Args, Caller): mixed     $handler
      * @param list<string>                      $required
+     * @param list<string>                      $requiredPermissions нужны все эти права, дополнительно к permissions
      */
     public function __construct(
         public readonly string   $name,
@@ -25,6 +26,7 @@ final class Tool
         public readonly \Closure $handler,
         public readonly array    $required = [],
         public readonly bool     $readOnly = true,
+        public readonly array    $requiredPermissions = [],
     ) {
         if ($permissions === []) {
             throw new \LogicException("Инструмент {$name}: не указано право");
@@ -33,6 +35,9 @@ final class Tool
 
     public function allowedFor(Caller $caller): bool
     {
+        foreach ($this->requiredPermissions as $key) {
+            if (!$caller->canAny($key)) return false;
+        }
         return ($this->readOnly || $caller->writeEnabled) && $caller->canAny(...$this->permissions);
     }
 

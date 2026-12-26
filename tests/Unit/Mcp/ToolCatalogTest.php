@@ -48,6 +48,8 @@ final class ToolCatalogTest extends TestCase
             'кухня'      => [['kitchen_online'], ['kitchen_now']],
             'таблица'    => [['rawdata'], ['kitchen_receipts']],
             'брони'      => [['reservations'], ['reservations_list', 'reservation_get']],
+            'только vposter' => [['vposter_button'], []],
+            'брони и vposter' => [['reservations', 'vposter_button'], ['reservations_list', 'reservation_get', 'reservation_halls', 'reservation_tables']],
             'зарплаты'   => [['employees'], []],
         ];
     }
@@ -77,6 +79,8 @@ final class ToolCatalogTest extends TestCase
         self::assertContains('cashflow_month', $names);
         self::assertContains('stoplist_active', $names);
         self::assertNotContains('payday_day', $names);
+        self::assertContains('reservation_halls', $names);
+        self::assertContains('reservation_tables', $names);
     }
 
     public function test_stop_list_rights_are_the_same_as_in_the_mini_app(): void
@@ -117,7 +121,7 @@ final class ToolCatalogTest extends TestCase
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(31, $tools);
+        self::assertCount(33, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);

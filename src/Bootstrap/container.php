@@ -944,6 +944,11 @@ return [
         $c->get(PosterApiProviderInterface::class),
         $c->get(\App\Payday3\Contracts\NamedLockInterface::class),
     ),
+    \App\Mcp\Services\ReservationLayoutReader::class => fn($c) => new \App\Mcp\Services\ReservationLayoutReader(
+        $c->get(PosterApiProviderInterface::class),
+        $c->get(Database::class),
+        Config::get('POSTER_SPOT_ID'),
+    ),
     // New MCP toolsets are registered here.
     \App\Mcp\Services\ToolRegistry::class => function ($c) {
         $services = static fn(string $id): object => $c->get($id);
@@ -956,6 +961,7 @@ return [
             new \App\Mcp\Tools\BloggerTools($services),
             new \App\Mcp\Tools\KitchenTools($services),
             new \App\Mcp\Tools\ReservationTools($services),
+            new \App\Mcp\Tools\ReservationLayoutTools($services),
         ]);
     },
     \App\Mcp\Http\McpController::class => fn($c) => new \App\Mcp\Http\McpController(
