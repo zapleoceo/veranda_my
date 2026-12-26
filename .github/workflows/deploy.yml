@@ -20,6 +20,7 @@ jobs:
     permissions:
       actions: read
       contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v6
         with:
@@ -101,9 +102,11 @@ jobs:
               --exclude "wa_listener/qr_state.json" \
               --exclude "wa_listener/node_modules/" \
               -e "ssh ${SSH_OPTS}" \
-              ./ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_PATH }}/" && break
-            sleep $((i * 3))
+              ./ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_PATH }}/" && exit 0
+            if [ "$i" -lt 3 ]; then sleep $((i * 3)); fi
           done
+          echo '::error::File synchronization failed after 3 attempts'
+          exit 1
 
       - name: Deploy ops scripts outside webroot
         shell: bash

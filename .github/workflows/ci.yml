@@ -136,12 +136,16 @@ jobs:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - name: Record the checked-out tree
         id: tree
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree"
-          echo "name=tested-tree-$(cat "$RUNNER_TEMP/tested-tree")-attempt-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          base=$(git rev-parse 'HEAD^1')
+          echo "name=tested-tree-$(cat "$RUNNER_TEMP/tested-tree")-attempt-$GITHUB_RUN_ATTEMPT-pr-$PR_NUMBER-base-$base" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v6
         with:
           name: ${{ steps.tree.outputs.name }}
