@@ -55,6 +55,14 @@ final class Schema
                 guest_order_id BIGINT UNSIGNED NOT NULL UNIQUE,
                 PRIMARY KEY (user_id, request_id)
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+            $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_guest_lookup_windows')} (
+                user_id INT NOT NULL,
+                window_kind VARCHAR(10) NOT NULL,
+                window_start BIGINT UNSIGNED NOT NULL,
+                calls INT UNSIGNED NOT NULL DEFAULT 0,
+                PRIMARY KEY (user_id, window_kind, window_start),
+                KEY idx_mcp_lookup_start (window_start)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
             $db->query("CREATE TABLE IF NOT EXISTS {$db->t('mcp_oauth_codes')} (
                 code_hash CHAR(64) PRIMARY KEY,
                 client_hash CHAR(64) NOT NULL,

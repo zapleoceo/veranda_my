@@ -142,7 +142,7 @@ final class OrderTools extends AbstractToolset
                 fn (Args $a, Caller $caller) => $this->get(SelfOrderService::class)->status($caller, $a->string('request_id')),
                 ['request_id']),
 
-            new Tool('order_guest_lookup', 'Guest lookup', 'Find matching guest names and IDs. Results are bounded; never select an ambiguous guest.', $p,
+            new Tool('order_guest_lookup', 'Guest lookup', 'Find matching guest names and IDs. Refine the name when requested; never select an ambiguous guest.', $p,
                 ['name'=>['type'=>'string','minLength'=>3,'maxLength'=>120]],
                 fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->lookup($c, $a->string('name')), ['name']),
             new Tool('order_staff_create', 'Create table order', 'Create a real dine-in order for an exact table and existing guest via neworder. Only after the user requests the order; never repeat with a new key after uncertainty. Does not pay or charge deposit.', $p,
@@ -153,7 +153,7 @@ final class OrderTools extends AbstractToolset
                 $staffFields + ['transaction_id'=>['type'=>'integer','minimum'=>1]],
                 fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->append($c,$a->string('request_id'),$a->int('spot_id'),$a->int('table_id'),$a->int('transaction_id'),$a->nonNegativeInt('client_id'),$a->list('items'),$a->string('comment'),$a->int('max_total_vnd')),
                 [...$staffRequired,'transaction_id'], readOnly:false),
-            new Tool('order_staff_status', 'Table order status', 'Read own existing request receipt without writing to Poster. check_required means reconcile, never retry with a new key.', $p,
+            new Tool('order_staff_status', 'Table order status', 'Read own existing request receipt without writing to Poster. not_sent permits the same request ID retry. check_required means reconcile; never retry with a new key.', $p,
                 ['request_id'=>['type'=>'string']],
                 fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->status($c,$a->string('request_id')), ['request_id']),
         ];

@@ -27,7 +27,7 @@ use PHPUnit\Framework\TestCase;
 final class StaffOrderTest extends TestCase
 {
     private const ITEMS = [['product_id'=>10,'count'=>2]];
-    private const TX = ['transaction_id'=>40,'spot_id'=>1,'table_id'=>17,'client_id'=>9,'status'=>1,'comment'=>'old note'];
+    private const TX = ['transaction_id'=>40,'spot_id'=>1,'table_id'=>17,'client_id'=>9,'status'=>1,'transaction_comment'=>'old note'];
     private Caller $caller;
     private OrdersServiceInterface $orders;
     private PosterAPI $api;
@@ -35,27 +35,42 @@ final class StaffOrderTest extends TestCase
     private OpenChecksProviderInterface $checks;
     private GuestDirectoryInterface $guests;
     private StaffOrderService $service;
+    private StaffOrderContextInterface $context;
+    private bool $lockBusy = false;
 
     protected function setUp(): void
     {
         $this->caller = new Caller('staff@example.test', 3, ['neworder'=>true], true);
         $context = new class implements StaffOrderContextInterface {
             private array $rows = [];
+            public bool $finishFails = false;
+            public bool $lookupDenied = false;
             public function userId(Caller $caller, bool $write): int {
                 if (!$caller->canAny('neworder') || ($write && !$caller->writeEnabled)) throw new ToolError('denied');
                 return $caller->tokenId;
             }
+            public function reserveGuestLookup(int $userId): void {
+                if ($this->lookupDenied) throw new ToolError('limit reached');
+            }
             public function claim(int $u, string $key, string $fingerprint): ?array {
                 if (isset($this->rows[$u][$key])) {
                     if ($this->rows[$u][$key]['hash'] !== $fingerprint) throw new ToolError('key conflict');
+                    if ($this->status($u,$key)['state'] === 'not_sent') {
+                        $this->rows[$u][$key]['result'] = ['state'=>'check_required'];
+                        return null;
+                    }
                     return $this->status($u,$key);
                 }
                 $this->rows[$u][$key] = ['hash'=>$fingerprint,'result'=>['state'=>'check_required']];
                 return null;
             }
-            public function finish(int $u, string $key, array $result): void { $this->rows[$u][$key]['result']=$result; }
+            public function finish(int $u, string $key, array $result): void {
+                if ($this->finishFails) throw new \RuntimeException('receipt unavailable');
+                $this->rows[$u][$key]['result']=$result;
+            }
             public function status(int $u, string $key): array { return $this->rows[$u][$key]['result'] ?? ['state'=>'not_found']; }
         };
+        $this->context = $context;
         $this->orders = $this->createMock(OrdersServiceInterface::class);
         $this->feed = $this->createMock(PosterOrderFeedInterface::class);
         $this->checks = $this->createMock(OpenChecksProviderInterface::class);
@@ -69,7 +84,10 @@ final class StaffOrderTest extends TestCase
         $provider = $this->createStub(PosterApiProviderInterface::class);
         $provider->method('client')->willReturn($this->api);
         $lock = $this->createStub(NamedLockInterface::class);
-        $lock->method('synchronized')->willReturnCallback(static fn(string $name,int $seconds,callable $fn)=>$fn());
+        $lock->method('synchronized')->willReturnCallback(function (string $name,int $seconds,callable $fn) {
+            if ($this->lockBusy) throw new \DomainException('busy');
+            return $fn();
+        });
         $this->service = new StaffOrderService($context,$this->orders,$this->checks,$locations,$menu,$this->guests,$this->feed,$provider,$lock);
     }
 
@@ -170,5 +188,82 @@ final class StaffOrderTest extends TestCase
             ['client_id'=>10,'lastname'=>'Guest','phone'=>'123456789'],['client_id'=>11,'lastname'=>'Guest','delete'=>1]]);
         self::assertSame([['client_id'=>9,'name'=>'Guest'],['client_id'=>10,'name'=>'Guest']],
             $this->service->lookup($this->caller,'guest')['guests']);
+    }
+
+    public function test_lookup_requires_refinement_when_many_matches(): void
+    {
+        $this->api->method('request')->willReturn(array_map(static fn(int $i)=>['client_id'=>$i,'lastname'=>'Guest '.$i], range(1,6)));
+        $result = $this->service->lookup($this->caller,'guest');
+        self::assertSame([], $result['guests']);
+        self::assertTrue($result['refine_name']);
+    }
+
+    public function test_lookup_matches_word_prefix_not_middle_of_word(): void
+    {
+        $this->api->method('request')->willReturn([['client_id'=>1,'lastname'=>'NotGuest'],['client_id'=>2,'lastname'=>'Anna Guest']]);
+        self::assertSame([['client_id'=>2,'name'=>'Anna Guest']],$this->service->lookup($this->caller,'guest')['guests']);
+    }
+
+    public function test_lookup_denied_before_directory_call(): void
+    {
+        $this->context->lookupDenied = true;
+        $this->api->expects(self::never())->method('request');
+        $this->expectException(ToolError::class);
+        $this->service->lookup($this->caller,'guest');
+    }
+
+    public function test_busy_before_write_is_retryable_with_same_key(): void
+    {
+        $this->lockBusy = true;
+        $this->api->method('request')->willReturnCallback(static fn($m)=>$m==='dash.getTransaction'?self::TX:[['product_id'=>10,'num'=>1]]);
+        $this->orders->expects(self::once())->method('appendToTransaction')->willReturn(['added'=>1]);
+        self::assertSame('not_sent',$this->service->append($this->caller,'request-0009',1,17,40,9,self::ITEMS,'',30000)['state']);
+        $this->lockBusy = false;
+        self::assertSame('check_required',$this->service->append($this->caller,'request-0009',1,17,40,9,self::ITEMS,'',30000)['state']);
+        self::assertSame('check_required',$this->service->append($this->caller,'request-0009',1,17,40,9,self::ITEMS,'',30000)['state']);
+    }
+
+    public function test_finish_failure_requires_same_key_status_not_another_write(): void
+    {
+        $this->context->finishFails = true;
+        $this->api->method('request')->willReturnCallback(static fn($m)=>$m==='dash.getTransaction'?self::TX:[['product_id'=>10,'num'=>1]]);
+        $this->orders->expects(self::once())->method('appendToTransaction')->willReturn(['added'=>1]);
+        $result = $this->service->append($this->caller,'request-0010',1,17,40,9,self::ITEMS,'',30000);
+        self::assertSame('check_required',$result['state']);
+        self::assertStringContainsString('same request_id',$result['message']);
+        self::assertSame('check_required',$this->service->append($this->caller,'request-0010',1,17,40,9,self::ITEMS,'',30000)['state']);
+    }
+
+    public function test_check_moved_between_read_and_write_is_rejected(): void
+    {
+        $seen = 0;
+        $this->api->method('request')->willReturnCallback(static function($m) use (&$seen) {
+            if ($m === 'dash.getTransaction') return ++$seen===1?self::TX:array_replace(self::TX,['table_id'=>18]);
+            return [['product_id'=>10,'num'=>1]];
+        });
+        $this->orders->expects(self::never())->method('appendToTransaction');
+        self::assertSame('rejected',$this->service->append($this->caller,'request-0011',1,17,40,9,self::ITEMS,'note',30000)['state']);
+    }
+
+    public function test_invalid_cart_count_is_rejected_before_write(): void
+    {
+        $this->orders->expects(self::never())->method('createOrder');
+        $this->expectException(ToolError::class);
+        $this->service->create($this->caller,'request-0012',1,17,9,[['product_id'=>10,'count'=>51]],'',999999);
+    }
+
+    public function test_cancelled_incoming_order_is_not_reported_accepted(): void
+    {
+        $this->guests->method('get')->willReturn(GuestProfile::fromPoster(['client_id'=>9,'lastname'=>'Guest']));
+        $this->orders->expects(self::once())->method('createOrder')->willReturn(['order_id'=>80]);
+        $this->feed->method('incomingOrder')->willReturn(['status'=>7,'transaction_id'=>null,'client_id'=>9]);
+        self::assertSame('check_required',$this->service->create($this->caller,'request-0013',1,17,9,self::ITEMS,'',30000)['state']);
+    }
+
+    public function test_unsupported_comment_is_rejected_before_write(): void
+    {
+        $this->orders->expects(self::never())->method('createOrder');
+        $this->expectException(ToolError::class);
+        $this->service->create($this->caller,'request-0014',1,17,9,self::ITEMS,'note 🙂',30000);
     }
 }

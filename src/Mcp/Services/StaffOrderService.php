@@ -6,6 +6,7 @@ namespace App\Mcp\Services;
 use App\Delivery\Contracts\GuestDirectoryInterface;
 use App\Delivery\Contracts\PosterOrderFeedInterface;
 use App\Delivery\Domain\GuestProfile;
+use App\Delivery\Domain\OrderStage;
 use App\Delivery\Services\PosterOrderFeed;
 use App\Mcp\Contracts\StaffOrderContextInterface;
 use App\Mcp\Domain\Caller;
@@ -16,6 +17,7 @@ use App\Order\Contracts\PosterLocationProviderInterface;
 use App\Order\Contracts\PosterMenuProviderInterface;
 use App\Order\Domain\CartLine;
 use App\Order\Services\CartPricer;
+use App\OnlineOrder\Services\PosterIncomingOrderWriter;
 use App\Payday3\Contracts\NamedLockInterface;
 use App\Payday3\Contracts\PosterApiProviderInterface;
 
@@ -37,9 +39,10 @@ final class StaffOrderService
     /** Only name and ID, never guest contact/profile or balance data. */
     public function lookup(Caller $caller, string $name): array
     {
-        $this->context->userId($caller, false);
+        $userId = $this->context->userId($caller, false);
         $name = self::normalName($name);
         if (mb_strlen($name) < 3 || mb_strlen($name) > 120) throw new ToolError('Enter a guest name (3–120 characters).');
+        $this->context->reserveGuestLookup($userId);
         // The list API may ignore a search parameter. Filter locally and disclose
         // that this is bounded; never treat an incomplete result as unique.
         $rows = $this->poster->client()->request('clients.getClients', ['num' => 1000], 'GET');
@@ -48,12 +51,15 @@ final class StaffOrderService
         foreach ($rows as $row) {
             if (!is_array($row) || (string)($row['delete'] ?? '0') === '1') continue;
             $guest = GuestProfile::fromPoster($row);
-            if ($guest->clientId > 0 && $guest->displayName() !== '' && str_contains(self::normalName($guest->displayName()), $name)) {
+            if ($guest->clientId > 0 && $guest->displayName() !== ''
+                && preg_match('/(?:^|[^\\p{L}\\p{N}])' . preg_quote($name, '/') . '/u', self::normalName($guest->displayName()))) {
                 $matches[$guest->clientId] = ['client_id' => $guest->clientId, 'name' => $guest->displayName()];
+                if (count($matches) > 5) {
+                    return ['guests' => [], 'truncated' => true, 'refine_name' => true];
+                }
             }
         }
-        return ['guests' => array_slice(array_values($matches), 0, 30),
-            'truncated' => count($rows) >= 1000 || count($matches) > 30];
+        return ['guests' => array_values($matches), 'truncated' => count($rows) >= 1000];
     }
 
     public function openChecks(Caller $caller, int $spotId, int $tableId): array
@@ -88,7 +94,7 @@ final class StaffOrderService
         $lines = self::lines($items, $comment);
         if ($guest <= 0) throw new ToolError('Select an existing guest ID.');
         return $this->write($caller, $id, ['create', $spot, $table, $guest, $items, $comment, $max],
-            function (int $userId) use ($caller, $id, $spot, $table, $guest, $lines, $comment, $max): array {
+            function (int $userId, callable $markSent) use ($caller, $id, $spot, $table, $guest, $lines, $comment, $max): array {
                 $this->table($spot, $table);
                 $card = $this->guests->get($guest);
                 if ($card === null || $card->clientId !== $guest) throw new ToolError('Guest ID not found.');
@@ -100,6 +106,7 @@ final class StaffOrderService
                 // precedes this call and survives a transport/process failure.
                 $this->context->userId($caller, true);
                 try {
+                    $markSent();
                     $created = $this->orders->createOrder($spot, $table, $marker . "\n" . $comment, $lines, $guest);
                     $incomingId = (int)($created['order_id'] ?? 0);
                     if ($incomingId <= 0) return $base + ['state' => 'check_required'];
@@ -115,8 +122,8 @@ final class StaffOrderService
         $lines = self::lines($items, $comment);
         if ($guest < 0 || $tx <= 0) throw new ToolError('Select explicit check and guest IDs.');
         return $this->write($caller, $id, ['append', $spot, $table, $tx, $guest, $items, $comment, $max],
-            function () use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max): array {
-                return $this->lock->synchronized('mcp_neworder_check_' . $tx, 4, function () use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max): array {
+            function (int $userId, callable $markSent) use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max): array {
+                return $this->lock->synchronized('mcp_neworder_check_' . $tx, 4, function () use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max, $markSent): array {
                     $tablet = $this->table($spot, $table);
                     $total = $this->price($lines, $max);
                     $current = $this->transaction($tx);
@@ -128,11 +135,14 @@ final class StaffOrderService
                     // The old neworder service replaces the transaction comment.
                     // Preserve an existing note instead of overwriting it.
                     $note = '';
+                    $oldComment = null;
                     if ($hasNotes) {
-                        if (!array_key_exists('comment', $current) || !is_string($current['comment'])) {
+                        $oldComment = self::checkComment($current);
+                        if ($oldComment === null) {
                             throw new ToolError('Current check comment unavailable; cannot preserve it safely.');
                         }
-                        $note = trim($current['comment'] . "\n" . $comment);
+                        $note = trim($oldComment . "\n" . $comment);
+                        self::assertPosterNote($note);
                     }
                     $expected = [];
                     $simple = true;
@@ -147,10 +157,12 @@ final class StaffOrderService
                     // have closed or moved the check during these reads.
                     $latest = $this->transaction($tx);
                     if (!$this->matches($latest, $spot, $table, $tx, $guest, true)
-                        || ($hasNotes && ($latest['comment'] ?? null) !== $current['comment'])) {
+                        || ($hasNotes && self::checkComment($latest) !== $oldComment)) {
                         throw new ToolError('Check changed before append; nothing sent.');
                     }
+                    $this->context->userId($caller, true);
                     try {
+                        $markSent();
                         $written = $this->orders->appendToTransaction($spot, $tablet, $tx, $note, $lines);
                         if ((int)($written['added'] ?? 0) !== count($lines)) return $base + ['state' => 'check_required'];
                         $after = $this->quantities($tx);
@@ -205,15 +217,24 @@ final class StaffOrderService
         $fingerprint = hash('sha256', json_encode(['staff_order_v1', $payload], JSON_THROW_ON_ERROR));
         $prior = $this->context->claim($userId, $key, $fingerprint);
         if ($prior !== null) return $this->status($caller, $id);
+        $sent = false;
         try {
-            $result = $send($userId);
+            $result = $send($userId, static function () use (&$sent): void { $sent = true; });
         } catch (ToolError $e) {
-            // ToolError is only thrown prior to the external mutation.
-            $result = ['request_id' => $id, 'state' => 'rejected', 'error' => $e->getMessage()];
+            $result = $sent ? ['request_id' => $id, 'state' => 'check_required']
+                : ['request_id' => $id, 'state' => 'rejected', 'error' => $e->getMessage()];
         } catch (\Throwable) {
-            $result = ['request_id' => $id, 'state' => 'check_required'];
+            $result = ['request_id' => $id, 'state' => $sent ? 'check_required' : 'not_sent'];
+            if (!$sent) $result['message'] = 'Order was not sent. Retry with the same request_id.';
         }
-        $this->context->finish($userId, $key, $result);
+        try {
+            $this->context->finish($userId, $key, $result);
+        } catch (\Throwable) {
+            // The reserved receipt still prevents a second submission; never
+            // report an ordinary error that could prompt a new request ID.
+            return array_replace($result, ['state' => 'check_required',
+                'message' => 'Receipt not finalized. Check status with the same request_id; do not use a new key.']);
+        }
         return $result;
     }
 
@@ -222,6 +243,9 @@ final class StaffOrderService
         $base['state'] = 'check_required';
         try {
             $incoming = $this->feed->incomingOrder((int)$base['poster_incoming_id']);
+            if ($incoming === null || ($incoming['status'] ?? null) === OrderStage::INCOMING_REJECTED) {
+                return $base;
+            }
             $base['incoming_guest_verified'] = $incoming !== null && ($incoming['client_id'] ?? null) === $base['client_id'];
             $tx = $incoming['transaction_id'] ?? null;
             if (is_int($tx) && $tx > 0) {
@@ -266,6 +290,15 @@ final class StaffOrderService
         return is_array($r) ? (isset($r[0]) && is_array($r[0]) ? $r[0] : $r) : [];
     }
 
+    /** Poster returns transaction_comment; accept the older alias only if consistent. */
+    private static function checkComment(array $row): ?string
+    {
+        $current = $row['transaction_comment'] ?? null;
+        $legacy = $row['comment'] ?? null;
+        if (is_string($current) && is_string($legacy) && $current !== $legacy) return null;
+        return is_string($current) ? $current : (is_string($legacy) ? $legacy : null);
+    }
+
     private function matches(array $row, int $spot, int $table, int $tx, int $guest, bool $open): bool
     {
         return (int)($row['transaction_id'] ?? 0) === $tx && (int)($row['spot_id'] ?? 0) === $spot
@@ -289,6 +322,7 @@ final class StaffOrderService
     public static function lines(array $items, string $comment): array
     {
         if (!array_is_list($items) || count($items) < 1 || count($items) > 20 || mb_strlen($comment) > 300) throw new ToolError('Invalid cart or comment.');
+        self::assertPosterNote($comment);
         $lines = [];
         foreach ($items as $row) {
             if (!is_array($row) || array_diff_key($row, array_flip(['product_id','count','modificator_id','modifications','comment']))
@@ -296,6 +330,7 @@ final class StaffOrderService
                 || !is_int($row['count'] ?? null) || $row['count'] < 1 || $row['count'] > 50
                 || (array_key_exists('modificator_id',$row) && (!is_int($row['modificator_id']) || $row['modificator_id'] < 0))
                 || (array_key_exists('comment',$row) && (!is_string($row['comment']) || mb_strlen($row['comment']) > 300))) throw new ToolError('Invalid cart line.');
+            self::assertPosterNote($row['comment'] ?? '');
             $mods = $row['modifications'] ?? [];
             if (!is_array($mods) || !array_is_list($mods) || count($mods)>20) throw new ToolError('Invalid modifications.');
             $seen = [];
@@ -312,6 +347,12 @@ final class StaffOrderService
     private static function validId(string $id): void
     {
         if (!preg_match('/\A[A-Za-z0-9_.:-]{8,64}\z/', $id)) throw new ToolError('request_id must contain 8–64 stable ASCII characters.');
+    }
+    private static function assertPosterNote(string $comment): void
+    {
+        if (PosterIncomingOrderWriter::posterSafe($comment) !== trim($comment)) {
+            throw new ToolError('Comment contains characters unsupported by Poster. Rephrase before sending.');
+        }
     }
     private static function key(string $id): string { return 'staff-' . substr(hash('sha256', $id), 0, 58); }
     private static function marker(int $user, string $id): string { return 'MCP neworder ' . substr(hash('sha256', $user . ':' . $id), 0, 24); }

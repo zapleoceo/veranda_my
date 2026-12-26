@@ -9,6 +9,7 @@ use App\Mcp\Domain\Caller;
 interface StaffOrderContextInterface
 {
     public function userId(Caller $caller, bool $write): int;
+    public function reserveGuestLookup(int $userId): void;
     public function claim(int $userId, string $key, string $fingerprint): ?array;
     public function finish(int $userId, string $key, array $result): void;
     public function status(int $userId, string $key): array;
