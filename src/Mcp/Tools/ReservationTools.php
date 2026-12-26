@@ -6,6 +6,7 @@ namespace App\Mcp\Tools;
 
 use App\Mcp\Domain\Args;
 use App\Mcp\Domain\Tool;
+use App\Mcp\Domain\ToolError;
 use App\Services\ReservationsService;
 
 /** Брони с сайта. */
@@ -34,6 +35,20 @@ final class ReservationTools extends AbstractToolset
                     $keep  = array_flip(self::FIELDS);
                     return ['range' => $range->asArray(), 'reservations' => array_map(static fn (array $r) => array_intersect_key($r, $keep), $rows)];
                 }),
+            new Tool('reservation_get', 'Бронь по ID',
+                'Получить одну действующую бронь без имени, контактов, комментариев и QR.',
+                ['reservations'],
+                ['reservation_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID брони.']],
+                function (Args $a): array {
+                    $id = $a->int('reservation_id');
+                    $row = $this->get(ReservationsService::class)->getReservation($id);
+                    // Match the list API: only rows with SQL NULL deleted_at are visible.
+                    if (!is_array($row) || !array_key_exists('deleted_at', $row) || $row['deleted_at'] !== null) {
+                        throw new ToolError('Reservation not found.');
+                    }
+                    return ['reservation' => array_intersect_key($row, array_flip(self::FIELDS))];
+                },
+                required: ['reservation_id']),
         ];
     }
 }

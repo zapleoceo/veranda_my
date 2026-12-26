@@ -47,7 +47,7 @@ final class ToolCatalogTest extends TestCase
             'bloggers'   => [['bloggers'], ['bloggers_report']],
             'кухня'      => [['kitchen_online'], ['kitchen_now']],
             'таблица'    => [['rawdata'], ['kitchen_receipts']],
-            'брони'      => [['reservations'], ['reservations_list']],
+            'брони'      => [['reservations'], ['reservations_list', 'reservation_get']],
             'зарплаты'   => [['employees'], []],
         ];
     }
@@ -117,7 +117,7 @@ final class ToolCatalogTest extends TestCase
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(30, $tools);
+        self::assertCount(31, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);
