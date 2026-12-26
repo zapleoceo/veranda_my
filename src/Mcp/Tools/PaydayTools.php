@@ -20,7 +20,10 @@ use App\Payday3\Contracts\PosterSuppliesServiceInterface;
 use App\Payday3\Http\Actions\InDataAction;
 use App\Payday3\Http\JsonResponder;
 use App\Payday3\Http\PageDataAssembler;
+use App\Payday3\Services\PosterCashShiftReader;
 use App\Payday3\Services\PosterCheckService;
+use App\Payday3\Services\PosterSupplyCatalog;
+use App\Payday3\Services\PosterSupplyReader;
 
 /** Payday3 — сверка денег дня. */
 final class PaydayTools extends AbstractToolset
@@ -98,6 +101,42 @@ final class PaydayTools extends AbstractToolset
                 'Поставки Poster за период и счета, с которых они оплачены.',
                 $p, Args::RANGE,
                 fn (Args $a) => $this->get(PosterSuppliesServiceInterface::class)->listWithAccounts($a->range())),
+
+            new Tool('payday_supply', 'Payday: одна поставка',
+                'Заголовок и позиции накладной Poster по её точному ID. Поля без подтверждённых денежных единиц опущены.',
+                $p, ['supply_id' => ['type' => 'integer', 'minimum' => 1]],
+                fn (Args $a) => $this->get(PosterSupplyReader::class)->detail($a->int('supply_id')), ['supply_id']),
+
+            new Tool('payday_supply_items', 'Payday: позиции поставки',
+                'Позиции накладной Poster по ID. Поля *_minor содержат суммы в минимальных денежных единицах, без пересчёта.',
+                $p, ['supply_id' => ['type' => 'integer', 'minimum' => 1]],
+                fn (Args $a) => $this->get(PosterSupplyReader::class)->ingredients($a->int('supply_id')), ['supply_id']),
+
+            new Tool('payday_supply_catalog', 'Payday: справочник поставок',
+                'Один из четырёх справочников Poster: поставщики, ингредиенты, склады, фасовки. Поиск по имени. '
+                . 'Для следующей страницы передайте next_after_id как after_id.',
+                $p, [
+                    'kind' => ['type' => 'string', 'enum' => PosterSupplyCatalog::KINDS],
+                    'search' => ['type' => 'string', 'maxLength' => 100],
+                    'after_id' => ['type' => 'integer', 'minimum' => 1],
+                    'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 200, 'default' => 100],
+                ], fn (Args $a) => $this->get(PosterSupplyCatalog::class)->read(
+                    $a->oneOf('kind', PosterSupplyCatalog::KINDS, ''),
+                    $a->string('search'), $a->int('after_id', 0), $a->int('limit', 100),
+                ), ['kind']),
+
+            new Tool('payday_cash_shift', 'Payday: одна кассовая смена',
+                'Сведения о смене Poster по точному cash_shift_id. Подтверждённые денежные поля приводятся к VND.',
+                $p, ['cash_shift_id' => ['type' => 'integer', 'minimum' => 1]],
+                fn (Args $a) => ['shift' => $this->get(PosterCashShiftReader::class)->getShift($a->int('cash_shift_id'))],
+                ['cash_shift_id']),
+
+            new Tool('payday_cash_shift_transaction', 'Payday: одна операция смены',
+                'Сведения об операции по точному ID. amount_vnd остаётся null, если масштаб tr_amount не установлен.',
+                $p, ['cash_shift_transaction_id' => ['type' => 'integer', 'minimum' => 1]],
+                fn (Args $a) => ['transaction' => $this->get(PosterCashShiftReader::class)->getTransaction(
+                    $a->int('cash_shift_transaction_id'),
+                )], ['cash_shift_transaction_id']),
 
             new Tool('payday_checks', 'Payday: чеки Poster',
                 'Чеки за период с позициями: открытые (status 1), закрытые (2) и удалённые (3). С transaction_id — один чек.',

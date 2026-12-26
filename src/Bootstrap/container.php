@@ -62,6 +62,9 @@ use App\Payday3\Contracts\PosterCheckServiceInterface;
 use App\Payday3\Services\PosterApiProvider;
 use App\Payday3\Services\TelegramNotifier;
 use App\Payday3\Services\PosterCashShiftService;
+use App\Payday3\Services\PosterCashShiftReader;
+use App\Payday3\Services\PosterSupplyCatalog;
+use App\Payday3\Services\PosterSupplyReader;
 use App\Payday3\Services\PosterSuppliesService;
 use App\Payday3\Services\PosterCheckService;
 use App\Payday3\Services\PosterLookupService;
@@ -363,6 +366,9 @@ return [
 
     PosterCashShiftServiceInterface::class  => fn($c) => new PosterCashShiftService($c->get(PosterApiProviderInterface::class)),
     PosterSuppliesServiceInterface::class   => fn($c) => new PosterSuppliesService($c->get(PosterApiProviderInterface::class)),
+    PosterCashShiftReader::class            => fn($c) => new PosterCashShiftReader($c->get(PosterApiProviderInterface::class)),
+    PosterSupplyCatalog::class             => fn($c) => new PosterSupplyCatalog($c->get(PosterApiProviderInterface::class)),
+    PosterSupplyReader::class              => fn($c) => new PosterSupplyReader($c->get(PosterApiProviderInterface::class)),
     PosterCheckServiceInterface::class      => fn($c) => new PosterCheckService(
         $c->get(PosterApiProviderInterface::class),
         $c->get(TelegramNotifierInterface::class),

@@ -1,0 +1,88 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Payday3\Services;
+
+use App\Payday3\Contracts\PosterApiProviderInterface;
+
+/** Narrow projections of the Poster directories used to read supplies. */
+final class PosterSupplyCatalog
+{
+    public const KINDS = ['suppliers', 'ingredients', 'storages', 'packs'];
+
+    private const DIRECTORIES = [
+        'suppliers' => ['storage.getSuppliers', 'supplier_id', 'supplier_name', null],
+        'ingredients' => ['menu.getIngredients', 'ingredient_id', 'ingredient_name', 'ingredient_unit'],
+        'storages' => ['storage.getStorages', 'storage_id', 'storage_name', null],
+        'packs' => ['storage.getPacks', 'pack_id', 'name', 'unit'],
+    ];
+
+    public function __construct(private readonly PosterApiProviderInterface $poster) {}
+
+    /** @return array{kind:string, items:list<array<string,mixed>>, next_after_id:?int} */
+    public function read(string $kind, string $search, int $afterId, int $limit): array
+    {
+        if (!isset(self::DIRECTORIES[$kind])) {
+            throw new \InvalidArgumentException('Неизвестный справочник поставок.');
+        }
+        if ($afterId < 0 || $limit < 1 || $limit > 200 || mb_strlen($search) > 100) {
+            throw new \InvalidArgumentException('Неверный поиск, курсор или размер страницы справочника.');
+        }
+
+        [$method, $idKey, $nameKey, $unitKey] = self::DIRECTORIES[$kind];
+        $rows = $this->poster->client()->request($method, [], 'GET');
+        if (!is_array($rows) || !array_is_list($rows)) {
+            throw new \UnexpectedValueException('Poster did not return a directory list.');
+        }
+
+        $items = [];
+        foreach ($rows as $row) {
+            if (!is_array($row)) {
+                throw new \UnexpectedValueException('Poster returned an invalid directory entry.');
+            }
+            if ((int)($row['delete'] ?? 0) === 1 || ($kind === 'ingredients' && (int)($row['hidden'] ?? 0) === 1)) {
+                continue;
+            }
+            $rawId = $row[$idKey] ?? null;
+            $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            $name = $row[$nameKey] ?? null;
+            $basePack = $kind === 'packs' && in_array($row['type'] ?? null, [0, '0'], true);
+            if ((!is_int($rawId) && !is_string($rawId)) || $id === false || !is_string($name)
+                || (trim($name) === '' && !$basePack)) {
+                throw new \UnexpectedValueException('Poster directory entry has no valid ID or name.');
+            }
+            if ($id <= $afterId || ($search !== '' && mb_stripos($name, $search) === false)) {
+                continue;
+            }
+            $item = ['id' => $id, 'name' => trim($name) !== '' ? trim($name) : null];
+            if ($unitKey !== null) {
+                $unit = $row[$unitKey] ?? null;
+                $item['unit'] = in_array($unit, ['kg', 'p', 'l'], true) ? $unit : null;
+            }
+            if ($kind === 'packs') {
+                $count = $row['count'] ?? null;
+                $item['quantity'] = is_numeric($count) && is_finite((float)$count) && (float)$count > 0
+                    ? (string)$count : null;
+                $item['type'] = match ($row['type'] ?? null) {
+                    0, '0' => 'base',
+                    1, '1' => 'custom',
+                    default => null,
+                };
+            }
+            if (isset($items[$id]) && $items[$id] !== $item) {
+                throw new \UnexpectedValueException('Poster returned conflicting directory entries for the same ID.');
+            }
+            $items[$id] = $item;
+        }
+
+        ksort($items, SORT_NUMERIC);
+        $page = array_slice(array_values($items), 0, $limit);
+
+        return [
+            'kind' => $kind,
+            'items' => $page,
+            'next_after_id' => count($items) > $limit ? $page[array_key_last($page)]['id'] : null,
+        ];
+    }
+}
