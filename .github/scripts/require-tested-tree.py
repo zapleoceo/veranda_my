@@ -18,13 +18,26 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", *args], text=True).strip()
 
 
-def fetch(path: str) -> dict[str, Any]:
+def fetch(path: str) -> Any:
     request = Request("https://api.github.com" + path, headers={
         "Accept": "application/vnd.github+json",
         "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
     })
     with urlopen(request, timeout=20) as response:
         return json.load(response)
+
+
+def merged_at_for(repo: str, head: str, topic: str) -> datetime | None:
+    pulls = fetch(f"/repos/{repo}/commits/{head}/pulls?per_page=100")
+    merged = [
+        pr for pr in pulls
+        if pr["merge_commit_sha"] == head and pr["merged_at"] and pr["state"] == "closed"
+        and pr["base"]["ref"] == "main" and pr["base"]["repo"]["full_name"] == repo
+        and pr["head"]["sha"] == topic and pr["head"]["repo"]["full_name"] == repo
+    ]
+    if len(pulls) < 100 and len(merged) == 1:
+        return datetime.fromisoformat(merged[0]["merged_at"])
+    return None
 
 
 def verified_run(run: dict[str, Any], repo: str, topic: str) -> bool:
@@ -90,12 +103,12 @@ def main() -> int:
     try:
         head, *parents = git("rev-list", "--parents", "-1", "HEAD").split()
         if (head == os.environ["GITHUB_SHA"] and len(parents) == 2
-                and parents[0] == os.environ["PUSH_BEFORE"]
-                and verified_premerge(
-                    os.environ["GITHUB_REPOSITORY"], parents[1], git("rev-parse", "HEAD^{tree}"),
-                    datetime.fromisoformat(git("show", "-s", "--format=%cI", "HEAD")),
-                )):
-            return 0
+                and parents[0] == os.environ["PUSH_BEFORE"]):
+            repo, topic = os.environ["GITHUB_REPOSITORY"], parents[1]
+            merged_at = merged_at_for(repo, head, topic)
+            tree = git("rev-parse", "HEAD^{tree}")
+            if merged_at is not None and verified_premerge(repo, topic, tree, merged_at):
+                return 0
     except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as error:
         print(f"Unable to verify premerge CI ({type(error).__name__})", file=sys.stderr)
     print("No successful premerge CI for this exact tree. Deployment stopped. "
