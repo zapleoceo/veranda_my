@@ -28,4 +28,13 @@ if ($command === 'consume') {
         $token = $tokens->issue($argument, 'гонка');
         if ($token !== null) echo $token, "\n";
     }
+} elseif ($command === 'staff-retry') {
+    echo (new \App\Mcp\Repositories\OrderRequestRepository($db))->claim(1, $argument, hash('sha256', 'retry-cart')) === null ? 'yes' : 'no';
+} elseif ($command === 'staff-lookup') {
+    try {
+        (new \App\Mcp\Services\StaffOrderContext($db))->reserveGuestLookup((int)$argument);
+        echo 'yes';
+    } catch (\App\Mcp\Domain\ToolError) {
+        echo 'no';
+    }
 }

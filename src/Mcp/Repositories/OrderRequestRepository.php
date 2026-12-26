@@ -28,7 +28,17 @@ final class OrderRequestRepository
         if ($row === null || !hash_equals($row['fingerprint'], $fingerprint)) {
             throw new ToolError('Этот request_id уже использован для другого заказа.');
         }
-        return self::decode($row['result_json'], $requestId);
+        $result = self::decode($row['result_json'], $requestId);
+        // Only a receipt explicitly recorded before any external write is retryable.
+        // The CAS ensures that simultaneous retries cannot both reserve the same key.
+        if (($result['state'] ?? '') === 'not_sent' && $row['result_json'] !== null) {
+            $reserved = $this->db->query("UPDATE {$table} SET result_json = NULL
+                WHERE user_id = ? AND request_id = ? AND fingerprint = ? AND result_json = ?",
+                [$userId, $requestId, $fingerprint, $row['result_json']])->rowCount();
+            if ($reserved === 1) return null;
+            return $this->status($userId, $requestId);
+        }
+        return $result;
     }
 
     /** Persistent correlation, stored before the first Poster create.

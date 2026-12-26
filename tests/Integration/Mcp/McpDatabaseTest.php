@@ -74,7 +74,7 @@ final class McpDatabaseTest extends TestCase
             name VARCHAR(100) NULL, telegram_username VARCHAR(100) NULL, telegram_user_id BIGINT NULL UNIQUE
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
         Schema::ensure($this->db);
-        foreach (['users', 'mcp_tokens', 'mcp_calls', 'mcp_oauth_codes', 'mcp_order_requests', 'mcp_order_reservations', 'mcp_write_grants'] as $t) $this->db->query("DELETE FROM {$t}");
+        foreach (['users', 'mcp_tokens', 'mcp_calls', 'mcp_oauth_codes', 'mcp_order_requests', 'mcp_order_reservations', 'mcp_write_grants', 'mcp_guest_lookup_windows'] as $t) $this->db->query("DELETE FROM {$t}");
         $this->tokens = new TokenRepository($this->db);
         $this->codes  = new OAuthRepository($this->db);
         $this->addUser('staff@example.com', '{"schedule":1}');
@@ -174,6 +174,32 @@ final class McpDatabaseTest extends TestCase
         self::assertFalse((new TokenAuthenticator($this->tokens))->authenticate('Bearer ' . $token)->writeEnabled);
     }
 
+    public function test_staff_order_context_rechecks_live_permission_and_write_grant(): void
+    {
+        $this->addUser('orders@example.com', '{"neworder":1}');
+        $token = (string)$this->tokens->issue('orders@example.com', 'manager');
+        $auth = new TokenAuthenticator($this->tokens);
+        $row = $this->tokens->find($token);
+        self::assertTrue($this->tokens->setWrite($row['id'],'orders@example.com',true));
+        $caller = $auth->authenticate('Bearer ' . $token);
+        $context = new \App\Mcp\Services\StaffOrderContext($this->db);
+        $user = $context->userId($caller, true);
+        self::assertGreaterThan(0,$user);
+        self::assertNull($context->claim($user,'staff-key-0001',hash('sha256','cart')));
+        self::assertSame('check_required',$context->status($user,'staff-key-0001')['state']);
+        $context->finish($user,'staff-key-0001',['state'=>'accepted']);
+        self::assertSame('accepted',$context->status($user,'staff-key-0001')['state']);
+        self::assertTrue($this->tokens->setWrite($row['id'],'orders@example.com',false));
+        try {
+            $context->userId($caller,true);
+            self::fail('revoked write grant accepted');
+        } catch (\App\Mcp\Domain\ToolError) {}
+        self::assertSame($user,$context->userId($caller,false));
+        $this->db->query("UPDATE users SET permissions_json = '{}' WHERE id = ?",[$user]);
+        $this->expectException(\App\Mcp\Domain\ToolError::class);
+        $context->userId($caller,false);
+    }
+
     public function test_order_request_never_replays_and_is_owner_scoped(): void
     {
         $repo = new \App\Mcp\Repositories\OrderRequestRepository($this->db);
@@ -194,6 +220,47 @@ final class McpDatabaseTest extends TestCase
         } catch (\App\Mcp\Domain\ToolError) {
             self::assertSame($result, $repo->status(1, $id));
         }
+    }
+
+    public function test_guest_lookup_budget_is_per_employee_and_persistent(): void
+    {
+        $context = new \App\Mcp\Services\StaffOrderContext($this->db);
+        $day = intdiv(time(), 86400) * 86400;
+        $this->db->query("INSERT INTO mcp_guest_lookup_windows (user_id, window_kind, window_start, calls) VALUES (1, 'day', ?, 60)", [$day]);
+        $context->reserveGuestLookup(2);
+        $this->expectException(\App\Mcp\Domain\ToolError::class);
+        $context->reserveGuestLookup(1);
+    }
+
+    public function test_only_explicit_not_sent_receipt_can_be_reserved_again(): void
+    {
+        $repo = new \App\Mcp\Repositories\OrderRequestRepository($this->db);
+        $id = 'staff-retry-test'; $hash = hash('sha256','retry-cart');
+        self::assertNull($repo->claim(1,$id,$hash));
+        $repo->finish(1,$id,['state'=>'not_sent']);
+        self::assertNull($repo->claim(1,$id,$hash));
+        self::assertSame('check_required',$repo->claim(1,$id,$hash)['state']);
+        $repo->finish(1,$id,['state'=>'check_required']);
+        self::assertSame('check_required',$repo->claim(1,$id,$hash)['state']);
+    }
+
+    public function test_concurrent_staff_retries_reserve_only_once(): void
+    {
+        $repo = new \App\Mcp\Repositories\OrderRequestRepository($this->db);
+        $id = 'staff-retry-race'; $hash = hash('sha256','retry-cart');
+        self::assertNull($repo->claim(1,$id,$hash));
+        $repo->finish(1,$id,['state'=>'not_sent']);
+        $results = $this->race('staff-retry',$id,5);
+        self::assertCount(1,array_filter($results,static fn($s)=>$s==='yes'));
+        self::assertSame('check_required',$repo->status(1,$id)['state']);
+    }
+
+    public function test_concurrent_lookup_budget_cannot_be_exceeded(): void
+    {
+        $day = intdiv(time(), 86400) * 86400;
+        $this->db->query("INSERT INTO mcp_guest_lookup_windows (user_id, window_kind, window_start, calls) VALUES (1, 'day', ?, 59)", [$day]);
+        $results = $this->race('staff-lookup','1',5);
+        self::assertCount(1,array_filter($results,static fn($s)=>$s==='yes'));
     }
 
     public function test_order_correlation_is_immutable_and_owner_scoped(): void

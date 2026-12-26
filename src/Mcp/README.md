@@ -13,7 +13,7 @@
   `Services/RedirectUris.php`. Регистрация программы ничего не пишет в базу (`Services/ClientId.php`).
 - **Журнал.** Каждый вызов — строка в `mcp_calls`: сотрудник, токен, инструмент, аргументы (вместо свободного текста — его длина), итог.
   Хранится 180 дней. Если записать не вышло, данные не отдаются.
-- **Чего не отдаём.** Имена и контакты гостей, комментарии к броням, текст банковских переводов от гостей, удалённые брони, скрытые письма и платежи,
+- **Чего не отдаём.** Контакты гостей и имена за пределами нового инструмента заказа, комментарии к броням, текст банковских переводов от гостей, удалённые брони, скрытые письма и платежи,
   ставки сотрудников, почту блогеров. Открывать ли их, решает владелец.
 - **Первый инструмент записи — личный самовывоз.** `order_pickup_create` вызывает существующий
   OrderPlacementService, а не собственную реализацию Poster. Требуется право neworder, активный
@@ -24,7 +24,17 @@
   новый заказ. Номер резерва сохраняется до обращения к Poster; при потере ответа order_pickup_status
   проверяет тот же номер и точную метку Poster без записи. Если итог неизвестен, не выдавайте новый ключ.
   Статус placed означает создание заказа, не готовность и не оплату.
-  Запись в журнал до изменения обязательна. Остальные инструменты пока только чтение.
+  Запись в журнал до изменения обязательна.
+
+## Staff neworder
+
+- order_open_checks now returns spot_id, table_id, transaction_id, client_id and guest_name (null if unknown).
+- order_guest_lookup returns only a small set of guest IDs and names; refine ambiguous queries and never guess a guest. A staff-level request limit applies across tokens.
+- order_staff_create creates a dine-in incoming order for an explicitly selected existing guest.
+- order_staff_append adds items to the exact currently open check and expected guest; zero is valid only for explicitly unbound checks. The existing note is preserved. It does not change the guest, close, pay, or debit a deposit.
+- Both require the existing neworder right and the token's write grant, rechecked immediately before writing. Menu cost is bounded before any mutation. A durable user-scoped receipt is claimed before the external call, with a distinct staff request key. Only an explicitly recorded not_sent result can be retried with the same ID. A different payload with the same ID is rejected.
+- order_staff_status is read-only. accepted means the incoming order exists but a matching POS check is not proven yet. For create, verified refers to the guest and matching table/check, not the individual products. For append, verified includes the available product quantities. check_required means the outcome cannot be fully verified; never issue a fresh request ID to retry. Modifiers are sent through the existing OrdersService, but the basic transaction-product response is insufficient to verify their exact add-on configuration.
+- No guest contacts, balances, payment instruments, or unrelated records are returned. A real order requires explicit user instruction, including target, contents and cost; use mocks for tests.
 
 ## Как добавить инструмент
 
@@ -38,6 +48,6 @@
 
 ## Таблицы
 
-`mcp_tokens`, `mcp_calls`, `mcp_write_grants`, `mcp_order_requests`, `mcp_order_reservations`, `mcp_oauth_codes` — создаются сами (`Repositories/Schema.php`).
+`mcp_tokens`, `mcp_calls`, `mcp_write_grants`, `mcp_order_requests`, `mcp_order_reservations`, `mcp_guest_lookup_windows`, `mcp_oauth_codes` — создаются сами (`Repositories/Schema.php`).
 
 Тесты: `tests/Unit/Mcp`, а на настоящей MariaDB — `tests/Integration/Mcp` (отдельная проверка в `ci.yml`).

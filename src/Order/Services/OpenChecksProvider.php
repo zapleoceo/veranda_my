@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Order\Services;
 
+use App\Delivery\Services\PosterOrderFeed;
 use App\Order\Contracts\OpenChecksProviderInterface;
 use App\Order\Domain\OpenCheck;
 use App\Payday3\Contracts\PosterApiProviderInterface;
@@ -40,6 +41,8 @@ final class OpenChecksProvider implements OpenChecksProviderInterface
         $out = [];
         foreach ($txs as $tr) {
             if (!is_array($tr)) continue;
+            if (isset($tr['spot_id']) && (int)$tr['spot_id'] !== $spotId) continue;
+            if (isset($tr['status']) && (int)$tr['status'] !== 1) continue;
             if ((int)($tr['table_id'] ?? 0) !== $tableId) continue;
             $trId = (int)($tr['transaction_id'] ?? 0);
             if ($trId <= 0) continue;
@@ -65,6 +68,7 @@ final class OpenChecksProvider implements OpenChecksProviderInterface
                 sumVnd:        $sumVnd,
                 openedAt:      (string)($tr['date_start'] ?? ''),
                 itemSummary:   $summary,
+                clientId:      PosterOrderFeed::clientId($tr),
             );
         }
         return $out;

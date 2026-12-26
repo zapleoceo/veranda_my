@@ -41,7 +41,7 @@ final class ToolCatalogTest extends TestCase
             'нет прав'   => [[], []],
             'payday'     => [['payday'], ['payday_day', 'payday_expenses', 'payday_balances', 'payday_transfers', 'payday_cash_shifts', 'payday_supplies', 'payday_checks', 'payday_finance_lookup']],
             'cashflow'   => [['cashflow'], ['cashflow_month', 'cashflow_day_revenue', 'cashflow_day_checks', 'cashflow_day_column']],
-            'neworder'   => [['neworder'], ['order_menu', 'order_locations', 'order_open_checks', 'order_pickup_create', 'order_pickup_status']],
+            'neworder'   => [['neworder'], ['order_menu', 'order_locations', 'order_open_checks', 'order_pickup_create', 'order_pickup_status', 'order_guest_lookup', 'order_staff_create', 'order_staff_append', 'order_staff_status']],
             'stoplist'   => [['stoplist'], ['stoplist_active', 'stoplist_history']],
             'schedule'   => [['schedule'], ['schedule_current', 'schedule_staff', 'schedule_versions']],
             'bloggers'   => [['bloggers'], ['bloggers_report']],
@@ -63,6 +63,9 @@ final class ToolCatalogTest extends TestCase
         $registry = self::registry();
         $caller = new Caller('x@example.com', 1, ['neworder' => true]);
         self::assertNull($registry->find('order_pickup_create', $caller));
+        self::assertNull($registry->find('order_staff_create', $caller));
+        self::assertNull($registry->find('order_staff_append', $caller));
+        self::assertNotNull($registry->find('order_staff_status', $caller));
         self::assertNotNull($registry->find('order_pickup_status', $caller));
         self::assertNotNull($registry->find('order_pickup_create', new Caller('x@example.com', 1, ['neworder' => true], true)));
         self::assertNull($registry->find('order_pickup_create', new Caller('x@example.com', 1, ['schedule' => true], true)));
@@ -114,12 +117,12 @@ final class ToolCatalogTest extends TestCase
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(26, $tools);
+        self::assertCount(30, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);
             self::assertInstanceOf(\stdClass::class, $d->inputSchema->properties, $d->name);
-            self::assertSame($d->name !== 'order_pickup_create', $d->annotations->readOnlyHint);
+            self::assertSame(!in_array($d->name, ['order_pickup_create', 'order_staff_create', 'order_staff_append'], true), $d->annotations->readOnlyHint);
         }
     }
 

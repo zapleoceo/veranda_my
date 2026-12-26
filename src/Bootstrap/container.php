@@ -932,7 +932,19 @@ return [
         $c->get(Database::class),
         $c->get(\App\Delivery\Services\OrderPlacementService::class),
     ),
-    // Новый раздел = новый класс в этом списке.
+    \App\Mcp\Contracts\StaffOrderContextInterface::class => fn($c) => new \App\Mcp\Services\StaffOrderContext($c->get(Database::class)),
+    \App\Mcp\Services\StaffOrderService::class => fn($c) => new \App\Mcp\Services\StaffOrderService(
+        $c->get(\App\Mcp\Contracts\StaffOrderContextInterface::class),
+        $c->get(\App\Order\Contracts\OrdersServiceInterface::class),
+        $c->get(\App\Order\Contracts\OpenChecksProviderInterface::class),
+        $c->get(\App\Order\Contracts\PosterLocationProviderInterface::class),
+        $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
+        $c->get(\App\Delivery\Contracts\GuestDirectoryInterface::class),
+        $c->get(\App\Delivery\Contracts\PosterOrderFeedInterface::class),
+        $c->get(PosterApiProviderInterface::class),
+        $c->get(\App\Payday3\Contracts\NamedLockInterface::class),
+    ),
+    // New MCP toolsets are registered here.
     \App\Mcp\Services\ToolRegistry::class => function ($c) {
         $services = static fn(string $id): object => $c->get($id);
         return new \App\Mcp\Services\ToolRegistry([
