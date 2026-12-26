@@ -298,7 +298,8 @@ return [
         Config::get('MAIL_USER'),
         Config::get('MAIL_PASS'),
     ),
-    FinanceServiceInterface::class    => fn($c) => new FinancePosterService(
+    FinanceServiceInterface::class    => fn($c) => $c->get(FinancePosterService::class),
+    FinancePosterService::class       => fn($c) => new FinancePosterService(
         $c->get(PosterApiProviderInterface::class),
         $c->get(LocalSettingsRepositoryInterface::class),
     ),
@@ -960,6 +961,7 @@ return [
         $services = static fn(string $id): object => $c->get($id);
         return new \App\Mcp\Services\ToolRegistry([
             new \App\Mcp\Tools\PaydayTools($services),
+            new \App\Mcp\Tools\PaydayFinanceTools($services),
             new \App\Mcp\Tools\CashflowTools($services),
             new \App\Mcp\Tools\OrderTools($services),
             new \App\Mcp\Tools\StopListTools($services),

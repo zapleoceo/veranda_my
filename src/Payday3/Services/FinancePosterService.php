@@ -28,7 +28,7 @@ use App\Payday3\Domain\Money;
  */
 final class FinancePosterService implements FinanceServiceInterface
 {
-    /** @var array<string, list<mixed>> "from..to|account" → raw rows */
+    /** @var array<string, list<mixed>> */
     private array $memo = [];
 
     public function __construct(
@@ -36,8 +36,20 @@ final class FinancePosterService implements FinanceServiceInterface
         private readonly LocalSettingsRepositoryInterface $settings,
     ) {}
 
-    /** @return FinanceTransaction[] */
+    /** @return list<FinanceTransaction> */
     public function fetch(DateRange $range): array
+    {
+        return $this->read($range, false);
+    }
+
+    /** @return list<FinanceTransaction> */
+    public function fetchScoped(DateRange $range): array
+    {
+        return $this->read($range, true);
+    }
+
+    /** @return list<FinanceTransaction> */
+    private function read(DateRange $range, bool $strict): array
     {
         $api = $this->poster->client();
         $cfg = $this->settings->load();
@@ -61,21 +73,22 @@ final class FinancePosterService implements FinanceServiceInterface
         $vietnamId = $cfg->accountVietnamId;
         foreach (array_unique([$cfg->accountAndreyId, $cfg->accountTipsId, $vietnamId]) as $accountId) {
             if ((int) $accountId <= 0) continue;
-            $key = $range->from . '..' . $range->to . '|' . (int) $accountId;
-            if (isset($this->memo[$key])) {
-                $rows = array_merge($rows, $this->memo[$key]);
-                continue;
-            }
+            $key = ($strict ? 'scoped|' : '') . $range->from . '..' . $range->to . '|' . (int) $accountId;
             try {
-                $batch = $api->request('finance.getTransactions', [
-                    'dateFrom'   => date('Ymd', strtotime($range->from)),
-                    'dateTo'     => date('Ymd', strtotime($range->to)),
-                    'account_id' => (int) $accountId,
-                    'timezone'   => 'client',
-                ]);
-                $this->memo[$key] = is_array($batch) ? array_values($batch) : [];
+                if (!isset($this->memo[$key])) {
+                    $batch = $api->request('finance.getTransactions', [
+                        'dateFrom'   => date('Ymd', strtotime($range->from)),
+                        'dateTo'     => date('Ymd', strtotime($range->to)),
+                        'account_id' => (int) $accountId,
+                        'timezone'   => 'client',
+                    ]);
+                    if ($strict && !is_array($batch)) throw new \UnexpectedValueException('Недоступны транзакции Poster.');
+                    $this->memo[$key] = is_array($batch) ? array_values($batch) : [];
+                }
+                if ($strict) self::validateScope($this->memo[$key], (int) $accountId, $range);
                 $rows = array_merge($rows, $this->memo[$key]);
             } catch (\Throwable $e) {
+                if ($strict) throw new \UnexpectedValueException('Не удалось подтвердить полный ответ Poster за выбранный период.');
                 // Один счёт мог не ответить — второй всё ещё может дать данные.
                 Logger::get()->warning('payday3.finance_fetch_failed', [
                     'account_id' => (int) $accountId,
@@ -88,6 +101,7 @@ final class FinancePosterService implements FinanceServiceInterface
         $seen = [];
         foreach ($rows as $r) {
             if (!is_array($r)) continue;
+            if ($strict && (int) ($r['delete'] ?? 0) !== 0) continue;
             $isVietnam = $vietnamId > 0
                 && $vietnamId !== $cfg->accountAndreyId
                 && $vietnamId !== $cfg->accountTipsId
@@ -117,7 +131,27 @@ final class FinancePosterService implements FinanceServiceInterface
         return $out;
     }
 
-    /** Money spent, not moved to another Poster account. @param array<string,mixed> $r */
+    /** @param list<mixed> $rows */
+    private static function validateScope(array $rows, int $accountId, DateRange $range): void
+    {
+        foreach ($rows as $row) {
+            $date = is_array($row) ? ($row['date'] ?? null) : null;
+            if (!is_string($date)
+                || !preg_match('/\A\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2})?\z/', $date)
+                || substr($date, 0, 10) < $range->from || substr($date, 0, 10) > $range->to
+                || filter_var($row['account_id'] ?? null, FILTER_VALIDATE_INT) !== $accountId
+                || !filter_var($row['transaction_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+                || filter_var($row['amount'] ?? null, FILTER_VALIDATE_INT) === false
+            ) {
+                throw new \UnexpectedValueException('Poster вернул транзакции вне запрошенного счёта, периода или формата.');
+            }
+        }
+    }
+
+    /**
+     * Money spent, not moved to another Poster account.
+     * @param array<string,mixed> $r
+     */
     private static function isExpense(array $r): bool
     {
         return (float)($r['amount'] ?? 0) < 0
