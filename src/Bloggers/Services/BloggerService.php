@@ -257,6 +257,14 @@ final class BloggerService
         if ($clientId <= 0) {
             throw new BloggerError('err.no_blogger');
         }
+        $groupId = $this->cfg()['group_id'];
+        $row = $this->posterRow($clientId);
+        if ($row === null
+            || !in_array($row['client_id'] ?? null, [$clientId, (string) $clientId], true)
+            || !in_array($row['client_groups_id'] ?? null, [$groupId, (string) $groupId], true)) {
+            throw new BloggerError('err.not_found');
+        }
+
         $promocode = $this->normPromocode($promocode);
         $this->assertPromocodeFree($promocode, $clientId);
         $email = trim($email);
@@ -267,7 +275,7 @@ final class BloggerService
         $this->assertWithinLimit($d, $c, $lim);
 
         // Preserve socials from the current comment.
-        $current = BloggerMeta::decode((string) (($this->posterRow($clientId)['comment']) ?? ''));
+        $current = BloggerMeta::decode((string) ($row['comment'] ?? ''));
 
         $meta = new BloggerMeta(
             name: trim($name),
@@ -276,7 +284,7 @@ final class BloggerService
             socials: $current->socials,
         );
 
-        $this->poster->updateClient($this->cfg()['group_id'], $clientId, $promocode, $meta->encode(), $email, $d);
+        $this->poster->updateClient($groupId, $clientId, $promocode, $meta->encode(), $email, $d);
         $this->invalidateClients();
     }
 
