@@ -99,6 +99,7 @@ final class ToolCatalogTest extends TestCase
         self::assertContains('menu_admin_product', $names);
         self::assertContains('menu_admin_workshops', $names);
         self::assertContains('menu_admin_categories', $names);
+        self::assertContains('menu_admin_ingredient_category', $names);
         self::assertContains('menu_admin_prepacks', $names);
     }
 

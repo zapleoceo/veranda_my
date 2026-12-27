@@ -87,6 +87,40 @@ final class MenuAdminToolsTest extends TestCase
         ($tool->handler)(new Args(['category_id' => 8]), $admin);
     }
 
+    public function testIngredientCategoryReadsOneIdAndReturnsOnlyItsIdentity(): void
+    {
+        $poster = new ScriptedPoster([
+            'menu.getCategoryIngredients' => static fn (array $params) => match ($params['category_id']) {
+                5 => ['category_id' => '5', 'name' => 'Чай', 'id_1c' => 'ignored'],
+                6 => ['category_id' => '6', 'category_name' => 'Кофе'],
+                7 => null,
+                8 => ['category_id' => '9', 'category_name' => 'Другая запись'],
+            },
+        ]);
+        $registry = new ToolRegistry([new MenuAdminTools(static fn () => $poster)]);
+        $admin = new Caller('admin@example.com', 2, ['admin' => true]);
+        $ordering = new Caller('ordering@example.com', 1, ['neworder' => true], true);
+        self::assertNull($registry->find('menu_admin_ingredient_category', $ordering));
+        $tool = $registry->find('menu_admin_ingredient_category', $admin);
+        self::assertNotNull($tool);
+        self::assertTrue($tool->readOnly);
+        self::assertSame(['category_id'], $tool->required);
+
+        self::assertSame(['category' => ['category_id' => 5, 'category_name' => 'Чай']],
+            ($tool->handler)(new Args(['category_id' => 5]), $admin));
+        self::assertSame(['category' => ['category_id' => 6, 'category_name' => 'Кофе']],
+            ($tool->handler)(new Args(['category_id' => 6]), $admin));
+        self::assertSame(['category' => null], ($tool->handler)(new Args(['category_id' => 7]), $admin));
+        self::assertSame([
+            ['method' => 'menu.getCategoryIngredients', 'params' => ['category_id' => 5], 'http' => 'GET'],
+            ['method' => 'menu.getCategoryIngredients', 'params' => ['category_id' => 6], 'http' => 'GET'],
+            ['method' => 'menu.getCategoryIngredients', 'params' => ['category_id' => 7], 'http' => 'GET'],
+        ], $poster->calls);
+
+        $this->expectException(\UnexpectedValueException::class);
+        ($tool->handler)(new Args(['category_id' => 8]), $admin);
+    }
+
     public function testPrepackDetailRejectsADifferentPosterProduct(): void
     {
         $poster = new ScriptedPoster(['menu.getPrepack' => ['product_id' => 18, 'product_name' => 'Тесто']]);
@@ -128,6 +162,7 @@ final class MenuAdminToolsTest extends TestCase
             'empty workshop ID' => ['menu_admin_workshops', 'workshop_id', ''],
             'null category ID' => ['menu_admin_categories', 'category_id', null],
             'empty category ID' => ['menu_admin_categories', 'category_id', ''],
+            'empty ingredient category ID' => ['menu_admin_ingredient_category', 'category_id', ''],
             'null prepack ID' => ['menu_admin_prepacks', 'product_id', null],
             'empty prepack ID' => ['menu_admin_prepacks', 'product_id', ''],
             'zero prepack ID' => ['menu_admin_prepacks', 'product_id', 0],
