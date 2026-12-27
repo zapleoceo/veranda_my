@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Infrastructure\Database;
 use App\Infrastructure\Logger;
 use App\Infrastructure\PosterApiClient;
+use App\Kitchen\TransactionPages;
 use App\Repositories\MetaRepository;
 
 /**
@@ -216,29 +217,17 @@ class KitchenSyncService
         // omit include_products/include_history — we only need status + close ts.
         $ymd      = str_replace('-', '', $date);
         $closedAt = []; // tx_id => closed_at|null, only for tx Poster says are closed
-        $offset   = 0;
-        $limit    = 100;
         try {
-            do {
-                $batch = (array) $this->poster->request('dash.getTransactions', [
-                    'dateFrom' => $ymd,
-                    'dateTo'   => $ymd,
-                    'status'   => 0,
-                    'limit'    => $limit,
-                    'offset'   => $offset,
-                ]);
-                foreach ($batch as $tx) {
-                    $txId = (int) ($tx['transaction_id'] ?? 0);
-                    if ($txId <= 0 || !isset($localOpen[$txId])) {
-                        continue;
-                    }
-                    if ((int) ($tx['status'] ?? 1) > 1) {
-                        $closedAt[$txId] = $this->_resolveClosedAt($tx);
-                    }
+            $transactions = TransactionPages::all(
+                fn(array $params) => $this->poster->request('dash.getTransactions', $params),
+                ['dateFrom' => $ymd, 'dateTo' => $ymd, 'status' => 0]
+            );
+            foreach ($transactions as $tx) {
+                $txId = (int) $tx['transaction_id'];
+                if (isset($localOpen[$txId]) && (int) ($tx['status'] ?? 1) > 1) {
+                    $closedAt[$txId] = $this->_resolveClosedAt($tx);
                 }
-                $count   = count($batch);
-                $offset += $limit;
-            } while ($count === $limit);
+            }
         } catch (\Throwable $e) {
             Logger::get()->warning('kitchen_sync.reconcile_failed', ['error' => $e->getMessage()]);
             return 0;
