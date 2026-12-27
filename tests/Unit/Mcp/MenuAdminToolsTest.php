@@ -121,6 +121,52 @@ final class MenuAdminToolsTest extends TestCase
         ($tool->handler)(new Args(['category_id' => 8]), $admin);
     }
 
+    public function testIngredientCategoriesReadOnlyListSharesAdminRoleAndSafeIdentity(): void
+    {
+        $poster = new ScriptedPoster([
+            'menu.getCategoriesIngredients' => [
+                ['category_id' => '5', 'name' => 'Meat', 'id_1c' => 'private'],
+                ['category_id' => 6, 'category_name' => 'Vegetables', 'extra' => 'ignored'],
+            ],
+        ]);
+        $registry = new ToolRegistry([new MenuAdminTools(static fn () => $poster)]);
+        $admin = new Caller('admin@example.com', 2, ['admin' => true]);
+        foreach (['neworder', 'payday', 'employees'] as $right) {
+            self::assertNull($registry->find('menu_admin_ingredient_categories',
+                new Caller('staff@example.com', 3, [$right => true], true)));
+        }
+        $tool = $registry->find('menu_admin_ingredient_categories', $admin);
+        self::assertNotNull($tool);
+        self::assertTrue($tool->readOnly);
+        self::assertSame([], $tool->required);
+        self::assertSame(['categories' => [
+            ['category_id' => 5, 'category_name' => 'Meat'],
+            ['category_id' => 6, 'category_name' => 'Vegetables'],
+        ]], ($tool->handler)(new Args([]), $admin));
+        self::assertSame([['method' => 'menu.getCategoriesIngredients', 'params' => [], 'http' => 'GET']], $poster->calls);
+    }
+
+    public function testIngredientCategoriesRejectMalformedOrDuplicateRows(): void
+    {
+        $admin = new Caller('admin@example.com', 2, ['admin' => true]);
+        foreach ([
+            null,
+            ['category_id' => 1, 'name' => 'not a list'],
+            [['category_id' => true, 'name' => 'invalid']],
+            [['category_id' => 2, 'name' => 'first'], ['category_id' => 2, 'name' => 'duplicate']],
+        ] as $response) {
+            $poster = new ScriptedPoster(['menu.getCategoriesIngredients' => $response]);
+            $tool = (new ToolRegistry([new MenuAdminTools(static fn () => $poster)]))
+                ->find('menu_admin_ingredient_categories', $admin);
+            try {
+                ($tool->handler)(new Args([]), $admin);
+                self::fail('Malformed category list must not be returned as valid data.');
+            } catch (\UnexpectedValueException) {
+                self::assertSame([['method' => 'menu.getCategoriesIngredients', 'params' => [], 'http' => 'GET']], $poster->calls);
+            }
+        }
+    }
+
     public function testPrepackDetailRejectsADifferentPosterProduct(): void
     {
         $poster = new ScriptedPoster(['menu.getPrepack' => ['product_id' => 18, 'product_name' => 'Тесто']]);
