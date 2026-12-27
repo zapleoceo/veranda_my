@@ -138,6 +138,12 @@ final class PaydayTools extends AbstractToolset
                 fn (Args $a) => ['ingredient' => $this->get(PosterSupplyCatalog::class)->ingredient($a->int('ingredient_id'))],
                 ['ingredient_id']),
 
+            new Tool('payday_pack', 'Payday: фасовка поставок',
+                'ID, название, единица, количество и тип фасовки по точному pack_id из справочника поставок.',
+                $p, ['pack_id' => ['type' => 'integer', 'minimum' => 1]],
+                fn (Args $a) => ['pack' => $this->get(PosterSupplyCatalog::class)->pack($a->int('pack_id'))],
+                ['pack_id']),
+
             new Tool('payday_cash_shift', 'Payday: одна кассовая смена',
                 'Сведения о смене Poster по точному cash_shift_id. Подтверждённые денежные поля приводятся к VND.',
                 $p, ['cash_shift_id' => ['type' => 'integer', 'minimum' => 1]],
