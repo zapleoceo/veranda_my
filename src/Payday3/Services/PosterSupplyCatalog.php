@@ -41,7 +41,7 @@ final class PosterSupplyCatalog
             if (!is_array($row)) {
                 throw new \UnexpectedValueException('Poster returned an invalid directory entry.');
             }
-            if ((int)($row['delete'] ?? 0) === 1 || ($kind === 'ingredients' && (int)($row['hidden'] ?? 0) === 1)) {
+            if (self::hiddenOrDeleted($row, $kind === 'ingredients')) {
                 continue;
             }
             $basePack = $kind === 'packs' && in_array($row['type'] ?? null, [0, '0'], true);
@@ -51,8 +51,7 @@ final class PosterSupplyCatalog
             }
             $item = ['id' => $id, 'name' => trim($name) !== '' ? trim($name) : null];
             if ($unitKey !== null) {
-                $unit = $row[$unitKey] ?? null;
-                $item['unit'] = in_array($unit, ['kg', 'p', 'l'], true) ? $unit : null;
+                $item['unit'] = self::unit($row[$unitKey] ?? null);
             }
             if ($kind === 'packs') {
                 $count = $row['count'] ?? null;
@@ -95,6 +94,37 @@ final class PosterSupplyCatalog
             throw new \UnexpectedValueException('Poster returned a different storage ID.');
         }
         return (int)($row['delete'] ?? 0) === 1 ? null : ['id' => $id, 'name' => trim($name)];
+    }
+
+    /** @return array{id:int,name:string,unit:?string}|null */
+    public function ingredient(int $ingredientId): ?array
+    {
+        [, $idKey, $nameKey, $unitKey] = self::DIRECTORIES['ingredients'];
+        $row = $this->poster->client()->request('menu.getIngredient', [$idKey => $ingredientId], 'GET');
+        if ($row === null || $row === [] || $row === ['response' => null]) {
+            return null;
+        }
+        if (!is_array($row)) {
+            throw new \UnexpectedValueException('Poster returned an invalid ingredient entry.');
+        }
+        [$id, $name] = self::identity($row, $idKey, $nameKey);
+        if ($id !== $ingredientId) {
+            throw new \UnexpectedValueException('Poster returned a different ingredient ID.');
+        }
+        if (self::hiddenOrDeleted($row, true)) {
+            return null;
+        }
+        return ['id' => $id, 'name' => trim($name), 'unit' => self::unit($row[$unitKey] ?? null)];
+    }
+
+    private static function hiddenOrDeleted(array $row, bool $checkHidden): bool
+    {
+        return (int)($row['delete'] ?? 0) === 1 || ($checkHidden && (int)($row['hidden'] ?? 0) === 1);
+    }
+
+    private static function unit(mixed $value): ?string
+    {
+        return in_array($value, ['kg', 'p', 'l'], true) ? $value : null;
     }
 
     /** @return array{int,string} */
