@@ -7,6 +7,8 @@ namespace Tests\Unit\Bloggers;
 use App\Bloggers\Contracts\BloggerRepositoryInterface;
 use App\Bloggers\Contracts\PosterClientsGatewayInterface;
 use App\Bloggers\Services\BloggerService;
+use App\Bloggers\Support\BloggerError;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -219,8 +221,9 @@ class BloggerServiceTest extends TestCase
     public function test_update_encodes_comment_and_preserves_socials(): void
     {
         // Existing comment carries a social — update() must preserve it.
-        $this->poster->method('listGroupClients')->willReturn([
-            ['client_id' => '42', 'lastname' => 'ANNA', 'firstname' => '', 'comment' => 'Anna I | cb=1 | lim=10 | s=ig:@keep'],
+        $this->poster->expects($this->once())->method('listGroupClients')->with(10)->willReturn([
+            ['client_id' => '42', 'client_groups_id' => '10', 'lastname' => 'ANNA', 'firstname' => '',
+                'comment' => 'Anna I | cb=1 | lim=10 | s=ig:@keep'],
         ]);
         $this->poster->expects($this->once())->method('updateClient')
             ->with(
@@ -229,12 +232,32 @@ class BloggerServiceTest extends TestCase
                 'ANNA',
                 $this->callback(static fn (string $c): bool =>
                     str_contains($c, 'Anna I') && str_contains($c, 'cb=8') && str_contains($c, 'lim=20') && str_contains($c, 's=ig:@keep')),
-                'a@gmail.com',
+                'blogger@example.test',
                 12.0,
             );
 
         // Note: update() no longer takes socials — they are preserved from the comment.
-        $this->make()->update(42, 'ANNA', 'Anna I', 'a@gmail.com', 12.0, 8.0, 20.0);
+        $this->make()->update(42, 'ANNA', 'Anna I', 'blogger@example.test', 12.0, 8.0, 20.0);
+    }
+
+    #[DataProvider('unconfirmedGroupRows')]
+    public function test_update_requires_a_client_in_the_configured_group(array $rows): void
+    {
+        $this->poster->expects($this->once())->method('listGroupClients')->with(10)->willReturn($rows);
+        $this->poster->expects($this->never())->method('updateClient');
+
+        $this->expectException(BloggerError::class);
+        $this->expectExceptionMessage('err.not_found');
+        $this->make()->update(42, 'ANNA', 'Anna I', 'blogger@example.test', 12.0, 8.0, 20.0);
+    }
+
+    public static function unconfirmedGroupRows(): array
+    {
+        return [
+            'client missing' => [[['client_id' => '41', 'client_groups_id' => '10']]],
+            'different group' => [[['client_id' => '42', 'client_groups_id' => '11']]],
+            'group missing' => [[['client_id' => '42']]],
+        ];
     }
 
     // ─── register / selfUpdate ──────────────────────────────────────────

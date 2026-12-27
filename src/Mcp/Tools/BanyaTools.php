@@ -8,6 +8,7 @@ use App\Banya\MonthlyPayout;
 use App\Mcp\Domain\Args;
 use App\Mcp\Domain\Tool;
 use App\Mcp\Domain\ToolError;
+use App\Payday3\Domain\DateRange;
 use Banya\Model;
 
 final class BanyaTools extends AbstractToolset
@@ -38,13 +39,47 @@ final class BanyaTools extends AbstractToolset
                     }
                     return ['date' => $date, 'totals' => $this->totals($date, $date)];
                 }, ['date']),
+            new Tool('banya_tables_list', 'Баня: список столов',
+                'ID, номер и название столов из списка раздела Бани, включая столы из истории.',
+                ['banya'], [], fn (): array => ['tables' => $this->get(Model::class)->banyaTables()]),
+            new Tool('banya_table_report', 'Баня: итоги по столу',
+                'Закрытые оплаченные чеки, общая сумма, кальяны и сумма без кальянов по одному столу из списка Бани. Период до 31 дня включительно. Суммы в сотых долях донга.',
+                ['banya'], [
+                    'table_id' => ['type' => 'integer', 'description' => 'ID из banya_tables_list.'],
+                    'date_from' => ['type' => 'string', 'description' => 'Первый день, ГГГГ-ММ-ДД.'],
+                    'date_to' => ['type' => 'string', 'description' => 'Последний день включительно, ГГГГ-ММ-ДД.'],
+                ],
+                function (Args $args): array {
+                    $tableId = $args->int('table_id');
+                    $from = $args->date('date_from', '');
+                    $to = $args->date('date_to', '');
+                    if ($from === '' || $to === '' || $from > $to) {
+                        throw new ToolError('Укажите date_from и date_to по порядку.');
+                    }
+                    $period = DateRange::of($from, $to)->limitedTo(DateRange::MAX_READ_DAYS);
+                    $totals = $this->get(Model::class)->tablePeriodTotals($period->from, $period->to, $tableId);
+                    return [
+                        'table_id' => $tableId,
+                        'date_from' => $period->from,
+                        'date_to' => $period->to,
+                        'totals' => self::projectTotals($totals),
+                    ];
+                }, ['table_id', 'date_from', 'date_to']),
         ];
     }
 
     /** @return array{checks:int, sum_minor:int, hookah_sum_minor:int, without_hookah_sum_minor:int} */
     private function totals(string $from, string $to): array
     {
-        $totals = $this->get(Model::class)->periodTotals($from, $to, paginate: true);
+        return self::projectTotals($this->get(Model::class)->periodTotals($from, $to, paginate: true));
+    }
+
+    /**
+     * @param array{checks:int, sum_minor:int, hookah_minor:int, without_minor:int} $totals
+     * @return array{checks:int, sum_minor:int, hookah_sum_minor:int, without_hookah_sum_minor:int}
+     */
+    private static function projectTotals(array $totals): array
+    {
         return [
             'checks' => $totals['checks'],
             'sum_minor' => $totals['sum_minor'],

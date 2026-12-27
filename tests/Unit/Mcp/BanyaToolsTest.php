@@ -84,7 +84,7 @@ final class BanyaToolsTest extends TestCase
     public function testIncompleteOrCyclicVendorPageFailsInsteadOfReturningPartialTotals(array $page): void
     {
         $poster = self::poster(static fn (array $params): array => match ($params['next_tr'] ?? null) {
-            null => [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100]],
+            null => [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]],
             21 => [['transaction_id' => 22]],
             22 => $page,
         });
@@ -107,7 +107,7 @@ final class BanyaToolsTest extends TestCase
     public function testPaginationLimitDoesNotReturnPartialTotals(): void
     {
         $poster = self::poster(static fn (array $params): array => [[
-            'transaction_id' => ($params['next_tr'] ?? 0) + 1, 'table_id' => 13, 'payed_sum' => 100,
+            'transaction_id' => ($params['next_tr'] ?? 0) + 1, 'table_id' => 13, 'payed_sum' => 100, 'products' => [],
         ]]);
         $result = self::call(self::server($poster), 'banya_day_report', ['date' => '2026-12-01'])['result'];
         self::assertTrue($result['isError']);
@@ -119,7 +119,7 @@ final class BanyaToolsTest extends TestCase
         $clock = 0;
         $poster = self::poster(static function () use (&$clock): array {
             $clock += 7_000_000_000;
-            return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100]];
+            return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]];
         });
         $poster->responses['menu.getProducts'] = static function () use (&$clock): array {
             $clock += 9_000_000_000;
@@ -139,7 +139,7 @@ final class BanyaToolsTest extends TestCase
         $poster = self::poster(static function (array $params) use (&$clock): array {
             if (!isset($params['next_tr'])) {
                 $clock += 14_000_000_000;
-                return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100]];
+                return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]];
             }
             $clock += 16_000_000_000;
             return [];
@@ -163,6 +163,184 @@ final class BanyaToolsTest extends TestCase
         self::assertSame(['checks' => 1, 'sum_minor' => 100, 'hookah_minor' => 0, 'without_minor' => 100, 'fetched' => 2],
             (new Model($poster, $disabledClock))->periodTotals('2026-12-01', '2026-12-31'));
         self::assertCount(1, $poster->callsTo('dash.getTransactions'));
+    }
+
+    public function testTableListProjectsBanyaTablesAndAddsTheExistingExceptionOnce(): void
+    {
+        $poster = self::tablePoster();
+        self::assertSame(['tables' => [
+            ['table_id' => 13, 'table_num' => '5', 'table_title' => 'Стол 5'],
+            ['table_id' => 24, 'table_num' => '', 'table_title' => 'История'],
+            ['table_id' => 141, 'table_num' => '141', 'table_title' => '141'],
+        ]], self::report(self::server($poster), 'banya_tables_list', []));
+        self::assertSame(self::tableMetadataCalls(), $poster->calls);
+
+        $poster = new ScriptedPoster([
+            'access.getSpots' => [],
+            'spots.getTableHallTables' => [['table_id' => 141, 'hall_id' => 9, 'table_num' => 'VIP', 'table_title' => 'VIP']],
+        ]);
+        self::assertSame(['tables' => [['table_id' => 141, 'table_num' => 'VIP', 'table_title' => 'VIP']]],
+            self::report(self::server($poster), 'banya_tables_list', []));
+        self::assertSame([self::tableMetadataCalls()[1]], $poster->callsTo('spots.getTableHallTables'));
+    }
+
+    #[DataProvider('allowedTableIds')]
+    public function testAllowedTableReportChecksAllPagesAndReturnsOnlyTotals(int $tableId): void
+    {
+        $row = [
+            'transaction_id' => '21', 'table_id' => (string) $tableId, 'payed_sum' => 1000, 'client_phone' => 'private',
+            'products' => [['product_id' => 7, 'payed_sum' => 200]],
+        ];
+        $poster = self::tablePoster(static fn (array $params): array => match ($params['next_tr'] ?? null) {
+            null => [$row],
+            21 => [$row, ['transaction_id' => 22, 'table_id' => $tableId, 'sum' => 500, 'products' => []]],
+            22 => [],
+        });
+        self::assertSame([
+            'table_id' => $tableId, 'date_from' => '2026-12-01', 'date_to' => '2026-12-31',
+            'totals' => ['checks' => 2, 'sum_minor' => 1500, 'hookah_sum_minor' => 200, 'without_hookah_sum_minor' => 1300],
+        ], self::report(self::server($poster), 'banya_table_report', self::tableArguments($tableId)));
+        $params = ['dateFrom' => '20261201', 'dateTo' => '20261231', 'include_products' => 'true', 'status' => 2, 'table_id' => $tableId];
+        self::assertSame(array_merge(self::tableMetadataCalls(), [
+            ['method' => 'menu.getProducts', 'params' => [], 'http' => 'GET'],
+            ['method' => 'dash.getTransactions', 'params' => $params, 'http' => 'GET'],
+            ['method' => 'dash.getTransactions', 'params' => $params + ['next_tr' => 21], 'http' => 'GET'],
+            ['method' => 'dash.getTransactions', 'params' => $params + ['next_tr' => 22], 'http' => 'GET'],
+        ]), $poster->calls);
+    }
+
+    public static function allowedTableIds(): array
+    {
+        return ['hall table' => [13], 'existing exception' => [141]];
+    }
+
+    public function testUnrelatedPermissionAndInvalidArgumentsAreRejectedBeforeReadingPoster(): void
+    {
+        $poster = self::tablePoster();
+        $server = self::server($poster);
+        $other = new Caller('unrelated@example.test', 1, ['roma' => true, 'cashflow' => true], true);
+        self::assertSame(-32602, self::call($server, 'banya_tables_list', [], $other)['error']['code']);
+        self::assertSame(-32602, self::call($server, 'banya_table_report', self::tableArguments(13), $other)['error']['code']);
+        foreach ([
+            ['table_id' => 0] + self::tableArguments(13),
+            ['date_from' => '2027-01-01'] + self::tableArguments(13),
+            ['date_to' => '2027-01-01'] + self::tableArguments(13),
+            ['date_to' => ''] + self::tableArguments(13),
+        ] as $args) {
+            self::assertTrue(self::call($server, 'banya_table_report', $args)['result']['isError']);
+        }
+        self::assertSame([], $poster->calls);
+    }
+
+    public function testOutOfScopeTableIsRejectedBeforeReadingProductsOrChecks(): void
+    {
+        $poster = self::tablePoster();
+        $result = self::call(self::server($poster), 'banya_table_report', self::tableArguments(19))['result'];
+        self::assertTrue($result['isError']);
+        self::assertSame(self::tableMetadataCalls(), $poster->calls);
+    }
+
+    #[DataProvider('wrongTransactionTables')]
+    public function testUnexpectedTableOnLaterPageFailsWithoutPartialTotals(array $unexpected): void
+    {
+        $poster = self::tablePoster(static fn (array $params): array => match ($params['next_tr'] ?? null) {
+            null => [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]],
+            21 => [
+                ['transaction_id' => 21, 'payed_sum' => 700] + $unexpected,
+                ['transaction_id' => 22, 'table_id' => 13, 'payed_sum' => 200, 'products' => []],
+            ],
+        });
+        $result = self::call(self::server($poster), 'banya_table_report', self::tableArguments(13))['result'];
+        self::assertTrue($result['isError']);
+        self::assertCount(2, $poster->callsTo('dash.getTransactions'));
+    }
+
+    public static function wrongTransactionTables(): array
+    {
+        return [
+            'another listed table' => [['table_id' => 24]],
+            'no table' => [[]],
+            'malformed table' => [['table_id' => '13other']],
+        ];
+    }
+
+    #[DataProvider('incompleteProducts')]
+    public function testMcpReportsRejectIncompleteProductsOnAPaidCheck(array $fields): void
+    {
+        foreach ([
+            ['banya_day_report', ['date' => '2026-12-01']],
+            ['banya_month_report', ['month' => '2026-12']],
+            ['banya_table_report', self::tableArguments(13)],
+        ] as [$tool, $args]) {
+            $poster = self::tablePoster(static fn (array $params): array => match ($params['next_tr'] ?? null) {
+                null => [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]],
+                21 => [['transaction_id' => 22, 'table_id' => 13, 'payed_sum' => 200] + $fields],
+            });
+            $result = self::call(self::server($poster), $tool, $args)['result'];
+            self::assertTrue($result['isError']);
+            self::assertStringContainsString('товаров', $result['content'][0]['text']);
+            self::assertCount(2, $poster->callsTo('dash.getTransactions'));
+        }
+    }
+
+    public static function incompleteProducts(): array
+    {
+        return [
+            'missing' => [[]],
+            'null' => [['products' => null]],
+            'object' => [['products' => ['row' => ['product_id' => 7]]]],
+            'invalid item' => [['products' => [null]]],
+        ];
+    }
+
+    public function testTableMembershipReadsShareTheReportTimeBudget(): void
+    {
+        $clock = 0;
+        $poster = self::tablePoster();
+        $poster->responses['access.getSpots'] = static function () use (&$clock): array {
+            $clock += 8_000_000_000;
+            return [['spot_id' => 1]];
+        };
+        $poster->responses['spots.getTableHallTables'] = static function () use (&$clock): array {
+            $clock += 8_000_000_000;
+            return [['table_id' => 13, 'hall_id' => 9]];
+        };
+        $now = static function () use (&$clock): int { return $clock; };
+        $result = self::call(self::server($poster, $now), 'banya_table_report', self::tableArguments(13))['result'];
+        self::assertTrue($result['isError']);
+        self::assertStringContainsString('Не хватило времени', $result['content'][0]['text']);
+        self::assertSame(array_slice(self::tableMetadataCalls(), 0, 2), $poster->calls);
+    }
+
+    private static function tablePoster(?\Closure $pages = null): ScriptedPoster
+    {
+        $poster = self::poster($pages ?? static fn (): array => []);
+        $poster->responses['spots.getTableHallTables'] = static fn (array $params): array => match ($params['spot_id']) {
+            1 => [
+                ['table_id' => '13', 'hall_id' => '9', 'table_num' => '5', 'table_title' => 'Стол 5', 'spot_id' => 1],
+                ['table_id' => '19', 'hall_id' => 2, 'table_title' => 'Чужой'],
+                ['table_id' => '20', 'table_title' => 'Зал отсутствует'],
+            ],
+            2 => [
+                ['table_id' => 13, 'hall_id' => 9, 'table_title' => 'Дубликат'],
+                ['table_id' => 24, 'hall_id' => 9, 'table_title' => 'История', 'deleted' => 1],
+            ],
+        };
+        return $poster;
+    }
+
+    private static function tableArguments(int $tableId): array
+    {
+        return ['table_id' => $tableId, 'date_from' => '2026-12-01', 'date_to' => '2026-12-31'];
+    }
+
+    private static function tableMetadataCalls(): array
+    {
+        return [
+            ['method' => 'access.getSpots', 'params' => [], 'http' => 'GET'],
+            ['method' => 'spots.getTableHallTables', 'params' => ['spot_id' => 1, 'hall_id' => 9, 'without_deleted' => 0], 'http' => 'GET'],
+            ['method' => 'spots.getTableHallTables', 'params' => ['spot_id' => 2, 'hall_id' => 9, 'without_deleted' => 0], 'http' => 'GET'],
+        ];
     }
 
     private static function poster(\Closure $pages): ScriptedPoster
