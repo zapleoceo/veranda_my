@@ -5,6 +5,8 @@
  * @var ?array $change
  * @var array  $banks
  * @var array  $form
+ * @var string $sepayProblem why $sepayAccounts is empty
+ * @var string $qrPreview    signed QR image path
  * @var string $csrf
  */
 $h = static fn($v) => htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8');
@@ -14,7 +16,7 @@ $originLabel = [
     'none' => ['Не задан — оплата QR выключена', '#dc2626'],
 ][$origin] ?? ['—', '#6b7280'];
 // The same QR guests get (built by us, NAPAS VietQR), 10 000 ₫ «VR0».
-$preview = $account->isComplete() ? ($qrPreview ?? '/order/qr.png?am=10000&tn=VR0') : '';
+$preview = $account->isComplete() ? $qrPreview : '';
 ?>
 <div class="card" style="max-width:760px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;flex-wrap:wrap;margin-bottom:1rem">
@@ -39,16 +41,19 @@ $preview = $account->isComplete() ? ($qrPreview ?? '/order/qr.png?am=10000&tn=VR
             foreach ($sepayAccounts as $a) {
                 if ($a["number"] === $form["acc"] || in_array($form["acc"], $a["vas"], true)) $current = $a;
             }
-            $currentVa = $current !== null && $form["acc"] !== $current["number"] ? $form["acc"] : "";
+            // A VA is known only from recent transfers: with none, keep it in the field
+            // and make the owner pick, instead of silently offering the first account.
+            $currentVa = $current === null || $form["acc"] !== $current["number"] ? $form["acc"] : "";
             ?>
             <?php if ($sepayAccounts === []): ?>
                 <div style="padding:.75rem;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;font-size:.8rem;color:#991b1b;margin-bottom:.75rem">
-                    SePay не ответил (или нет SEPAY_API_TOKEN) — счёт нельзя выбрать. Оплата работает только через счета, подключённые к SePay.
+                    <?= $h($sepayProblem !== "" ? $sepayProblem : "В SePay нет активных счетов.") ?> Счёт сейчас нельзя выбрать. Оплата работает только через счета, подключённые к SePay.
                 </div>
             <?php else: ?>
             <div style="margin-bottom:.75rem">
                 <label for="sepay">Счёт в SePay</label>
                 <select id="sepay" name="sepay" required>
+                    <?php if ($current === null): ?><option value="" selected>— выберите счёт —</option><?php endif; ?>
                     <?php foreach ($sepayAccounts as $a): ?>
                         <option value="<?= $h($a["id"]) ?>" data-vas="<?= $h(implode(",", $a["vas"])) ?>" <?= $current !== null && $current["id"] === $a["id"] ? "selected" : "" ?>>
                             <?= $h($a["bank"]) ?> · <?= $h($a["number"]) ?> · <?= $h($a["holder"]) ?><?= $a["label"] !== "" ? " (" . $h($a["label"]) . ")" : "" ?>
