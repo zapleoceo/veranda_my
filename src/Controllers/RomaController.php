@@ -27,7 +27,7 @@ class RomaController
         $today        = date('Y-m-d');
         $firstOfMonth = date('Y-m-01');
         $pageTitle    = 'Roma — кальяны';
-        $currentPath  = '/roma';
+        $currentPath  = '/roma/';
         $headExtra    = '<link rel="stylesheet" href="/assets/css/common.css">' . "\n"
                       . '<link rel="stylesheet" href="/assets/css/roma.css?v=20260928_2">';
 

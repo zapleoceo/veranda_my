@@ -185,7 +185,7 @@ $navSections = [
         'links' => [
             '/zapara'       => ['label' => 'Запара',          'perm' => 'zapara'],
             '/banya'        => ['label' => 'Баня',            'perm' => 'banya'],
-            '/roma'         => ['label' => 'Кальяны',         'perm' => 'roma'],
+            '/roma/'        => ['label' => 'Кальяны',         'perm' => 'roma'],
             '/payday3'      => ['label' => 'PayDay3',         'perm' => 'payday'],
             '/cashflowreport' => ['label' => 'Финотчёт',      'perm' => 'cashflow'],
             '/employees'    => ['label' => 'ЗП сотрудников',  'perm' => 'employees'],
