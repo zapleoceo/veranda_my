@@ -2,24 +2,22 @@
 
 namespace App\Roma;
 
-require_once __DIR__ . '/../src/classes/PosterAPI.php';
+use App\Classes\PosterAPI;
 
 class Model {
     private const ROMA_CATEGORY_ID = 47;
     private const ROMA_FACTOR = 0.65;
-    private string $token;
+    public function __construct(private readonly PosterAPI $poster) {}
 
-    public function __construct(string $token) {
-        $this->token = $token;
-    }
-
+    /**
+     * @return array{
+     *     date_from: string, date_to: string, category_id: int,
+     *     items: list<array<string, int|string>>,
+     *     totals: array<string, int|string>, roma: array<string, int|float|string>
+     * }
+     */
     public function getSales(string $dateFrom, string $dateTo): array {
-        if ($this->token === '') {
-            throw new \Exception('POSTER_API_TOKEN не задан в .env');
-        }
-
-        $poster = new \App\Classes\PosterAPI($this->token);
-        $resp = $poster->request('dash.getProductsSales', [
+        $resp = $this->poster->request('dash.getProductsSales', [
             'date_from' => str_replace('-', '', $dateFrom),
             'date_to' => str_replace('-', '', $dateTo),
         ], 'GET');
@@ -74,27 +72,25 @@ class Model {
 
         $items = array_values($rows);
         usort($items, function ($a, $b) {
-            $sa = (float)($a['sum_minor'] ?? 0);
-            $sb = (float)($b['sum_minor'] ?? 0);
+            $sa = $a['sum_minor'];
+            $sb = $b['sum_minor'];
             if ($sa === $sb) return strcmp((string)$a['product_name'], (string)$b['product_name']);
             return ($sa < $sb) ? 1 : -1;
         });
 
         $outItems = [];
         foreach ($items as $it) {
-            $cnt = (float)($it['count'] ?? 0);
-            $priceMinor = ($cnt > 0)
-                ? ((float)($it['price_weighted_minor'] ?? 0) / $cnt)
-                : 0.0;
+            $cnt = $it['count'];
+            $priceMinor = $cnt > 0 ? $it['price_weighted_minor'] / $cnt : 0.0;
             $outItems[] = [
                 'product_name' => (string)$it['product_name'],
                 'count' => $this->fmtCount($cnt),
                 'price' => $this->fmtMoney($priceMinor),
                 'price_minor' => (int)round($priceMinor),
-                'discount' => $this->fmtMoney((float)($it['discount_minor'] ?? 0)),
-                'discount_minor' => (int)round((float)($it['discount_minor'] ?? 0)),
-                'payed_sum' => $this->fmtMoney((float)($it['payed_minor'] ?? 0)),
-                'payed_minor' => (int)round((float)($it['payed_minor'] ?? 0)),
+                'discount' => $this->fmtMoney($it['discount_minor']),
+                'discount_minor' => (int)round($it['discount_minor']),
+                'payed_sum' => $this->fmtMoney($it['payed_minor']),
+                'payed_minor' => (int)round($it['payed_minor']),
                 'sum' => $this->fmtMoney($it['sum_minor']),
                 'sum_minor' => (int)round((float)$it['sum_minor']),
             ];

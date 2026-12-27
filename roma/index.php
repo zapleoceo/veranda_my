@@ -6,7 +6,6 @@ if (empty($GLOBALS['_VERANDA_SLIM_RUNNING'])) {
 }
 
 require_once __DIR__ . '/../auth_check.php';
-require_once __DIR__ . '/Model.php';
 
 date_default_timezone_set('Asia/Ho_Chi_Minh');
 
@@ -39,8 +38,11 @@ if (($_GET['ajax'] ?? '') === 'load') {
         exit;
     }
 
-    $model = new \App\Roma\Model($token);
     try {
+        if ($token === '') {
+            throw new \RuntimeException('POSTER_API_TOKEN не задан в .env');
+        }
+        $model = new \App\Roma\Model(new \App\Classes\PosterAPI($token));
         $data = $model->getSales($dateFrom, $dateTo);
         $data['ok'] = true;
         echo json_encode($data, JSON_UNESCAPED_UNICODE);
