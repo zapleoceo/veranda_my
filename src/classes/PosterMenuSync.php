@@ -3,6 +3,9 @@
 namespace App\Classes;
 
 class PosterMenuSync {
+    /** Свои категории сайта, не из Poster (см. MenuController). */
+    private const CUSTOM_CATEGORY_POSTER_ID_BASE = 900000;
+
     private PosterAPI $api;
     private Database $db;
 
@@ -91,6 +94,9 @@ class PosterMenuSync {
             $subCatName = $categories['sub_names'][$subPosterCatId] ?? (string)($p['sub_category_name'] ?? $p['category2_name'] ?? '');
 
             $rawJson = json_encode($p, JSON_UNESCAPED_UNICODE);
+
+            // До перезаписи зеркала: после неё перенос в Poster уже не заметить.
+            $this->followPosterCategory($posterId, $subPosterCatId);
 
             $this->db->query(
                 "INSERT INTO {$pmi}
@@ -219,6 +225,67 @@ class PosterMenuSync {
         );
 
         $this->publishBacklogOnce();
+        $this->realignCategoriesOnce();
+    }
+
+    /**
+     * Позицию перенесли в Poster в другую категорию — переносим и на сайте.
+     * Сравниваем с тем, что видели в прошлый синк, поэтому ручной выбор в
+     * админке держится, пока категорию снова не сменят в Poster. Свои
+     * категории сайта синк не трогает. Если новой категории на сайте нет,
+     * позиция остаётся где была.
+     */
+    private function followPosterCategory(int $posterId, int $posterCategoryId): void
+    {
+        if ($posterCategoryId <= 0) {
+            return;
+        }
+        $pmi = $this->db->t('poster_menu_items');
+        $mc  = $this->db->t('menu_categories');
+        $mi  = $this->db->t('menu_items');
+        $this->db->query(
+            "UPDATE {$mi} i
+             JOIN {$pmi} p ON p.id = i.poster_item_id
+             JOIN {$mc} c ON c.poster_id = ?
+             LEFT JOIN {$mc} cur ON cur.id = i.category_id
+             SET i.category_id = c.id
+             WHERE p.poster_id = ? AND NOT (p.sub_category_id <=> ?)
+               AND (cur.id IS NULL OR cur.poster_id < ?)",
+            [$posterCategoryId, $posterId, $posterCategoryId, self::CUSTOM_CATEGORY_POSTER_ID_BASE]
+        );
+    }
+
+    /**
+     * Раньше синк не переносил позиции вслед за Poster, и они застряли в
+     * старых категориях. Выравниваем этот хвост один раз.
+     */
+    private function realignCategoriesOnce(): void
+    {
+        $meta = $this->db->t('system_meta');
+        $flag = 'menu_category_realign_v1';
+        $done = $this->db->query("SELECT meta_value FROM {$meta} WHERE meta_key = ? LIMIT 1", [$flag])->fetchColumn();
+        if ($done !== false && $done !== '') {
+            return;
+        }
+
+        $pmi = $this->db->t('poster_menu_items');
+        $mc  = $this->db->t('menu_categories');
+        $mi  = $this->db->t('menu_items');
+        $n = $this->db->query(
+            "UPDATE {$mi} i
+             JOIN {$pmi} p ON p.id = i.poster_item_id
+             JOIN {$mc} c ON c.poster_id = p.sub_category_id
+             JOIN {$mc} cur ON cur.id = i.category_id
+             SET i.category_id = c.id
+             WHERE p.is_active = 1 AND cur.id <> c.id AND cur.poster_id < ?",
+            [self::CUSTOM_CATEGORY_POSTER_ID_BASE]
+        )->rowCount();
+
+        $this->db->query(
+            "INSERT INTO {$meta} (meta_key, meta_value) VALUES (?, ?)
+             ON DUPLICATE KEY UPDATE meta_value = VALUES(meta_value)",
+            [$flag, date('Y-m-d H:i:s') . ' moved=' . $n]
+        );
     }
 
     /**
