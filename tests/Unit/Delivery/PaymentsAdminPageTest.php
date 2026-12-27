@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Unit\Delivery;
 
 use App\Controllers\Admin\PaymentsAdminController;
+use App\Delivery\Contracts\GuestOrderRepositoryInterface;
 use App\Delivery\Infrastructure\SepayAccounts;
 use App\Delivery\Infrastructure\SepayAccountsUnavailable;
 use App\Infrastructure\Database;
@@ -24,9 +25,12 @@ final class PaymentsAdminPageTest extends TestCase
     public function test_the_real_container_wires_every_dependency(): void
     {
         $_ENV['TELEGRAM_BOT_TOKEN'] = 'test-token';
+        $db = $this->createStub(Database::class);
+        // The real one creates its table on construction.
+        $orders = $this->createStub(GuestOrderRepositoryInterface::class);
         $c = (new ContainerBuilder())
             ->addDefinitions(require dirname(__DIR__, 3) . '/src/Bootstrap/container.php')
-            ->addDefinitions([Database::class => fn() => (new \ReflectionClass(Database::class))->newInstanceWithoutConstructor()])
+            ->addDefinitions([Database::class => fn() => $db, GuestOrderRepositoryInterface::class => fn() => $orders])
             ->build();
 
         $page = $c->get(PaymentsAdminController::class);
