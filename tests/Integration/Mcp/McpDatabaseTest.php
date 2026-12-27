@@ -30,6 +30,8 @@ use Tests\Unit\Delivery\Support\FakeOrders;
 use Tests\Unit\Delivery\Support\FakeNotifier;
 use Tests\Unit\Delivery\Support\FakeFeed;
 use App\Mcp\Contracts\ToolsetInterface;
+use App\Mcp\Domain\Args;
+use App\Mcp\Domain\Caller;
 use App\Mcp\Domain\Tool;
 use App\Mcp\Http\McpController;
 use App\Mcp\Http\OAuthController;
@@ -40,11 +42,13 @@ use App\Mcp\Repositories\TokenRepository;
 use App\Mcp\Services\McpServer;
 use App\Mcp\Services\TokenAuthenticator;
 use App\Mcp\Services\ToolRegistry;
+use App\Mcp\Tools\MenuAdminTools;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\NullLogger;
 use Slim\Psr7\Factory\ServerRequestFactory;
 use Slim\Psr7\Response;
+use Tests\Unit\Payday3\Fakes\ScriptedPoster;
 
 require_once dirname(__DIR__, 2) . '/Unit/Delivery/Support/Fakes.php';
 
@@ -101,6 +105,72 @@ final class McpDatabaseTest extends TestCase
     }
 
     protected function tearDown(): void { $_SESSION = []; }
+
+    public function test_admin_prepacks_use_only_active_menu_rows_with_a_confirmed_type(): void
+    {
+        $table = $this->db->t('poster_menu_items');
+        $this->db->query("CREATE TEMPORARY TABLE {$table} (
+            poster_id INT NOT NULL PRIMARY KEY, name_raw VARCHAR(255) NOT NULL, raw_json JSON, is_active TINYINT NOT NULL
+        )");
+        try {
+            $this->assertAdminPrepacks($table);
+        } finally {
+            $this->db->query("DROP TEMPORARY TABLE {$table}");
+        }
+    }
+
+    private function assertAdminPrepacks(string $table): void
+    {
+        $menu = [
+            [17, 'Тесто', '{"type":1}', 1],
+            [18, 'Соус', '{"type":"1"}', 1],
+            [19, 'Архив', '{"type":1}', 0],
+            [20, 'Блюдо', '{"type":2}', 1],
+            [21, 'Неизвестный тип', '{}', 1],
+            [22, 'Логический тип', '{"type":true}', 1],
+            [23, 'Прежнее название', '{"type":1}', 1],
+        ];
+        foreach ($menu as $row) {
+            $this->db->query("INSERT INTO {$table} (poster_id, name_raw, raw_json, is_active) VALUES (?, ?, ?, ?)", $row);
+        }
+        $dough = ['product_id' => '17', 'product_name' => 'Тесто', 'ingredients' => ['скрытый состав'], 'cost' => 100];
+        $poster = new ScriptedPoster([
+            'menu.getPrepack' => static fn (array $params) => $params['product_id'] === 23
+                ? ['product_id' => 23, 'product_name' => 'Новое название'] : $dough,
+            'menu.getPrepacks' => [
+                $dough, ['product_id' => 18, 'product_name' => 'Соус'],
+                ['product_id' => 19, 'product_name' => 'Архив'], ['product_id' => 20, 'product_name' => 'Блюдо'],
+                ['product_id' => 21, 'product_name' => 'Неизвестный тип'],
+                ['product_id' => 22, 'product_name' => 'Логический тип'],
+                ['product_id' => 23, 'product_name' => 'Новое название'],
+                ['product_id' => 24, 'product_name' => 'Вне меню'],
+            ],
+        ]);
+        $registry = new ToolRegistry([new MenuAdminTools(fn (string $id) => $id === Database::class ? $this->db : $poster)]);
+        $admin = new Caller('admin@example.com', 2, ['admin' => true]);
+        $tool = $registry->find('menu_admin_prepacks', $admin);
+        self::assertNotNull($tool);
+        self::assertNull($registry->find('menu_admin_prepacks', new Caller('ordering@example.com', 1, ['neworder' => true])));
+        self::assertNull($registry->find('menu_admin_prepacks', new Caller('payday@example.com', 3, ['payday' => true])));
+
+        foreach ([19, 20, 21, 22, 24] as $outOfScope) {
+            self::assertSame(['prepacks' => []], ($tool->handler)(new Args(['product_id' => $outOfScope]), $admin));
+        }
+        self::assertSame([], $poster->calls);
+        self::assertSame(['prepacks' => []], ($tool->handler)(new Args(['product_id' => 23]), $admin));
+        self::assertSame(['prepacks' => [['product_id' => 17, 'product_name' => 'Тесто']]],
+            ($tool->handler)(new Args(['product_id' => 17]), $admin));
+        self::assertSame(['prepacks' => [
+            ['product_id' => 17, 'product_name' => 'Тесто'], ['product_id' => 18, 'product_name' => 'Соус'],
+        ]], ($tool->handler)(new Args([]), $admin));
+        $this->db->query("UPDATE {$table} SET is_active = 0");
+        self::assertSame(['prepacks' => []], ($tool->handler)(new Args([]), $admin));
+        self::assertSame([
+            ['method' => 'menu.getPrepack', 'params' => ['product_id' => 23], 'http' => 'GET'],
+            ['method' => 'menu.getPrepack', 'params' => ['product_id' => 17], 'http' => 'GET'],
+            ['method' => 'menu.getPrepacks', 'params' => [], 'http' => 'GET'],
+        ], $poster->calls);
+    }
 
     private function addUser(string $email, ?string $permissions, int $active = 1): void
     {
