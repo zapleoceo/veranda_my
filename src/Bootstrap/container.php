@@ -964,6 +964,9 @@ return [
     \App\Roma\Model::class => fn($c) => new \App\Roma\Model(
         $c->get(PosterApiProviderInterface::class)->client(),
     ),
+    \App\Employees\PosterWorkedHours::class => fn($c) => new \App\Employees\PosterWorkedHours(
+        $c->get(PosterApiProviderInterface::class),
+    ),
     // New MCP toolsets are registered here.
     \App\Mcp\Services\ToolRegistry::class => function ($c) {
         $services = static fn(string $id): object => $c->get($id);
@@ -972,6 +975,7 @@ return [
             new \App\Mcp\Tools\PaydayFinanceTools($services),
             new \App\Mcp\Tools\CashflowTools($services),
             new \App\Mcp\Tools\RomaTools($services),
+            new \App\Mcp\Tools\EmployeesTools($services),
             new \App\Mcp\Tools\OrderTools($services),
             new \App\Mcp\Tools\StopListTools($services),
             new \App\Mcp\Tools\MenuAdminTools($services),

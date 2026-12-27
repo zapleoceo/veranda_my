@@ -1,6 +1,8 @@
 <?php
 namespace App\Models;
 
+use App\Employees\WorkedTime;
+
 class EmployeesModel {
     private $db;
     private $posterToken;
@@ -24,8 +26,7 @@ class EmployeesModel {
      * Теперь незакрытая смена честно даёт 0 («часов ещё нет»), а не фантом.
      */
     public static function workedMinutesFromRow(array $row): int {
-        $worked = $row['worked_time'] ?? ($row['workedTime'] ?? null);
-        return is_numeric($worked) ? (int)round((float)$worked) : 0;
+        return WorkedTime::minutesFromRow($row);
     }
 
     public function __construct($db, $posterToken) {
@@ -136,8 +137,7 @@ class EmployeesModel {
             if ($uid <= 0) continue;
             $name = (string)($r['name'] ?? '');
             $clients = (int)($r['clients'] ?? 0);
-            $workedMin = self::workedMinutesFromRow($r);
-            $workedHours = $workedMin > 0 ? round($workedMin / 60, 2) : 0;
+            $workedHours = WorkedTime::hoursFromRow($r);
             $byUid[$uid] = [
                 'user_id' => $uid,
                 'name' => $name,
