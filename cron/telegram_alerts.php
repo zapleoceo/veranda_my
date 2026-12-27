@@ -59,3 +59,10 @@ try {
     echo '[' . date('Y-m-d H:i:s') . '] ERROR: ' . $e->getMessage() . "\n";
     exit(1);
 }
+
+try {
+    (new \App\ReceiptSupply\TelegramReceiptSupply($db, $bot, Logger::get()))->run();
+} catch (\Throwable $e) {
+    Logger::get()->error('receipt_supply.cron_failed', ['type' => get_class($e)]);
+    exit(1);
+}
