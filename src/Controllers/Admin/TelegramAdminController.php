@@ -35,8 +35,10 @@ class TelegramAdminController
     public function __construct(
         private readonly Database $db,
         private readonly TelegramBotClient $bot,
+        // Required on purpose: PHP-DI skips optional constructor parameters,
+        // and the page then showed «—» instead of the staff group.
+        private readonly StaffNotifySettings $staff,
         ?TelegramRoutes $routes = null,
-        private readonly ?StaffNotifySettings $staff = null,
     ) {
         $this->routes = $routes ?? new TelegramRoutes($db);
     }
@@ -255,8 +257,7 @@ class TelegramAdminController
     private function _overview(): array
     {
         $env = static fn(string $k): string => Config::get($k);
-        $staffTarget = $this->staff === null ? '—'
-            : ($this->staff->chatTitle() !== '' ? $this->staff->chatTitle() : ($this->staff->chatId() ?: 'не задано'))
+        $staffTarget = ($this->staff->chatTitle() !== '' ? $this->staff->chatTitle() : ($this->staff->chatId() ?: 'не задано'))
               . ($this->staff->threadId() ? ', ветка ' . $this->staff->threadId() : '')
               . ($this->staff->enabled() ? '' : ' — выключено');
         $alerts = ($env('TELEGRAM_CHAT_ID') ?: 'не задано') . ($env('TELEGRAM_THREAD_ID') !== '' ? ', ветка ' . $env('TELEGRAM_THREAD_ID') : '');
