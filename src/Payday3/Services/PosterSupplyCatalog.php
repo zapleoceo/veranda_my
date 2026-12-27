@@ -44,14 +44,8 @@ final class PosterSupplyCatalog
             if ((int)($row['delete'] ?? 0) === 1 || ($kind === 'ingredients' && (int)($row['hidden'] ?? 0) === 1)) {
                 continue;
             }
-            $rawId = $row[$idKey] ?? null;
-            $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-            $name = $row[$nameKey] ?? null;
             $basePack = $kind === 'packs' && in_array($row['type'] ?? null, [0, '0'], true);
-            if ((!is_int($rawId) && !is_string($rawId)) || $id === false || !is_string($name)
-                || (trim($name) === '' && !$basePack)) {
-                throw new \UnexpectedValueException('Poster directory entry has no valid ID or name.');
-            }
+            [$id, $name] = self::identity($row, $idKey, $nameKey, $basePack);
             if ($id <= $afterId || ($search !== '' && mb_stripos($name, $search) === false)) {
                 continue;
             }
@@ -84,5 +78,35 @@ final class PosterSupplyCatalog
             'items' => $page,
             'next_after_id' => count($items) > $limit ? $page[array_key_last($page)]['id'] : null,
         ];
+    }
+
+    /** @return array{id:int,name:string}|null */
+    public function storage(int $storageId): ?array
+    {
+        $row = $this->poster->client()->request('storage.getStorage', ['storage_id' => $storageId], 'GET');
+        if ($row === null || $row === []) {
+            return null;
+        }
+        if (!is_array($row)) {
+            throw new \UnexpectedValueException('Poster returned an invalid storage entry.');
+        }
+        [$id, $name] = self::identity($row, 'storage_id', 'storage_name');
+        if ($id !== $storageId) {
+            throw new \UnexpectedValueException('Poster returned a different storage ID.');
+        }
+        return (int)($row['delete'] ?? 0) === 1 ? null : ['id' => $id, 'name' => trim($name)];
+    }
+
+    /** @return array{int,string} */
+    private static function identity(array $row, string $idKey, string $nameKey, bool $allowEmptyName = false): array
+    {
+        $rawId = $row[$idKey] ?? null;
+        $id = filter_var($rawId, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $name = $row[$nameKey] ?? null;
+        if ((!is_int($rawId) && !is_string($rawId)) || $id === false || !is_string($name)
+            || (trim($name) === '' && !$allowEmptyName)) {
+            throw new \UnexpectedValueException('Poster directory entry has no valid ID or name.');
+        }
+        return [$id, $name];
     }
 }
