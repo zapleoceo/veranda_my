@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Mcp\Tools;
 
+use App\Infrastructure\Database;
 use App\Mcp\Domain\Args;
 use App\Mcp\Domain\Tool;
 use App\Payday3\Contracts\PosterApiProviderInterface;
@@ -33,6 +34,13 @@ final class MenuAdminTools extends AbstractToolset
                 ['category_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID категории товаров в Poster.']],
                 fn (Args $args) => ['categories' => $this->categories(
                     $args->provided('category_id') ? $args->int('category_id') : 0,
+                )]),
+            new Tool('menu_admin_prepacks', 'Полуфабрикаты меню',
+                'Возвращает ID и названия полуфабрикатов из действующего меню. Если указан ID, возвращает один полуфабрикат.',
+                ['admin'],
+                ['product_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID полуфабриката в Poster.']],
+                fn (Args $args) => ['prepacks' => $this->prepacks(
+                    $args->provided('product_id') ? $args->int('product_id') : 0,
                 )]),
         ];
     }
@@ -73,6 +81,53 @@ final class MenuAdminTools extends AbstractToolset
             }
         }
         return $categories;
+    }
+
+    /** @return list<array{product_id: int, product_name: string}> */
+    private function prepacks(int $id): array
+    {
+        $visible = $this->visiblePrepackNames($id);
+        if ($visible === []) {
+            return [];
+        }
+
+        $prepacks = [];
+        foreach ($this->rows($id, 'product_id', 'menu.getPrepack', 'menu.getPrepacks') as $row) {
+            if ($id === 0) {
+                $listedId = is_array($row) ? self::positiveId($row['product_id'] ?? null) : null;
+                if ($listedId === null || !isset($visible[$listedId])) {
+                    continue;
+                }
+            }
+            $prepack = self::identity($row, 'product_id', 'product_name', $id ?: null);
+            $productId = $prepack['product_id'];
+            if (isset($visible[$productId]) && $visible[$productId] === trim($prepack['product_name'])) {
+                $prepacks[$productId] = ['product_id' => $productId, 'product_name' => $visible[$productId]];
+            }
+        }
+        return array_values($prepacks);
+    }
+
+    /** @return array<int, string> */
+    private function visiblePrepackNames(int $id): array
+    {
+        $db = $this->get(Database::class);
+        $table = $db->t('poster_menu_items');
+        $sql = "SELECT poster_id, name_raw,
+                       CASE WHEN JSON_VALID(raw_json) THEN JSON_EXTRACT(raw_json, '$.type') END AS poster_type
+                FROM {$table} WHERE is_active = 1";
+        $rows = $db->query($sql . ($id > 0 ? ' AND poster_id = ?' : ''), $id > 0 ? [$id] : [])->fetchAll();
+
+        $visible = [];
+        foreach ($rows as $row) {
+            $productId = self::positiveId($row['poster_id']);
+            $name = trim((string) $row['name_raw']);
+            $type = json_decode((string) $row['poster_type']);
+            if ($productId !== null && $name !== '' && in_array($type, [1, '1'], true)) {
+                $visible[$productId] = $name;
+            }
+        }
+        return $visible;
     }
 
     private function rows(int $id, string $idKey, string $detailMethod, string $listMethod): array
