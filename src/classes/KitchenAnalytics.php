@@ -154,27 +154,16 @@ class KitchenAnalytics {
     public function getStatsForPeriod(string $dateFrom, string $dateTo): array {
         $this->loadProductData();
         
-        $allTransactions = [];
-        $offset = 0;
-        $limit = 100;
-        
-        do {
-            $params = [
+        $allTransactions = \App\Kitchen\TransactionPages::all(
+            fn(array $params) => $this->api->request('dash.getTransactions', $params),
+            [
                 'dateFrom' => str_replace('-', '', $dateFrom),
                 'dateTo' => str_replace('-', '', $dateTo),
                 'include_products' => 'true',
                 'include_history' => 'true',
                 'status' => 0,
-                'limit' => $limit,
-                'offset' => $offset
-            ];
-            
-            $batch = $this->api->request('dash.getTransactions', $params);
-            $allTransactions = array_merge($allTransactions, $batch);
-            
-            $count = count($batch);
-            $offset += $limit;
-        } while ($count === $limit);
+            ]
+        );
 
         $results = [];
 
