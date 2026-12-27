@@ -1,28 +1,26 @@
 <?php
 namespace Banya;
 
+use App\Classes\PosterAPI;
+
 class Model {
     private $api;
-    private $token;
 
     const BANYA_HALL_ID = 9;
     const HOOKAH_CATEGORY_ID = 47;
     const BANYA_TABLES_WITHOUT_DELETED = 1;
+    private const MAX_REPORT_PAGES = 20000;
 
-    public function __construct(string $token) {
-        $this->token = $token;
-        if ($token) {
-            $this->api = new \App\Classes\PosterAPI($token);
-        }
+    public function __construct(string|PosterAPI $token) {
+        $this->api = $token instanceof PosterAPI ? $token : ($token ? new PosterAPI($token) : null);
     }
 
     public function getApi() {
         return $this->api;
     }
 
-    public function loadProductMap(): array {
-        $products = $this->api->request('menu.getProducts', []);
-        if (!is_array($products)) $products = [];
+    public function loadProductMap(bool $strict = false): array {
+        $products = $this->reportRows('menu.getProducts', [], $strict);
         $map = [];
         foreach ($products as $p) {
             if (!is_array($p)) continue;
@@ -40,9 +38,8 @@ class Model {
         return $map;
     }
 
-    public function loadSpotIds(): array {
-        $rows = $this->api->request('access.getSpots', [], 'GET');
-        if (!is_array($rows)) $rows = [];
+    public function loadSpotIds(bool $strict = false): array {
+        $rows = $this->reportRows('access.getSpots', [], $strict);
         $ids = [];
         foreach ($rows as $r) {
             if (!is_array($r)) continue;
@@ -94,29 +91,25 @@ class Model {
     }
 
     /**
-     * Итоги бани за период одним запросом dash.getTransactions — для
-     * ежемесячного отчёта (cron → Telegram). Фильтры те же, что у страницы
-     * /banya (ajax=load / load_day): закрытые чеки столов зала бани (+ стол
-     * 141), кальяны = позиции категории 47. Пагинацию next_tr не используем:
-     * месяц приходит одним ответом (~2 300 чеков, ~6 с), а цикл next_tr
-     * растягивался на минуты и не влез бы в таймаут Cloudflare. Сверено:
-     * сентябрь 2026 → 120 009 500, как на странице.
+     * Итоги закрытых чеков столов бани (+ стол 141) и кальянов категории 47.
+     * Для существующего ежемесячного cron сохраняется один запрос чеков.
+     * MCP дочитывает страницы по next_tr, как ajax=load и load_day.
      *
      * @return array{checks:int, sum_minor:int, hookah_minor:int, without_minor:int, fetched:int}
      */
-    public function periodTotals(string $dateFrom, string $dateTo): array {
+    public function periodTotals(string $dateFrom, string $dateTo, bool $paginate = false): array {
         $productCat = [];
-        foreach ($this->loadProductMap() as $pid => $p) {
+        foreach ($this->loadProductMap($paginate) as $pid => $p) {
             $productCat[$pid] = (int)$p['menu_category_id'];
         }
-        $spotIds = $this->loadSpotIds() ?: [1];
+        $spotIds = $this->loadSpotIds($paginate) ?: [1];
         $hallByTable = [];
         foreach ($spotIds as $sid) {
-            $rows = $this->api->request('spots.getTableHallTables', [
+            $rows = $this->reportRows('spots.getTableHallTables', [
                 'spot_id' => (int)$sid,
                 'without_deleted' => 0,
-            ], 'GET');
-            foreach (is_array($rows) ? $rows : [] as $r) {
+            ], $paginate);
+            foreach ($rows as $r) {
                 if (!is_array($r)) continue;
                 $tid = (int)($r['table_id'] ?? 0);
                 $hid = (int)($r['hall_id'] ?? $r['table_hall_id'] ?? 0);
@@ -124,21 +117,22 @@ class Model {
             }
         }
 
-        $batch = $this->api->request('dash.getTransactions', [
+        $params = [
             'dateFrom' => str_replace('-', '', $dateFrom),
             'dateTo' => str_replace('-', '', $dateTo),
             'include_products' => 'true',
             'status' => 2,
-        ], 'GET');
-        $batch = is_array($batch) ? $batch : [];
+        ];
 
         $seen = [];
+        $fetched = 0;
         $checks = 0;
         $sumMinor = 0;
         $hookahMinor = 0;
-        foreach ($batch as $tx) {
+        foreach ($this->reportTransactions($params, $paginate) as $tx) {
+            $fetched++;
             if (!is_array($tx)) continue;
-            $txId = (int)($tx['transaction_id'] ?? 0);
+            $txId = $paginate ? self::transactionId($tx) : (int)($tx['transaction_id'] ?? 0);
             if ($txId <= 0 || isset($seen[$txId])) continue;
             $seen[$txId] = true;
             $tableId = (int)($tx['table_id'] ?? 0);
@@ -169,8 +163,57 @@ class Model {
             'sum_minor' => $sumMinor,
             'hookah_minor' => $hookahMinor,
             'without_minor' => $sumMinor - $hookahMinor,
-            'fetched' => count($batch),
+            'fetched' => $fetched,
         ];
+    }
+
+    private function reportRows(string $method, array $params, bool $strict): array {
+        $rows = $this->api->request($method, $params, 'GET');
+        if ($strict && (!is_array($rows) || !array_is_list($rows))) {
+            throw new \UnexpectedValueException('Invalid Poster Banya report response');
+        }
+        if ($strict) {
+            foreach ($rows as $row) {
+                if (!is_array($row)) {
+                    throw new \UnexpectedValueException('Invalid Poster Banya report row');
+                }
+            }
+        }
+        return is_array($rows) ? $rows : [];
+    }
+
+    private function reportTransactions(array $params, bool $paginate): iterable {
+        if (!$paginate) {
+            yield from $this->reportRows('dash.getTransactions', $params, false);
+            return;
+        }
+
+        $seenCursors = [];
+        for ($page = 0; $page < self::MAX_REPORT_PAGES; $page++) {
+            $rows = $this->reportRows('dash.getTransactions', $params, true);
+            if ($rows === []) {
+                return;
+            }
+            $cursor = self::transactionId($rows[array_key_last($rows)]);
+            if (isset($seenCursors[$cursor])) {
+                throw new \UnexpectedValueException('Repeated Poster Banya report cursor');
+            }
+            $seenCursors[$cursor] = true;
+            $params['next_tr'] = $cursor;
+            yield from $rows;
+        }
+        throw new \UnexpectedValueException('Poster Banya report pagination limit reached');
+    }
+
+    private static function transactionId(mixed $row): int {
+        $value = is_array($row) ? ($row['transaction_id'] ?? null) : null;
+        $id = (is_int($value) || is_string($value))
+            ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+            : false;
+        if ($id === false) {
+            throw new \UnexpectedValueException('Invalid Poster Banya transaction ID');
+        }
+        return $id;
     }
 
     public function parseDate(string $s): ?string {
