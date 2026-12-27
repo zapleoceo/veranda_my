@@ -1,6 +1,7 @@
 name: CI
 
-# PR проверяет то дерево, которое получится после слияния.
+# Обычное обновление PR проверяет затронутые файлы.
+# Готовность к слиянию запускает полный набор на дереве будущего merge.
 # При ручном восстановлении deploy.yml вызывает тот же набор проверок.
 on:
   pull_request:
@@ -17,9 +18,42 @@ permissions:
   contents: read
 
 jobs:
+  changed:
+    name: Changed-file checks
+    if: github.event_name == 'pull_request' && github.event.action != 'ready_for_review'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+          tools: composer:v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check changed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --name-only --no-renames --diff-filter=ACMRT -z 'HEAD^1' HEAD -- > "$RUNNER_TEMP/changed-files"
+          validate_composer=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              *.php) php -l "./$path" ;;
+              *.js|*.mjs|*.cjs) node --check "./$path" ;;
+              *.sh) bash -n "./$path" ;;
+              composer.json|composer.lock) validate_composer=true ;;
+            esac
+          done < "$RUNNER_TEMP/changed-files"
+          if "$validate_composer"; then composer validate --no-check-publish; fi
+
   tests:
     name: Lint + PHPUnit
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -91,7 +125,7 @@ jobs:
   # одноразовость кода и гонки заглушками не проверить.
   mcp-database:
     name: MCP на MariaDB
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review'
     runs-on: ubuntu-latest
     services:
       mariadb:
@@ -129,7 +163,8 @@ jobs:
     name: Tested tree receipt
     needs: [tests, mcp-database]
     if: >-
-      github.event_name == 'pull_request' && github.base_ref == 'main' &&
+      github.event_name == 'pull_request' && github.event.action == 'ready_for_review' &&
+      github.base_ref == 'main' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     steps:
