@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Controllers\Admin;
 
 use App\Delivery\Infrastructure\OrderAppConfig;
+use App\Delivery\Infrastructure\SepayAccountsUnavailable;
 use App\Delivery\Infrastructure\StaffNotifySettings;
 use App\Infrastructure\HttpClient;
 use App\Infrastructure\TelegramBotClient;
@@ -25,9 +26,11 @@ final class PaymentsAdminController
         private readonly PaymentAccountSourceInterface $accounts,
         private readonly StaffNotifySettings           $staff,
         private readonly OrderAppConfig                $config,
-        private readonly ?\App\Delivery\Infrastructure\DeliveryRules $rules = null,
-        private readonly ?\App\Delivery\Infrastructure\SepayAccounts $sepay = null,
-        private readonly ?\App\Delivery\Services\GuestPaymentService $qrUrls = null,
+        // Required on purpose: PHP-DI silently skips optional constructor
+        // parameters, and the page then never asked SePay nor signed the QR.
+        private readonly \App\Delivery\Infrastructure\DeliveryRules $rules,
+        private readonly \App\Delivery\Infrastructure\SepayAccounts $sepay,
+        private readonly \App\Delivery\Services\GuestPaymentService $qrUrls,
     ) {}
 
     public function index(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -55,7 +58,10 @@ final class PaymentsAdminController
         $change  = $this->accounts->lastChange();
         $banks   = PaymentAccount::BANKS;
         // Only accounts connected to SePay: SePay is what confirms the transfer.
-        try { $sepayAccounts = $this->sepay?->list() ?? []; } catch (\Throwable) { $sepayAccounts = []; }
+        $sepayAccounts = [];
+        $sepayProblem  = '';
+        try { $sepayAccounts = $this->sepay->list(); }
+        catch (SepayAccountsUnavailable $e) { $sepayProblem = $e->getMessage(); }
         $csrf    = Csrf::token();
         $form  ??= ['bin' => $account->bankBin, 'acc' => $account->accountNo, 'name' => $account->accountName];
         $staff = [
@@ -66,9 +72,9 @@ final class PaymentsAdminController
             'input'   => $staffForm['input'] ?? self::targetText($this->staff->chatId(), $this->staff->threadId()),
         ];
 
-        $delivery = $this->rules?->frontend();
-        $deliveryCash = $this->rules?->cashEnabled() ?? false;
-        $qrPreview = $this->qrUrls?->qrPath(10000, 'VR0') ?? '/order/qr.png?am=10000&tn=VR0';
+        $delivery = $this->rules->frontend();
+        $deliveryCash = $this->rules->cashEnabled();
+        $qrPreview = $this->qrUrls->qrPath(10000, 'VR0');
 
         ob_start();
         require __DIR__ . '/../../Views/admin/payments.php';
@@ -89,8 +95,8 @@ final class PaymentsAdminController
         // The form now picks a SePay account (+ optional VA); bank, number and
         // holder come from SePay, never typed by hand.
         if (isset($body['sepay'])) {
-            $list = [];
-            try { $list = $this->sepay?->list() ?? []; } catch (\Throwable) {}
+            try { $list = $this->sepay->list(); }
+            catch (SepayAccountsUnavailable $e) { $flash['err'] = $e->getMessage(); return null; }
             $pick = null;
             foreach ($list as $a) if ($a['id'] === (string)$body['sepay']) $pick = $a;
             if ($pick === null) { $flash['err'] = 'Выберите счёт из SePay.'; return null; }
@@ -119,7 +125,6 @@ final class PaymentsAdminController
     /** Fee, free threshold, cash limit, the zone polygon and the restaurant point. */
     private function saveDelivery(array $body, array &$flash): void
     {
-        if ($this->rules === null) return;
         $money = static fn($v) => max(0, (int)preg_replace('/\D+/', '', (string)$v));
         $zone = \App\Delivery\Domain\DeliveryZone::fromArray(json_decode((string)($body['zone'] ?? ''), true));
         if (($body['zone'] ?? '') !== '' && $zone === null) {

@@ -17,15 +17,18 @@ final class SepayAccounts
     public function __construct(private readonly ?HttpClient $http = null) {}
 
     /**
+     * @throws SepayAccountsUnavailable no token, or SePay gave no account list
      * @return list<array{id:string, bank:string, bin:string, number:string, holder:string, label:string, vas:list<string>}>
      */
     public function list(): array
     {
         $token = trim(Config::get('SEPAY_API_TOKEN', ''));
-        if ($token === '') return [];
+        if ($token === '') throw SepayAccountsUnavailable::noToken();
         $http = $this->http ?? new HttpClient(timeoutSeconds: 10);
         $headers = ['Authorization: Bearer ' . $token];
-        $acc = $http->getJsonWithHeaders('https://my.sepay.vn/userapi/bankaccounts/list', [], $headers) ?? [];
+        $acc = $http->getJsonWithHeaders('https://my.sepay.vn/userapi/bankaccounts/list', [], $headers);
+        // An error (bad token, limit) also comes as JSON, just without the list.
+        if (!is_array($acc['bankaccounts'] ?? null)) throw SepayAccountsUnavailable::noAnswer();
         // VAs are only visible on transactions: collect those of the last ones.
         $tx = $http->getJsonWithHeaders('https://my.sepay.vn/userapi/transactions/list', ['limit' => 500], $headers) ?? [];
         $vas = [];
@@ -34,7 +37,7 @@ final class SepayAccounts
             if ($va !== '') $vas[(string)($t['account_number'] ?? '')][$va] = true;
         }
         $out = [];
-        foreach ((array)($acc['bankaccounts'] ?? []) as $a) {
+        foreach ($acc['bankaccounts'] as $a) {
             if ((string)($a['active'] ?? '1') !== '1') continue;
             $number = (string)($a['account_number'] ?? '');
             $out[] = [
