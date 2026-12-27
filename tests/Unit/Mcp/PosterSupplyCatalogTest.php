@@ -121,11 +121,33 @@ final class PosterSupplyCatalogTest extends TestCase
         $catalog->ingredient(8);
     }
 
+    public function testExactPackUsesTheDirectoryProjectionAndRejectsAnotherPack(): void
+    {
+        $base = ['pack_id' => '1', 'name' => '', 'unit' => 'kg', 'count' => '0.0000', 'type' => '0'];
+        $custom = ['pack_id' => '9', 'name' => ' Synthetic pack ', 'unit' => 'p',
+            'count' => '24.500', 'type' => '1', 'private_metadata' => 'redacted'];
+        $poster = new ScriptedPoster(['storage.getPack' => $base, 'storage.getPacks' => [$base, $custom]]);
+        $catalog = new PosterSupplyCatalog($poster);
+        $packs = $catalog->read('packs', '', 0, 100)['items'];
+
+        self::assertSame($packs[0], $catalog->pack(1));
+        self::assertSame([['method' => 'storage.getPack', 'params' => ['pack_id' => 1], 'http' => 'GET']],
+            $poster->callsTo('storage.getPack'));
+        $poster->responses['storage.getPack'] = $custom;
+        self::assertSame($packs[1], $catalog->pack(9));
+        $poster->responses['storage.getPack'] = $custom + ['delete' => '1'];
+        self::assertNull($catalog->pack(9));
+        $poster->responses['storage.getPack'] = $custom;
+        $this->expectException(\UnexpectedValueException::class);
+        $catalog->pack(4);
+    }
+
     public function testMcpRechecksPaydayRightBeforePosterAndRejectsOtherMethods(): void
     {
         $poster = new ScriptedPoster([
             'storage.getSuppliers' => [['supplier_id' => 9, 'supplier_name' => 'Synthetic supplier']],
             'menu.getIngredient' => ['ingredient_id' => 9, 'ingredient_name' => 'Synthetic cup', 'ingredient_unit' => 'p'],
+            'storage.getPack' => ['pack_id' => 9, 'name' => 'Synthetic pack', 'unit' => 'p', 'count' => '2', 'type' => 1],
         ]);
         $catalog = new PosterSupplyCatalog($poster);
         $tools = new PaydayTools(static fn (string $service) => $service === PosterSupplyCatalog::class
@@ -151,7 +173,9 @@ final class PosterSupplyCatalogTest extends TestCase
         self::assertSame(-32602, $call(['kind' => 'suppliers'])['error']['code']);
         self::assertSame(-32602, $call(['ingredient_id' => 9], 'payday_ingredient')['error']['code']);
         self::assertSame([], $poster->calls);
+        self::assertSame(-32602, $call(['pack_id' => 9], 'payday_pack')['error']['code']);
         $rights = '{"payday":1}';
+        self::assertTrue($call(['pack_id' => 0], 'payday_pack')['result']['isError']);
         self::assertTrue($call(['kind' => 'storage.deleteSupply'])['result']['isError']);
         self::assertTrue($call(['kind' => 'suppliers', 'limit' => 201])['result']['isError']);
         self::assertTrue($call(['ingredient_id' => 0], 'payday_ingredient')['result']['isError']);
@@ -161,6 +185,10 @@ final class PosterSupplyCatalogTest extends TestCase
         self::assertFalse($ingredient['isError']);
         self::assertSame(['ingredient' => ['id' => 9, 'name' => 'Synthetic cup', 'unit' => 'p']],
             json_decode($ingredient['content'][0]['text'], true, 512, JSON_THROW_ON_ERROR));
+        $pack = $call(['pack_id' => 9], 'payday_pack')['result'];
+        self::assertFalse($pack['isError']);
+        self::assertSame(['pack' => ['id' => 9, 'name' => 'Synthetic pack', 'unit' => 'p', 'quantity' => '2',
+            'type' => 'custom']], json_decode($pack['content'][0]['text'], true, 512, JSON_THROW_ON_ERROR));
         $poster->responses['menu.getIngredient'] = static function (): never {
             throw new \RuntimeException('Synthetic private upstream error');
         };

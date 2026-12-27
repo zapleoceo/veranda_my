@@ -44,24 +44,18 @@ final class PosterSupplyCatalog
             if (self::hiddenOrDeleted($row, $kind === 'ingredients')) {
                 continue;
             }
-            $basePack = $kind === 'packs' && in_array($row['type'] ?? null, [0, '0'], true);
+            $basePack = $kind === 'packs' && self::isBasePack($row);
             [$id, $name] = self::identity($row, $idKey, $nameKey, $basePack);
             if ($id <= $afterId || ($search !== '' && mb_stripos($name, $search) === false)) {
                 continue;
             }
-            $item = ['id' => $id, 'name' => trim($name) !== '' ? trim($name) : null];
-            if ($unitKey !== null) {
-                $item['unit'] = self::unit($row[$unitKey] ?? null);
-            }
             if ($kind === 'packs') {
-                $count = $row['count'] ?? null;
-                $item['quantity'] = is_numeric($count) && is_finite((float)$count) && (float)$count > 0
-                    ? (string)$count : null;
-                $item['type'] = match ($row['type'] ?? null) {
-                    0, '0' => 'base',
-                    1, '1' => 'custom',
-                    default => null,
-                };
+                $item = self::packItem($row, $id, $name);
+            } else {
+                $item = ['id' => $id, 'name' => trim($name)];
+                if ($unitKey !== null) {
+                    $item['unit'] = self::unit($row[$unitKey] ?? null);
+                }
             }
             if (isset($items[$id]) && $items[$id] !== $item) {
                 throw new \UnexpectedValueException('Poster returned conflicting directory entries for the same ID.');
@@ -115,6 +109,48 @@ final class PosterSupplyCatalog
             return null;
         }
         return ['id' => $id, 'name' => trim($name), 'unit' => self::unit($row[$unitKey] ?? null)];
+    }
+
+    /** @return array{id:int,name:?string,unit:?string,quantity:?string,type:?string}|null */
+    public function pack(int $packId): ?array
+    {
+        [, $idKey, $nameKey] = self::DIRECTORIES['packs'];
+        $row = $this->poster->client()->request('storage.getPack', [$idKey => $packId], 'GET');
+        if ($row === null || $row === [] || $row === ['response' => null]) {
+            return null;
+        }
+        if (!is_array($row)) {
+            throw new \UnexpectedValueException('Poster returned an invalid pack entry.');
+        }
+        [$id, $name] = self::identity($row, $idKey, $nameKey, self::isBasePack($row));
+        if ($id !== $packId) {
+            throw new \UnexpectedValueException('Poster returned a different pack ID.');
+        }
+        return self::hiddenOrDeleted($row, false) ? null : self::packItem($row, $id, $name);
+    }
+
+    private static function isBasePack(array $row): bool
+    {
+        return in_array($row['type'] ?? null, [0, '0'], true);
+    }
+
+    /** @return array{id:int,name:?string,unit:?string,quantity:?string,type:?string} */
+    private static function packItem(array $row, int $id, string $name): array
+    {
+        $count = $row['count'] ?? null;
+        $name = trim($name);
+        return [
+            'id' => $id,
+            'name' => $name !== '' ? $name : null,
+            'unit' => self::unit($row['unit'] ?? null),
+            'quantity' => is_numeric($count) && is_finite((float)$count) && (float)$count > 0
+                ? (string)$count : null,
+            'type' => match ($row['type'] ?? null) {
+                0, '0' => 'base',
+                1, '1' => 'custom',
+                default => null,
+            },
+        ];
     }
 
     private static function hiddenOrDeleted(array $row, bool $checkHidden): bool
