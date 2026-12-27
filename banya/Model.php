@@ -11,6 +11,7 @@ class Model {
     const BANYA_HALL_ID = 9;
     const HOOKAH_CATEGORY_ID = 47;
     const BANYA_TABLES_WITHOUT_DELETED = 1;
+    private const BANYA_ADDITIONAL_TABLE_ID = 141;
     private const MAX_REPORT_PAGES = 20000;
     private const MCP_REPORT_BUDGET_NS = 30_000_000_000;
     // PosterAPI::send() sets CURLOPT_TIMEOUT to 15 seconds on every request.
@@ -75,19 +76,25 @@ class Model {
         return $map;
     }
 
-    public function loadTablesForHall(int $spotId, int $hallId): array {
+    /** @return list<array{table_id:int, table_num:string, table_title:string}> */
+    public function loadTablesForHall(
+        int $spotId,
+        int $hallId,
+        int $withoutDeleted = self::BANYA_TABLES_WITHOUT_DELETED,
+        ?int $deadline = null
+    ): array {
         if ($spotId <= 0 || $hallId <= 0) return [];
-        $rows = $this->api->request('spots.getTableHallTables', [
+        $rows = $this->reportRows('spots.getTableHallTables', [
             'spot_id' => $spotId,
             'hall_id' => $hallId,
-            'without_deleted' => self::BANYA_TABLES_WITHOUT_DELETED,
-        ], 'GET');
-        if (!is_array($rows)) $rows = [];
+            'without_deleted' => $withoutDeleted,
+        ], $deadline);
         $out = [];
         foreach ($rows as $r) {
             if (!is_array($r)) continue;
-            $tid = (int)($r['table_id'] ?? 0);
-            if ($tid <= 0) continue;
+            $tid = $deadline === null ? (int)($r['table_id'] ?? 0) : self::positiveId($r['table_id'] ?? null);
+            if ($tid === null || $tid <= 0) continue;
+            if ($deadline !== null && self::positiveId($r['hall_id'] ?? $r['table_hall_id'] ?? null) !== $hallId) continue;
             $out[] = [
                 'table_id' => $tid,
                 'table_num' => (string)($r['table_num'] ?? ''),
@@ -95,6 +102,34 @@ class Model {
             ];
         }
         return $out;
+    }
+
+    /** @return list<array{table_id:int, table_num:string, table_title:string}> */
+    public function banyaTables(): array {
+        return array_values($this->banyaTablesById($this->reportDeadline()));
+    }
+
+    /** @return array{checks:int, sum_minor:int, hookah_minor:int, without_minor:int, fetched:int} */
+    public function tablePeriodTotals(string $dateFrom, string $dateTo, int $tableId): array {
+        $deadline = $this->reportDeadline();
+        if (!isset($this->banyaTablesById($deadline)[$tableId])) {
+            throw new \DomainException('Стол недоступен в списке столов Бани.');
+        }
+        return $this->reportTotals($dateFrom, $dateTo, $deadline, $tableId);
+    }
+
+    /** @return array<int,array{table_id:int, table_num:string, table_title:string}> */
+    private function banyaTablesById(int $deadline): array {
+        $tables = [];
+        foreach ($this->loadSpotIds($deadline) ?: [1] as $spotId) {
+            foreach ($this->loadTablesForHall($spotId, self::BANYA_HALL_ID, 0, $deadline) as $table) {
+                $tables[$table['table_id']] ??= $table;
+            }
+        }
+        $additional = self::BANYA_ADDITIONAL_TABLE_ID;
+        $tables[$additional] ??= ['table_id' => $additional, 'table_num' => (string)$additional, 'table_title' => (string)$additional];
+        $this->assertReportTime($deadline);
+        return $tables;
     }
 
     /**
@@ -105,23 +140,28 @@ class Model {
      * @return array{checks:int, sum_minor:int, hookah_minor:int, without_minor:int, fetched:int}
      */
     public function periodTotals(string $dateFrom, string $dateTo, bool $paginate = false): array {
-        $deadline = $paginate ? ($this->clock)() + self::MCP_REPORT_BUDGET_NS : null;
+        return $this->reportTotals($dateFrom, $dateTo, $paginate ? $this->reportDeadline() : null);
+    }
+
+    /** @return array{checks:int, sum_minor:int, hookah_minor:int, without_minor:int, fetched:int} */
+    private function reportTotals(string $dateFrom, string $dateTo, ?int $deadline, ?int $onlyTableId = null): array {
         $productCat = [];
         foreach ($this->loadProductMap($deadline) as $pid => $p) {
             $productCat[$pid] = (int)$p['menu_category_id'];
         }
-        $spotIds = $this->loadSpotIds($deadline) ?: [1];
         $hallByTable = [];
-        foreach ($spotIds as $sid) {
-            $rows = $this->reportRows('spots.getTableHallTables', [
-                'spot_id' => (int)$sid,
-                'without_deleted' => 0,
-            ], $deadline);
-            foreach ($rows as $r) {
-                if (!is_array($r)) continue;
-                $tid = (int)($r['table_id'] ?? 0);
-                $hid = (int)($r['hall_id'] ?? $r['table_hall_id'] ?? 0);
-                if ($tid > 0 && $hid > 0) $hallByTable[$tid] = $hid;
+        if ($onlyTableId === null) {
+            foreach ($this->loadSpotIds($deadline) ?: [1] as $sid) {
+                $rows = $this->reportRows('spots.getTableHallTables', [
+                    'spot_id' => (int)$sid,
+                    'without_deleted' => 0,
+                ], $deadline);
+                foreach ($rows as $r) {
+                    if (!is_array($r)) continue;
+                    $tid = (int)($r['table_id'] ?? 0);
+                    $hid = (int)($r['hall_id'] ?? $r['table_hall_id'] ?? 0);
+                    if ($tid > 0 && $hid > 0) $hallByTable[$tid] = $hid;
+                }
             }
         }
 
@@ -131,6 +171,7 @@ class Model {
             'include_products' => 'true',
             'status' => 2,
         ];
+        if ($onlyTableId !== null) $params['table_id'] = $onlyTableId;
 
         $seen = [];
         $fetched = 0;
@@ -140,12 +181,16 @@ class Model {
         foreach ($this->reportTransactions($params, $deadline) as $tx) {
             $fetched++;
             if (!is_array($tx)) continue;
-            $txId = $paginate ? self::transactionId($tx) : (int)($tx['transaction_id'] ?? 0);
+            if ($onlyTableId !== null && self::positiveId($tx['table_id'] ?? null) !== $onlyTableId) {
+                throw new \UnexpectedValueException('Unexpected table in Poster Banya report');
+            }
+            $txId = $deadline !== null ? self::transactionId($tx) : (int)($tx['transaction_id'] ?? 0);
             if ($txId <= 0 || isset($seen[$txId])) continue;
             $seen[$txId] = true;
             $tableId = (int)($tx['table_id'] ?? 0);
             if ($tableId <= 0) continue;
-            if ((int)($hallByTable[$tableId] ?? 0) !== self::BANYA_HALL_ID && $tableId !== 141) continue;
+            if ($onlyTableId === null && (int)($hallByTable[$tableId] ?? 0) !== self::BANYA_HALL_ID
+                && $tableId !== self::BANYA_ADDITIONAL_TABLE_ID) continue;
 
             $checkSum = (int)($tx['payed_sum'] ?? $tx['sum'] ?? 0);
             if ($checkSum <= 0) continue;
@@ -222,15 +267,20 @@ class Model {
         }
     }
 
+    private function reportDeadline(): int {
+        return ($this->clock)() + self::MCP_REPORT_BUDGET_NS;
+    }
+
     private static function transactionId(mixed $row): int {
         $value = is_array($row) ? ($row['transaction_id'] ?? null) : null;
+        return self::positiveId($value) ?? throw new \UnexpectedValueException('Invalid Poster Banya transaction ID');
+    }
+
+    private static function positiveId(mixed $value): ?int {
         $id = (is_int($value) || is_string($value))
             ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
             : false;
-        if ($id === false) {
-            throw new \UnexpectedValueException('Invalid Poster Banya transaction ID');
-        }
-        return $id;
+        return $id === false ? null : $id;
     }
 
     public function parseDate(string $s): ?string {
