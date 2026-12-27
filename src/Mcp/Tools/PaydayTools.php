@@ -22,6 +22,7 @@ use App\Payday3\Http\JsonResponder;
 use App\Payday3\Http\PageDataAssembler;
 use App\Payday3\Services\PosterCashShiftReader;
 use App\Payday3\Services\PosterCheckService;
+use App\Payday3\Services\PosterPaymentMethodReader;
 use App\Payday3\Services\PosterSupplyCatalog;
 use App\Payday3\Services\PosterSupplyReader;
 
@@ -162,6 +163,19 @@ final class PaydayTools extends AbstractToolset
                     $id = $a->int('transaction_id', 0);
                     return $id > 0 ? $checks->find($id, $a->range()) : ['checks' => $checks->listRecent($a->range(), $a->int('limit', 50))];
                 }),
+
+            new Tool('payday_payment_methods', 'Payday: способы оплаты',
+                'ID и названия карточных и пользовательских способов оплаты в видимых закрытых чеках Payday за указанный период.',
+                $p, Args::RANGE,
+                fn (Args $a) => ['methods' => $this->get(PosterPaymentMethodReader::class)->list($a->range())]),
+
+            new Tool('payday_payment_method', 'Payday: один способ оплаты',
+                'ID и название способа оплаты по точному payment_method_id из закрытых чеков Payday за тот же период.',
+                $p, Args::RANGE + ['payment_method_id' => ['type' => 'integer', 'minimum' => 1]],
+                function (Args $a): array {
+                    $id = $a->int('payment_method_id');
+                    return ['method' => $this->get(PosterPaymentMethodReader::class)->detail($a->range(), $id)];
+                }, ['payment_method_id']),
 
             new Tool('payday_finance_lookup', 'Payday: счета и категории',
                 'Справочники Poster: номера и названия денежных счетов и категорий финансовых транзакций.',
