@@ -16,7 +16,7 @@ class UserPermissionsService
     private const KEYS = [
         'dashboard', 'rawdata', 'kitchen_online', 'errors', 'zapara', 'admin', 'roma', 'banya', 'employees',
         'schedule', 'reservations', 'vposter_button', 'exclude_toggle', 'telegram_ack', 'payday', 'bloggers',
-        'cashflow', 'neworder', 'stoplist', 'aibot_finance', 'aibot_office',
+        'cashflow', 'neworder', 'stoplist', 'aibot_finance', 'aibot_office', 'telegram_supply',
     ];
 
     private const ADMIN_IMPLIES = [

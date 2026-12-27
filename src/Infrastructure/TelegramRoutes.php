@@ -50,6 +50,14 @@ final class TelegramRoutes
             'fallback' => '',
             'mention'  => false,
         ],
+        'receipt_supply' => [
+            'title'    => 'Поставки по фото чека',
+            'what'     => 'Принимает фото чеков из этой темы и предлагает внести поставку в Poster.',
+            'when'     => 'После обработки нового фото',
+            'env'      => null,
+            'fallback' => '',
+            'mention'  => false,
+        ],
         'new_order' => [
             'title'    => 'Новый заказ (Mini App)',
             'what'     => 'Номер, состав, сумма и оплата, время, адрес или самовывоз — когда заказ ушёл в Poster. Без имени и телефона гостя',

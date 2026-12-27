@@ -37,6 +37,7 @@ class AccessController
         'stoplist'       => 'Стоп-лист (Mini App, нужен Telegram-ник)',
         'aibot_finance'  => 'Бот: финансы (Telegram)',
         'aibot_office'   => 'Бот: задачи в офис (Telegram)',
+        'telegram_supply' => 'Поставки (Telegram)',
     ];
 
     private const CSRF_KEY = 'admin_access_csrf';

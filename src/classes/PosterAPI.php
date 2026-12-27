@@ -21,6 +21,14 @@ class PosterAPI {
      * Выполнение запроса к Poster API (v2 по умолчанию, или v3 если указано)
      */
     public function request(string $method, array $params = [], string $httpMethod = 'GET', bool $isV3 = false) {
+        return $this->send($method, $params, $httpMethod, $isV3, $isV3);
+    }
+
+    public function postJson(string $method, array $params): mixed {
+        return $this->send($method, $params, 'POST', false, true);
+    }
+
+    private function send(string $method, array $params, string $httpMethod, bool $isV3, bool $jsonBody): mixed {
         $httpMethod = strtoupper($httpMethod);
         $params['token'] = $this->token;
         
@@ -62,8 +70,11 @@ class PosterAPI {
             $postParams = $params;
             unset($postParams['token']);
             
-            if ($isV3) {
-                curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($postParams));
+            if ($jsonBody) {
+                if (!$isV3) {
+                    curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
+                }
+                curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($postParams, JSON_THROW_ON_ERROR));
             } else {
                 curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($postParams));
             }
