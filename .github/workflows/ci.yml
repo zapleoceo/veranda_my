@@ -1,12 +1,12 @@
 name: CI
 
-# Гоняем на КАЖДОМ пуше в любую ветку и на PR — чтобы поломка была видна
-# до того, как ветка доедет до main. Деплой прода (deploy.yml) имеет
-# собственный, обязательный прогон тестов: зелёный CI здесь не даёт
-# деплою права проехать без проверки.
+# Обычное обновление PR проверяет затронутые файлы.
+# Готовность к слиянию запускает полный набор на дереве будущего merge.
+# При ручном восстановлении deploy.yml вызывает тот же набор проверок.
 on:
-  push:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_call:
 
 # Новый пуш в ту же ветку отменяет предыдущий прогон — экономит минуты
 # и убирает гонку «старый прогон дозелёнел позже нового».
@@ -18,11 +18,47 @@ permissions:
   contents: read
 
 jobs:
-  tests:
-    name: Lint + PHPUnit
+  changed:
+    name: Changed-file checks
+    if: github.event_name == 'pull_request' && github.event.action != 'ready_for_review'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          coverage: none
+          tools: composer:v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check changed files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --name-only --no-renames --diff-filter=ACMRT -z 'HEAD^1' HEAD -- > "$RUNNER_TEMP/changed-files"
+          validate_composer=false
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              *.php) php -l "./$path" ;;
+              *.js|*.mjs|*.cjs) node --check "./$path" ;;
+              *.sh) bash -n "./$path" ;;
+              composer.json|composer.lock) validate_composer=true ;;
+            esac
+          done < "$RUNNER_TEMP/changed-files"
+          if "$validate_composer"; then composer validate --no-check-publish; fi
+
+  tests:
+    name: Lint + PHPUnit
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
 
       # PHP 8.2 — ровно та версия, что стоит на проде (/opt/php82, 8.2.27).
       # Не берём преднастроенный PHP раннера: он опережает прод и тесты
@@ -89,6 +125,7 @@ jobs:
   # одноразовость кода и гонки заглушками не проверить.
   mcp-database:
     name: MCP на MariaDB
+    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review'
     runs-on: ubuntu-latest
     services:
       mariadb:
@@ -104,6 +141,8 @@ jobs:
           --health-interval=5s --health-timeout=5s --health-retries=20
     steps:
       - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.2'
@@ -119,3 +158,31 @@ jobs:
           DB_NAME: mcp_test
           DB_USER: mcp_ci
           DB_PASS: ci-only
+
+  tested-tree:
+    name: Tested tree receipt
+    needs: [tests, mcp-database]
+    if: >-
+      github.event_name == 'pull_request' && github.event.action == 'ready_for_review' &&
+      github.base_ref == 'main' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Record the checked-out tree
+        id: tree
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/tested-tree"
+          base=$(git rev-parse 'HEAD^1')
+          echo "name=tested-tree-$(cat "$RUNNER_TEMP/tested-tree")-attempt-$GITHUB_RUN_ATTEMPT-pr-$PR_NUMBER-base-$base" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.tree.outputs.name }}
+          path: ${{ runner.temp }}/tested-tree
+          if-no-files-found: error
