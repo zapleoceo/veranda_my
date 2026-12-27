@@ -24,7 +24,9 @@ final class MenuAdminTools extends AbstractToolset
                 'Возвращает ID и названия действующих цехов. Если передан ID, возвращает только этот цех.',
                 ['admin'],
                 ['workshop_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID цеха в Poster, если нужен один цех.']],
-                fn (Args $args) => ['workshops' => $this->workshops($args->int('workshop_id', 0))]),
+                fn (Args $args) => ['workshops' => $this->workshops(
+                    $args->provided('workshop_id') ? $args->int('workshop_id') : 0,
+                )]),
         ];
     }
 

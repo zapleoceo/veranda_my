@@ -6,8 +6,10 @@ namespace Tests\Unit\Mcp;
 
 use App\Mcp\Domain\Args;
 use App\Mcp\Domain\Caller;
+use App\Mcp\Domain\ToolError;
 use App\Mcp\Services\ToolRegistry;
 use App\Mcp\Tools\MenuAdminTools;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Unit\Payday3\Fakes\ScriptedPoster;
 
@@ -53,5 +55,27 @@ final class MenuAdminToolsTest extends TestCase
 
         $this->expectException(\UnexpectedValueException::class);
         ($workshops->handler)(new Args(['workshop_id' => 5]), $admin);
+    }
+
+    #[DataProvider('emptyWorkshopIds')]
+    public function testAnExplicitEmptyWorkshopIdMakesNoPosterRequest(mixed $id): void
+    {
+        $poster = new ScriptedPoster();
+        $registry = new ToolRegistry([new MenuAdminTools(static fn () => $poster)]);
+        $admin = new Caller('admin@example.com', 2, ['admin' => true]);
+        $workshops = $registry->find('menu_admin_workshops', $admin);
+        self::assertNotNull($workshops);
+
+        try {
+            ($workshops->handler)(new Args(['workshop_id' => $id]), $admin);
+            self::fail('Передан пустой ID цеха.');
+        } catch (ToolError) {
+            self::assertSame([], $poster->calls);
+        }
+    }
+
+    public static function emptyWorkshopIds(): array
+    {
+        return ['null' => [null], 'пустая строка' => ['']];
     }
 }
