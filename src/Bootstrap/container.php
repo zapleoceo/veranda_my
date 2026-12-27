@@ -965,6 +965,7 @@ return [
             new \App\Mcp\Tools\CashflowTools($services),
             new \App\Mcp\Tools\OrderTools($services),
             new \App\Mcp\Tools\StopListTools($services),
+            new \App\Mcp\Tools\MenuAdminTools($services),
             new \App\Mcp\Tools\ScheduleTools($services),
             new \App\Mcp\Tools\BloggerTools($services),
             new \App\Mcp\Tools\KitchenTools($services),

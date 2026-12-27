@@ -94,6 +94,11 @@ final class Args
         return $v;
     }
 
+    public function provided(string $key): bool
+    {
+        return array_key_exists($key, $this->values);
+    }
+
     private function has(string $key): bool
     {
         return !in_array($this->values[$key] ?? null, [null, ''], true);
