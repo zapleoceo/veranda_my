@@ -99,6 +99,7 @@ final class ToolCatalogTest extends TestCase
         self::assertContains('menu_admin_product', $names);
         self::assertContains('menu_admin_workshops', $names);
         self::assertContains('menu_admin_categories', $names);
+        self::assertContains('menu_admin_ingredient_category', $names);
         self::assertContains('menu_admin_prepacks', $names);
     }
 
@@ -140,7 +141,7 @@ final class ToolCatalogTest extends TestCase
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(55, $tools);
+        self::assertCount(56, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);

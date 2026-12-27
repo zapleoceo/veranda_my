@@ -35,6 +35,12 @@ final class MenuAdminTools extends AbstractToolset
                 fn (Args $args) => ['categories' => $this->categories(
                     $args->provided('category_id') ? $args->int('category_id') : 0,
                 )]),
+            new Tool('menu_admin_ingredient_category', 'Категория ингредиентов',
+                'Возвращает ID и название категории ингредиентов по её ID в Poster.',
+                ['admin'],
+                ['category_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID категории ингредиентов в Poster.']],
+                fn (Args $args) => ['category' => $this->ingredientCategory($args->int('category_id'))],
+                ['category_id']),
             new Tool('menu_admin_prepacks', 'Полуфабрикаты меню',
                 'Возвращает ID и названия полуфабрикатов из действующего меню. Если указан ID, возвращает один полуфабрикат.',
                 ['admin'],
@@ -81,6 +87,20 @@ final class MenuAdminTools extends AbstractToolset
             }
         }
         return $categories;
+    }
+
+    private function ingredientCategory(int $id): ?array
+    {
+        $poster = $this->get(PosterApiProviderInterface::class)->client();
+        $row = $poster->request('menu.getCategoryIngredients', ['category_id' => $id]);
+        if ($row === null || $row === []) {
+            return null;
+        }
+        if (is_array($row)) {
+            // Poster documents category_name and uses name in its response example.
+            $row['category_name'] ??= $row['name'] ?? null;
+        }
+        return self::identity($row, 'category_id', 'category_name', $id);
     }
 
     /** @return list<array{product_id: int, product_name: string}> */
