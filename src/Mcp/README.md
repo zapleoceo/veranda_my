@@ -115,6 +115,8 @@
 Если указан ID, запрашивается один цех.
 `menu_admin_categories(category_id?)` возвращает ID и названия видимых категорий товаров.
 Если указан ID, запрашивается одна категория.
+`menu_admin_ingredient_categories()` возвращает список ID и названий категорий ингредиентов
+из `menu.getCategoriesIngredients` для выбора корректного ID, без поля 1C.
 `menu_admin_ingredient_category(category_id)` возвращает ID и название одной категории ингредиентов.
 Запрашивает только эту категорию по ID, без списка и идентификатора 1С.
 `menu_admin_prepacks(product_id?)` возвращает ID и названия полуфабрикатов из

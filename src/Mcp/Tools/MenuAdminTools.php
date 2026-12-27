@@ -35,6 +35,10 @@ final class MenuAdminTools extends AbstractToolset
                 fn (Args $args) => ['categories' => $this->categories(
                     $args->provided('category_id') ? $args->int('category_id') : 0,
                 )]),
+            new Tool('menu_admin_ingredient_categories', 'Категории ингредиентов',
+                'Возвращает ID и названия категорий ингредиентов Poster для выбора категории.',
+                ['admin'], [],
+                fn () => ['categories' => $this->ingredientCategories()]),
             new Tool('menu_admin_ingredient_category', 'Категория ингредиентов',
                 'Возвращает ID и название категории ингредиентов по её ID в Poster.',
                 ['admin'],
@@ -96,11 +100,31 @@ final class MenuAdminTools extends AbstractToolset
         if ($row === null || $row === []) {
             return null;
         }
+        return self::ingredientCategoryIdentity($row, $id);
+    }
+
+    /** @return list<array{category_id: int, category_name: string}> */
+    private function ingredientCategories(): array
+    {
+        $categories = [];
+        foreach ($this->rows(0, 'category_id', 'menu.getCategoryIngredients', 'menu.getCategoriesIngredients') as $row) {
+            $category = self::ingredientCategoryIdentity($row, null);
+            $id = $category['category_id'];
+            if (isset($categories[$id])) {
+                throw new \UnexpectedValueException('Poster вернул повторяющийся ID категории ингредиентов.');
+            }
+            $categories[$id] = $category;
+        }
+        return array_values($categories);
+    }
+
+    private static function ingredientCategoryIdentity(mixed $row, ?int $expectedId): array
+    {
         if (is_array($row)) {
             // Poster documents category_name and uses name in its response example.
             $row['category_name'] ??= $row['name'] ?? null;
         }
-        return self::identity($row, 'category_id', 'category_name', $id);
+        return self::identity($row, 'category_id', 'category_name', $expectedId);
     }
 
     /** @return list<array{product_id: int, product_name: string}> */
