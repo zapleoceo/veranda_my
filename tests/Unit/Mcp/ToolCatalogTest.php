@@ -94,6 +94,7 @@ final class ToolCatalogTest extends TestCase
         self::assertContains('menu_admin_product', $names);
         self::assertContains('menu_admin_workshops', $names);
         self::assertContains('menu_admin_categories', $names);
+        self::assertContains('menu_admin_prepacks', $names);
     }
 
     public function test_stop_list_rights_are_the_same_as_in_the_mini_app(): void
@@ -134,7 +135,7 @@ final class ToolCatalogTest extends TestCase
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(50, $tools);
+        self::assertCount(51, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);
