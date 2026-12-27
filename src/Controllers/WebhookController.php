@@ -22,6 +22,7 @@ use App\Infrastructure\Config;
 use App\Infrastructure\Database;
 use App\Infrastructure\TelegramBotClient;
 use App\Infrastructure\TelegramRoutes;
+use App\ReceiptSupply\TelegramReceiptSupply;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Log\LoggerInterface;
@@ -61,6 +62,7 @@ class WebhookController
         private LoggerInterface $logger,
         private ?GuestAccountService $guests = null,
         private ?\App\Delivery\Services\OrderIntake $intake = null,
+        private ?TelegramReceiptSupply $receiptSupply = null,
     ) {}
 
     public function handle(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -84,17 +86,27 @@ class WebhookController
         ]);
 
         if (!empty($update['message'])) {
+            if ($this->receiptSupply?->receive((array) $update['message'])) {
+                $response->getBody()->write('ok');
+                return $response;
+            }
             return $this->_handleMessage($response, (array) $update['message']);
         }
 
         // Правка анонса в группе — тоже повод пересобрать афишу сайта.
         if (!empty($update['edited_message'])) {
-            $this->_maybeUpdateAfisha((array) $update['edited_message']);
+            if (!$this->receiptSupply?->receive((array) $update['edited_message'], edited: true)) {
+                $this->_maybeUpdateAfisha((array) $update['edited_message']);
+            }
             $response->getBody()->write('ok');
             return $response;
         }
 
         if (!empty($update['callback_query'])) {
+            if ($this->receiptSupply?->callback((array) $update['callback_query'])) {
+                $response->getBody()->write('ok');
+                return $response;
+            }
             return $this->_handleCallbackQuery($response, (array) $update['callback_query']);
         }
 

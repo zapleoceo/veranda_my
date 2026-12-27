@@ -1018,6 +1018,7 @@ return [
             $c->get(LoggerInterface::class),
             $guests,
             $intake,
+            new \App\ReceiptSupply\TelegramReceiptSupply($c->get(Database::class), $c->get(TelegramBotClient::class), $c->get(LoggerInterface::class)),
         );
     },
 ];

@@ -187,6 +187,10 @@ $app->group('/admin', function (RouteCollectorProxy $group) {
         ->add(RequirePermission::for('admin'));
 })->add(AuthMiddleware::class);
 
+$app->get('/supplies/{kind:receipt|poster}/{id:[0-9]+}', [\App\ReceiptSupply\SupplyPage::class, 'show'])
+    ->add(RequirePermission::for('telegram_supply'))
+    ->add(AuthMiddleware::class);
+
 // MCP — доступ к Веранде из Claude. /mcp проверяет личный токен сам, без сессии
 // и CSRF; права берутся из /admin/access на каждый запрос. OAuth — вход для
 // программ, куда токен вставить нельзя. Описание: src/Mcp/README.md.
