@@ -114,6 +114,44 @@ final class BanyaToolsTest extends TestCase
         self::assertCount(20000, $poster->callsTo('dash.getTransactions'));
     }
 
+    public function testBudgetIncludesMetadataAndStopsBeforeStartingAnotherPage(): void
+    {
+        $clock = 0;
+        $poster = self::poster(static function () use (&$clock): array {
+            $clock += 7_000_000_000;
+            return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100]];
+        });
+        $poster->responses['menu.getProducts'] = static function () use (&$clock): array {
+            $clock += 9_000_000_000;
+            return [];
+        };
+        $now = static function () use (&$clock): int { return $clock; };
+
+        $result = self::call(self::server($poster, $now), 'banya_month_report', ['month' => '2026-12'])['result'];
+        self::assertTrue($result['isError']);
+        self::assertStringContainsString('Не хватило времени', $result['content'][0]['text']);
+        self::assertCount(1, $poster->callsTo('dash.getTransactions'));
+    }
+
+    public function testNoResultIsReturnedIfTheBudgetExpiresDuringTheLastRequest(): void
+    {
+        $clock = 0;
+        $poster = self::poster(static function (array $params) use (&$clock): array {
+            if (!isset($params['next_tr'])) {
+                $clock += 14_000_000_000;
+                return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100]];
+            }
+            $clock += 16_000_000_000;
+            return [];
+        });
+        $now = static function () use (&$clock): int { return $clock; };
+
+        $result = self::call(self::server($poster, $now), 'banya_day_report', ['date' => '2026-12-01'])['result'];
+        self::assertTrue($result['isError']);
+        self::assertStringContainsString('Не хватило времени', $result['content'][0]['text']);
+        self::assertCount(2, $poster->callsTo('dash.getTransactions'));
+    }
+
     public function testLegacyPeriodTotalsStillReadsOneBatchAndKeepsFetchedCount(): void
     {
         $poster = self::poster(static fn (): array => [
@@ -121,8 +159,9 @@ final class BanyaToolsTest extends TestCase
             ['transaction_id' => 702, 'table_id' => 19, 'payed_sum' => 700],
         ]);
         require_once dirname(__DIR__, 3) . '/banya/Model.php';
+        $disabledClock = static fn (): int => throw new \LogicException('The legacy report does not use a clock');
         self::assertSame(['checks' => 1, 'sum_minor' => 100, 'hookah_minor' => 0, 'without_minor' => 100, 'fetched' => 2],
-            (new Model($poster))->periodTotals('2026-12-01', '2026-12-31'));
+            (new Model($poster, $disabledClock))->periodTotals('2026-12-01', '2026-12-31'));
         self::assertCount(1, $poster->callsTo('dash.getTransactions'));
     }
 
@@ -139,12 +178,16 @@ final class BanyaToolsTest extends TestCase
         ]);
     }
 
-    private static function server(ScriptedPoster $poster): McpServer
+    private static function server(ScriptedPoster $poster, ?\Closure $clock = null): McpServer
     {
         $container = (new ContainerBuilder())
             ->addDefinitions(require dirname(__DIR__, 3) . '/src/Bootstrap/container.php')
             ->build();
         $container->set(PosterApiProviderInterface::class, $poster);
+        if ($clock !== null) {
+            require_once dirname(__DIR__, 3) . '/banya/Model.php';
+            $container->set(Model::class, new Model($poster, $clock));
+        }
         return new McpServer($container->get(ToolRegistry::class), new FakeLog(), new NullLogger());
     }
 
