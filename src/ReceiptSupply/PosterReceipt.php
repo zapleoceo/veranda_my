@@ -35,9 +35,12 @@ final class PosterReceipt
     public function prepare(array $receipt, string $payment, string $today): array
     {
         $lines = $receipt['lines'] ?? [];
+        if (($receipt['date'] ?? '') === '') {
+            throw new \DomainException('Дата чека не читается. Укажите дату чека для ручной проверки.');
+        }
         if ($lines === [] || count($lines) > 70 || ($receipt['date'] ?? '') !== $today
             || strtoupper((string) ($receipt['currency'] ?? '')) !== 'VND'
-            || ($receipt['total'] ?? 0) <= 0 || ($receipt['adjustment'] ?? -1) !== 0) {
+            || ($receipt['total'] ?? 0) <= 0 || ($receipt['adjustment'] ?? null) !== 0) {
             throw new \DomainException('Проверьте дату, валюту, скидки и итог чека.');
         }
         $total = 0;
