@@ -1,28 +1,33 @@
 <?php
 namespace Banya;
 
+use App\Classes\PosterAPI;
+
 class Model {
     private $api;
-    private $token;
+    /** @var \Closure(): int */
+    private readonly \Closure $clock;
 
     const BANYA_HALL_ID = 9;
     const HOOKAH_CATEGORY_ID = 47;
     const BANYA_TABLES_WITHOUT_DELETED = 1;
+    private const MAX_REPORT_PAGES = 20000;
+    private const MCP_REPORT_BUDGET_NS = 30_000_000_000;
+    // PosterAPI::send() sets CURLOPT_TIMEOUT to 15 seconds on every request.
+    private const POSTER_REQUEST_BUDGET_NS = 15_000_000_000;
 
-    public function __construct(string $token) {
-        $this->token = $token;
-        if ($token) {
-            $this->api = new \App\Classes\PosterAPI($token);
-        }
+    /** @param (\Closure(): int)|null $clock */
+    public function __construct(string|PosterAPI $token, ?\Closure $clock = null) {
+        $this->api = $token instanceof PosterAPI ? $token : ($token ? new PosterAPI($token) : null);
+        $this->clock = $clock ?? static fn(): int => (int) hrtime(true);
     }
 
     public function getApi() {
         return $this->api;
     }
 
-    public function loadProductMap(): array {
-        $products = $this->api->request('menu.getProducts', []);
-        if (!is_array($products)) $products = [];
+    public function loadProductMap(?int $deadline = null): array {
+        $products = $this->reportRows('menu.getProducts', [], $deadline);
         $map = [];
         foreach ($products as $p) {
             if (!is_array($p)) continue;
@@ -40,9 +45,8 @@ class Model {
         return $map;
     }
 
-    public function loadSpotIds(): array {
-        $rows = $this->api->request('access.getSpots', [], 'GET');
-        if (!is_array($rows)) $rows = [];
+    public function loadSpotIds(?int $deadline = null): array {
+        $rows = $this->reportRows('access.getSpots', [], $deadline);
         $ids = [];
         foreach ($rows as $r) {
             if (!is_array($r)) continue;
@@ -94,29 +98,26 @@ class Model {
     }
 
     /**
-     * Итоги бани за период одним запросом dash.getTransactions — для
-     * ежемесячного отчёта (cron → Telegram). Фильтры те же, что у страницы
-     * /banya (ajax=load / load_day): закрытые чеки столов зала бани (+ стол
-     * 141), кальяны = позиции категории 47. Пагинацию next_tr не используем:
-     * месяц приходит одним ответом (~2 300 чеков, ~6 с), а цикл next_tr
-     * растягивался на минуты и не влез бы в таймаут Cloudflare. Сверено:
-     * сентябрь 2026 → 120 009 500, как на странице.
+     * Итоги закрытых чеков столов бани (+ стол 141) и кальянов категории 47.
+     * Для существующего ежемесячного cron сохраняется один запрос чеков.
+     * MCP дочитывает страницы по next_tr, как ajax=load и load_day.
      *
      * @return array{checks:int, sum_minor:int, hookah_minor:int, without_minor:int, fetched:int}
      */
-    public function periodTotals(string $dateFrom, string $dateTo): array {
+    public function periodTotals(string $dateFrom, string $dateTo, bool $paginate = false): array {
+        $deadline = $paginate ? ($this->clock)() + self::MCP_REPORT_BUDGET_NS : null;
         $productCat = [];
-        foreach ($this->loadProductMap() as $pid => $p) {
+        foreach ($this->loadProductMap($deadline) as $pid => $p) {
             $productCat[$pid] = (int)$p['menu_category_id'];
         }
-        $spotIds = $this->loadSpotIds() ?: [1];
+        $spotIds = $this->loadSpotIds($deadline) ?: [1];
         $hallByTable = [];
         foreach ($spotIds as $sid) {
-            $rows = $this->api->request('spots.getTableHallTables', [
+            $rows = $this->reportRows('spots.getTableHallTables', [
                 'spot_id' => (int)$sid,
                 'without_deleted' => 0,
-            ], 'GET');
-            foreach (is_array($rows) ? $rows : [] as $r) {
+            ], $deadline);
+            foreach ($rows as $r) {
                 if (!is_array($r)) continue;
                 $tid = (int)($r['table_id'] ?? 0);
                 $hid = (int)($r['hall_id'] ?? $r['table_hall_id'] ?? 0);
@@ -124,21 +125,22 @@ class Model {
             }
         }
 
-        $batch = $this->api->request('dash.getTransactions', [
+        $params = [
             'dateFrom' => str_replace('-', '', $dateFrom),
             'dateTo' => str_replace('-', '', $dateTo),
             'include_products' => 'true',
             'status' => 2,
-        ], 'GET');
-        $batch = is_array($batch) ? $batch : [];
+        ];
 
         $seen = [];
+        $fetched = 0;
         $checks = 0;
         $sumMinor = 0;
         $hookahMinor = 0;
-        foreach ($batch as $tx) {
+        foreach ($this->reportTransactions($params, $deadline) as $tx) {
+            $fetched++;
             if (!is_array($tx)) continue;
-            $txId = (int)($tx['transaction_id'] ?? 0);
+            $txId = $paginate ? self::transactionId($tx) : (int)($tx['transaction_id'] ?? 0);
             if ($txId <= 0 || isset($seen[$txId])) continue;
             $seen[$txId] = true;
             $tableId = (int)($tx['table_id'] ?? 0);
@@ -164,13 +166,71 @@ class Model {
             $hookahMinor += $hookahInCheck;
         }
 
+        $this->assertReportTime($deadline);
         return [
             'checks' => $checks,
             'sum_minor' => $sumMinor,
             'hookah_minor' => $hookahMinor,
             'without_minor' => $sumMinor - $hookahMinor,
-            'fetched' => count($batch),
+            'fetched' => $fetched,
         ];
+    }
+
+    private function reportRows(string $method, array $params, ?int $deadline): array {
+        $this->assertReportTime($deadline, self::POSTER_REQUEST_BUDGET_NS);
+        $rows = $this->api->request($method, $params, 'GET');
+        $this->assertReportTime($deadline);
+        if ($deadline !== null) {
+            if (!is_array($rows) || !array_is_list($rows)) {
+                throw new \UnexpectedValueException('Invalid Poster Banya report response');
+            }
+            foreach ($rows as $row) {
+                if (!is_array($row)) {
+                    throw new \UnexpectedValueException('Invalid Poster Banya report row');
+                }
+            }
+        }
+        return is_array($rows) ? $rows : [];
+    }
+
+    private function reportTransactions(array $params, ?int $deadline): iterable {
+        if ($deadline === null) {
+            yield from $this->reportRows('dash.getTransactions', $params, null);
+            return;
+        }
+
+        $seenCursors = [];
+        for ($page = 0; $page < self::MAX_REPORT_PAGES; $page++) {
+            $rows = $this->reportRows('dash.getTransactions', $params, $deadline);
+            if ($rows === []) {
+                return;
+            }
+            $cursor = self::transactionId($rows[array_key_last($rows)]);
+            if (isset($seenCursors[$cursor])) {
+                throw new \UnexpectedValueException('Repeated Poster Banya report cursor');
+            }
+            $seenCursors[$cursor] = true;
+            $params['next_tr'] = $cursor;
+            yield from $rows;
+        }
+        throw new \UnexpectedValueException('Poster Banya report pagination limit reached');
+    }
+
+    private function assertReportTime(?int $deadline, int $reserve = 0): void {
+        if ($deadline !== null && $deadline - ($this->clock)() <= $reserve) {
+            throw new \DomainException('Не хватило времени, чтобы получить полный отчёт Бани. Повторите запрос позже.');
+        }
+    }
+
+    private static function transactionId(mixed $row): int {
+        $value = is_array($row) ? ($row['transaction_id'] ?? null) : null;
+        $id = (is_int($value) || is_string($value))
+            ? filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]])
+            : false;
+        if ($id === false) {
+            throw new \UnexpectedValueException('Invalid Poster Banya transaction ID');
+        }
+        return $id;
     }
 
     public function parseDate(string $s): ?string {
