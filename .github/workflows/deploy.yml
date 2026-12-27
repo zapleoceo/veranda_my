@@ -3,76 +3,45 @@ name: Deploy to veranda.my
 on:
   push:
     branches: ["main"]
+  workflow_dispatch:
 
 concurrency:
   group: deploy-veranda-my
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
-  # ── ГЕЙТ: без зелёных тестов деплой не стартует ──────────────────────────
-  # Раньше main уезжал на прод сразу после пуша, а единственной проверкой был
-  # `php -l` трёх файлов уже ПОСЛЕ раскатки — то есть поломку ловили на живом
-  # сайте. Теперь job `deploy` объявлен через `needs: test`: упал тест или
-  # синтаксис — rsync не выполняется вовсе и прод остаётся на прошлой версии.
-  test:
-    name: Тесты (обязательный гейт)
+  premerge:
+    name: Verify exact premerge CI
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v6
-
-      - name: Setup PHP 8.2
-        uses: shivammathur/setup-php@v2
         with:
-          php-version: '8.2'
-          extensions: mbstring, dom, xml, curl, tokenizer, pdo_mysql, gd
-          coverage: none
-          tools: composer:v2
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require premerge proof for this deployment tree
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: python3 .github/scripts/require-tested-tree.py
 
-      - name: Cache composer packages
-        uses: actions/cache@v4
-        with:
-          path: vendor
-          key: composer-${{ runner.os }}-php82-${{ hashFiles('composer.lock') }}
-          restore-keys: composer-${{ runner.os }}-php82-
-
-      - name: Install dependencies
-        run: composer install --prefer-dist --no-progress --no-interaction
-
-      - name: PHP syntax check
-        run: |
-          set -euo pipefail
-          find . \
-            -path ./vendor -prune -o \
-            -path ./node_modules -prune -o \
-            -path ./wa_listener/node_modules -prune -o \
-            -name '*.php' -print0 \
-          | xargs -0 -P4 -n1 php -l > /dev/null
-
-      - name: Node syntax check (wa_listener)
-        run: |
-          set -euo pipefail
-          find wa_listener -path "*/node_modules" -prune -o -name "*.js" -print0 \
-          | xargs -0 -n1 node --check
-
-      - name: PHPUnit
-        run: vendor/bin/phpunit --testdox --colors=never
-
-      # Frontend node:test and jsdom regressions (same gate as ci.yml).
-      - name: Setup Node 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-
-      - name: JS unit and DOM tests
-        run: |
-          npm ci --ignore-scripts
-          node --test "tests/js/**/*.test.mjs"
-
-      - name: Shell tests (ops scripts)
-        run: bash tests/sh/aibot_activate_test.sh
+  recovery_tests:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
 
   deploy:
-    needs: test          # ← прод раскатывается только на зелёных тестах
+    needs: [premerge, recovery_tests]
+    if: >-
+      !cancelled() &&
+      ((github.event_name == 'push' && needs.premerge.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && needs.recovery_tests.result == 'success'))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -133,9 +102,11 @@ jobs:
               --exclude "wa_listener/qr_state.json" \
               --exclude "wa_listener/node_modules/" \
               -e "ssh ${SSH_OPTS}" \
-              ./ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_PATH }}/" && break
-            sleep $((i * 3))
+              ./ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_PATH }}/" && exit 0
+            if [ "$i" -lt 3 ]; then sleep $((i * 3)); fi
           done
+          echo '::error::File synchronization failed after 3 attempts'
+          exit 1
 
       - name: Deploy ops scripts outside webroot
         shell: bash
@@ -182,5 +153,6 @@ jobs:
           STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 https://veranda.my/login || echo "000")
           echo "HTTP status: ${STATUS}"
           if [ "${STATUS}" != "200" ] && [ "${STATUS}" != "302" ]; then
-            echo "::warning::Smoke test returned ${STATUS} — check PHP-FPM and nginx vhost"
+            echo "::error::Smoke test returned ${STATUS} — check PHP-FPM and nginx vhost"
+            exit 1
           fi

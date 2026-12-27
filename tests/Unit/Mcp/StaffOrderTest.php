@@ -129,6 +129,38 @@ final class StaffOrderTest extends TestCase
         self::assertSame('rejected',$this->service->append($this->caller,'request-0007',1,17,40,9,self::ITEMS,'',30000)['state']);
     }
 
+    public function test_append_accepts_an_explicitly_unassigned_guest(): void
+    {
+        $check = array_replace(self::TX, ['client_id' => 0]);
+        $reads = 0;
+        $this->api->method('request')->willReturnCallback(static function ($method) use ($check, &$reads) {
+            if ($method === 'dash.getTransaction') return $check;
+            if ($method === 'dash.getTransactionProducts') return [['product_id' => 10, 'num' => ++$reads === 1 ? 1 : 3]];
+            throw new \LogicException($method);
+        });
+        $this->orders->expects(self::once())->method('appendToTransaction')
+            ->with(1, 3, 40, '', self::callback(static fn ($lines) => $lines[0]->productId === 10))
+            ->willReturn(['added' => 1]);
+
+        $result = $this->service->append($this->caller, 'guest-zero-match', 1, 17, 40, 0, self::ITEMS, '', 30000);
+        self::assertSame('verified', $result['state']);
+        self::assertSame(0, $result['client_id']);
+    }
+
+    public function test_append_with_expected_zero_rejects_an_assigned_or_unknown_guest(): void
+    {
+        $missingGuest = self::TX;
+        unset($missingGuest['client_id']);
+        $this->api->expects(self::exactly(3))->method('request')->with('dash.getTransaction')
+            ->willReturnOnConsecutiveCalls(self::TX, array_replace(self::TX, ['client_id' => null]), $missingGuest);
+        $this->orders->expects(self::never())->method('appendToTransaction');
+
+        foreach (['assigned', 'null', 'missing'] as $case) {
+            $result = $this->service->append($this->caller, 'guest-zero-' . $case, 1, 17, 40, 0, self::ITEMS, '', 30000);
+            self::assertSame('rejected', $result['state'], $case);
+        }
+    }
+
     public function test_uncertain_external_append_is_never_retried(): void
     {
         $this->api->method('request')->willReturnCallback(static fn($m)=>$m==='dash.getTransaction'?self::TX:[['product_id'=>10,'num'=>1]]);
