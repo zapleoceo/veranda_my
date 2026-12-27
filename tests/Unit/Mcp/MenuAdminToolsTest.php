@@ -57,25 +57,59 @@ final class MenuAdminToolsTest extends TestCase
         ($workshops->handler)(new Args(['workshop_id' => 5]), $admin);
     }
 
-    #[DataProvider('emptyWorkshopIds')]
-    public function testAnExplicitEmptyWorkshopIdMakesNoPosterRequest(mixed $id): void
+    public function testProductCategoriesUseTheCatalogRoleAndReturnOnlyVisibleNames(): void
+    {
+        $named = ['category_id' => '5', 'category_name' => 'Чай', 'category_hidden' => 0, 'fiscal' => 1];
+        $poster = new ScriptedPoster([
+            'menu.getCategory' => $named,
+            'menu.getCategories' => [
+                $named,
+                ['category_id' => 6, 'category_name' => 'Архив', 'category_hidden' => '1'],
+                ['category_id' => 7, 'category_name' => 'Старая категория', 'delete' => '1'],
+            ],
+        ]);
+        $registry = new ToolRegistry([new MenuAdminTools(static fn () => $poster)]);
+        $admin = new Caller('admin@example.com', 2, ['admin' => true]);
+        $ordering = new Caller('ordering@example.com', 1, ['neworder' => true], true);
+        self::assertNull($registry->find('menu_admin_categories', $ordering));
+        $tool = $registry->find('menu_admin_categories', $admin);
+        self::assertNotNull($tool);
+        $expected = ['categories' => [['category_id' => 5, 'category_name' => 'Чай']]];
+        self::assertSame($expected, ($tool->handler)(new Args(['category_id' => 5]), $admin));
+        self::assertSame($expected, ($tool->handler)(new Args([]), $admin));
+        self::assertSame([
+            ['method' => 'menu.getCategory', 'params' => ['category_id' => 5], 'http' => 'GET'],
+            ['method' => 'menu.getCategories', 'params' => [], 'http' => 'GET'],
+        ], $poster->calls);
+
+        $this->expectException(\UnexpectedValueException::class);
+        ($tool->handler)(new Args(['category_id' => 8]), $admin);
+    }
+
+    #[DataProvider('emptyDirectoryIds')]
+    public function testAnExplicitEmptyDirectoryIdMakesNoPosterRequest(string $name, string $argument, mixed $id): void
     {
         $poster = new ScriptedPoster();
         $registry = new ToolRegistry([new MenuAdminTools(static fn () => $poster)]);
         $admin = new Caller('admin@example.com', 2, ['admin' => true]);
-        $workshops = $registry->find('menu_admin_workshops', $admin);
-        self::assertNotNull($workshops);
+        $tool = $registry->find($name, $admin);
+        self::assertNotNull($tool);
 
         try {
-            ($workshops->handler)(new Args(['workshop_id' => $id]), $admin);
-            self::fail('Передан пустой ID цеха.');
+            ($tool->handler)(new Args([$argument => $id]), $admin);
+            self::fail('Передан пустой ID записи справочника.');
         } catch (ToolError) {
             self::assertSame([], $poster->calls);
         }
     }
 
-    public static function emptyWorkshopIds(): array
+    public static function emptyDirectoryIds(): array
     {
-        return ['null' => [null], 'пустая строка' => ['']];
+        return [
+            'null workshop ID' => ['menu_admin_workshops', 'workshop_id', null],
+            'empty workshop ID' => ['menu_admin_workshops', 'workshop_id', ''],
+            'null category ID' => ['menu_admin_categories', 'category_id', null],
+            'empty category ID' => ['menu_admin_categories', 'category_id', ''],
+        ];
     }
 }

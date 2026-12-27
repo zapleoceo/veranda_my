@@ -27,6 +27,13 @@ final class MenuAdminTools extends AbstractToolset
                 fn (Args $args) => ['workshops' => $this->workshops(
                     $args->provided('workshop_id') ? $args->int('workshop_id') : 0,
                 )]),
+            new Tool('menu_admin_categories', 'Категории меню',
+                'Возвращает ID и названия видимых категорий товаров. Если указан ID, возвращает только эту категорию.',
+                ['admin'],
+                ['category_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'ID категории товаров в Poster.']],
+                fn (Args $args) => ['categories' => $this->categories(
+                    $args->provided('category_id') ? $args->int('category_id') : 0,
+                )]),
         ];
     }
 
@@ -45,25 +52,41 @@ final class MenuAdminTools extends AbstractToolset
 
     private function workshops(int $id): array
     {
-        $poster = $this->get(PosterApiProviderInterface::class)->client();
-        if ($id > 0) {
-            $row = $poster->request('menu.getWorkshop', ['workshop_id' => $id]);
-            $rows = $row === null || $row === [] ? [] : [$row];
-        } else {
-            $rows = $poster->request('menu.getWorkshops');
-            if (!is_array($rows) || !array_is_list($rows)) {
-                throw new \UnexpectedValueException('Poster вернул некорректный список цехов.');
-            }
-        }
-
         $workshops = [];
-        foreach ($rows as $row) {
+        foreach ($this->rows($id, 'workshop_id', 'menu.getWorkshop', 'menu.getWorkshops') as $row) {
             $workshop = self::identity($row, 'workshop_id', 'workshop_name', $id ?: null);
             if (in_array($row['delete'] ?? 0, [0, '0'], true)) {
                 $workshops[] = $workshop;
             }
         }
         return $workshops;
+    }
+
+    private function categories(int $id): array
+    {
+        $categories = [];
+        foreach ($this->rows($id, 'category_id', 'menu.getCategory', 'menu.getCategories') as $row) {
+            $category = self::identity($row, 'category_id', 'category_name', $id ?: null);
+            if (in_array($row['category_hidden'] ?? 0, [0, '0'], true)
+                && in_array($row['delete'] ?? 0, [0, '0'], true)) {
+                $categories[] = $category;
+            }
+        }
+        return $categories;
+    }
+
+    private function rows(int $id, string $idKey, string $detailMethod, string $listMethod): array
+    {
+        $poster = $this->get(PosterApiProviderInterface::class)->client();
+        if ($id > 0) {
+            $row = $poster->request($detailMethod, [$idKey => $id]);
+            return $row === null || $row === [] ? [] : [$row];
+        }
+        $rows = $poster->request($listMethod);
+        if (!is_array($rows) || !array_is_list($rows)) {
+            throw new \UnexpectedValueException('Poster вернул некорректный список каталога меню.');
+        }
+        return $rows;
     }
 
     private static function identity(mixed $row, string $idKey, string $nameKey, ?int $expectedId): array
