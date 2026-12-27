@@ -42,12 +42,13 @@ final class ToolCatalogTest extends TestCase
             'payday'     => [['payday'], [
                 'payday_day', 'payday_expenses', 'payday_balances', 'payday_transfers', 'payday_cash_shifts',
                 'payday_supplies', 'payday_supply', 'payday_supply_items', 'payday_supply_catalog',
-                'payday_storage', 'payday_ingredient',
+                'payday_storage', 'payday_ingredient', 'payday_pack',
                 'payday_cash_shift', 'payday_cash_shift_transaction', 'payday_checks',
                 'payday_payment_methods', 'payday_payment_method', 'payday_finance_lookup',
                 'payday_finance_transactions', 'payday_finance_transaction',
             ]],
             'cashflow'   => [['cashflow'], ['cashflow_month', 'cashflow_day_revenue', 'cashflow_day_checks', 'cashflow_day_column']],
+            'roma'       => [['roma'], ['roma_product_sales']],
             'neworder'   => [['neworder'], ['order_menu', 'order_locations', 'order_open_checks', 'order_pickup_create', 'order_pickup_status', 'order_guest_lookup', 'order_staff_create', 'order_staff_append', 'order_staff_status']],
             'stoplist'   => [['stoplist'], ['stoplist_active', 'stoplist_history']],
             'schedule'   => [['schedule'], ['schedule_current', 'schedule_staff', 'schedule_versions']],
@@ -84,6 +85,7 @@ final class ToolCatalogTest extends TestCase
     {
         $names = self::names(['admin']);
         self::assertContains('cashflow_month', $names);
+        self::assertContains('roma_product_sales', $names);
         self::assertContains('stoplist_active', $names);
         self::assertNotContains('payday_day', $names);
         self::assertContains('reservation_halls', $names);
@@ -132,7 +134,7 @@ final class ToolCatalogTest extends TestCase
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(48, $tools);
+        self::assertCount(50, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);
