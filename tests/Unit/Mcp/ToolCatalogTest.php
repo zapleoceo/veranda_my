@@ -42,6 +42,7 @@ final class ToolCatalogTest extends TestCase
             'payday'     => [['payday'], [
                 'payday_day', 'payday_expenses', 'payday_balances', 'payday_transfers', 'payday_cash_shifts',
                 'payday_supplies', 'payday_supply', 'payday_supply_items', 'payday_supply_catalog',
+                'payday_storage',
                 'payday_cash_shift', 'payday_cash_shift_transaction', 'payday_checks', 'payday_finance_lookup',
                 'payday_finance_transactions', 'payday_finance_transaction',
             ]],
@@ -128,7 +129,7 @@ final class ToolCatalogTest extends TestCase
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(42, $tools);
+        self::assertCount(43, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);

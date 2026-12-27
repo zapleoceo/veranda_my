@@ -83,6 +83,22 @@ final class PosterSupplyCatalogTest extends TestCase
         (new PosterSupplyCatalog($poster))->read('suppliers', '', 0, 100);
     }
 
+    public function testExactStorageReturnsTheSameFieldsAsTheDirectory(): void
+    {
+        $row = ['storage_id' => '9', 'storage_name' => ' Synthetic store ', 'storage_adress' => 'redacted'];
+        $poster = new ScriptedPoster(['storage.getStorage' => $row, 'storage.getStorages' => [$row]]);
+        $catalog = new PosterSupplyCatalog($poster);
+
+        self::assertSame($catalog->read('storages', '', 0, 100)['items'][0], $catalog->storage(9));
+        self::assertSame([['method' => 'storage.getStorage', 'params' => ['storage_id' => 9], 'http' => 'GET']],
+            $poster->callsTo('storage.getStorage'));
+
+        $poster->responses['storage.getStorage'] = $row + ['delete' => '1'];
+        self::assertNull($catalog->storage(9));
+        $this->expectException(\UnexpectedValueException::class);
+        $catalog->storage(8);
+    }
+
     public function testMcpRechecksPaydayRightBeforePosterAndRejectsOtherMethods(): void
     {
         $poster = new ScriptedPoster(['storage.getSuppliers' => [['supplier_id' => 9, 'supplier_name' => 'Synthetic supplier']]]);
