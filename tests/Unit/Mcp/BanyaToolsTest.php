@@ -84,7 +84,7 @@ final class BanyaToolsTest extends TestCase
     public function testIncompleteOrCyclicVendorPageFailsInsteadOfReturningPartialTotals(array $page): void
     {
         $poster = self::poster(static fn (array $params): array => match ($params['next_tr'] ?? null) {
-            null => [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100]],
+            null => [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]],
             21 => [['transaction_id' => 22]],
             22 => $page,
         });
@@ -107,7 +107,7 @@ final class BanyaToolsTest extends TestCase
     public function testPaginationLimitDoesNotReturnPartialTotals(): void
     {
         $poster = self::poster(static fn (array $params): array => [[
-            'transaction_id' => ($params['next_tr'] ?? 0) + 1, 'table_id' => 13, 'payed_sum' => 100,
+            'transaction_id' => ($params['next_tr'] ?? 0) + 1, 'table_id' => 13, 'payed_sum' => 100, 'products' => [],
         ]]);
         $result = self::call(self::server($poster), 'banya_day_report', ['date' => '2026-12-01'])['result'];
         self::assertTrue($result['isError']);
@@ -119,7 +119,7 @@ final class BanyaToolsTest extends TestCase
         $clock = 0;
         $poster = self::poster(static function () use (&$clock): array {
             $clock += 7_000_000_000;
-            return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100]];
+            return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]];
         });
         $poster->responses['menu.getProducts'] = static function () use (&$clock): array {
             $clock += 9_000_000_000;
@@ -139,7 +139,7 @@ final class BanyaToolsTest extends TestCase
         $poster = self::poster(static function (array $params) use (&$clock): array {
             if (!isset($params['next_tr'])) {
                 $clock += 14_000_000_000;
-                return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100]];
+                return [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]];
             }
             $clock += 16_000_000_000;
             return [];
@@ -193,7 +193,7 @@ final class BanyaToolsTest extends TestCase
         ];
         $poster = self::tablePoster(static fn (array $params): array => match ($params['next_tr'] ?? null) {
             null => [$row],
-            21 => [$row, ['transaction_id' => 22, 'table_id' => $tableId, 'sum' => 500]],
+            21 => [$row, ['transaction_id' => 22, 'table_id' => $tableId, 'sum' => 500, 'products' => []]],
             22 => [],
         });
         self::assertSame([
@@ -244,10 +244,10 @@ final class BanyaToolsTest extends TestCase
     public function testUnexpectedTableOnLaterPageFailsWithoutPartialTotals(array $unexpected): void
     {
         $poster = self::tablePoster(static fn (array $params): array => match ($params['next_tr'] ?? null) {
-            null => [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100]],
+            null => [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]],
             21 => [
                 ['transaction_id' => 21, 'payed_sum' => 700] + $unexpected,
-                ['transaction_id' => 22, 'table_id' => 13, 'payed_sum' => 200],
+                ['transaction_id' => 22, 'table_id' => 13, 'payed_sum' => 200, 'products' => []],
             ],
         });
         $result = self::call(self::server($poster), 'banya_table_report', self::tableArguments(13))['result'];
@@ -261,6 +261,35 @@ final class BanyaToolsTest extends TestCase
             'another listed table' => [['table_id' => 24]],
             'no table' => [[]],
             'malformed table' => [['table_id' => '13other']],
+        ];
+    }
+
+    #[DataProvider('incompleteProducts')]
+    public function testMcpReportsRejectIncompleteProductsOnAPaidCheck(array $fields): void
+    {
+        foreach ([
+            ['banya_day_report', ['date' => '2026-12-01']],
+            ['banya_month_report', ['month' => '2026-12']],
+            ['banya_table_report', self::tableArguments(13)],
+        ] as [$tool, $args]) {
+            $poster = self::tablePoster(static fn (array $params): array => match ($params['next_tr'] ?? null) {
+                null => [['transaction_id' => 21, 'table_id' => 13, 'payed_sum' => 100, 'products' => []]],
+                21 => [['transaction_id' => 22, 'table_id' => 13, 'payed_sum' => 200] + $fields],
+            });
+            $result = self::call(self::server($poster), $tool, $args)['result'];
+            self::assertTrue($result['isError']);
+            self::assertStringContainsString('товаров', $result['content'][0]['text']);
+            self::assertCount(2, $poster->callsTo('dash.getTransactions'));
+        }
+    }
+
+    public static function incompleteProducts(): array
+    {
+        return [
+            'missing' => [[]],
+            'null' => [['products' => null]],
+            'object' => [['products' => ['row' => ['product_id' => 7]]]],
+            'invalid item' => [['products' => [null]]],
         ];
     }
 

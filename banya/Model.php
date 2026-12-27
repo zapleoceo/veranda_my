@@ -195,9 +195,18 @@ class Model {
             $checkSum = (int)($tx['payed_sum'] ?? $tx['sum'] ?? 0);
             if ($checkSum <= 0) continue;
 
+            $products = $tx['products'] ?? null;
+            if ($deadline !== null && (!is_array($products) || !array_is_list($products))) {
+                throw new \DomainException('Poster не вернул полный список товаров для отчёта Бани.');
+            }
             $hookahInCheck = 0;
-            foreach (is_array($tx['products'] ?? null) ? $tx['products'] : [] as $p) {
-                if (!is_array($p)) continue;
+            foreach (is_array($products) ? $products : [] as $p) {
+                if (!is_array($p)) {
+                    if ($deadline !== null) {
+                        throw new \DomainException('Poster вернул некорректную позицию в списке товаров для отчёта Бани.');
+                    }
+                    continue;
+                }
                 if (($productCat[(int)($p['product_id'] ?? 0)] ?? 0) !== self::HOOKAH_CATEGORY_ID) continue;
                 $numRaw = $p['num'] ?? $p['count'] ?? 0;
                 $num = is_numeric($numRaw) ? (float)$numRaw : 0;
