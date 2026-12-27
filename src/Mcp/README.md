@@ -87,6 +87,12 @@
 `payday_payment_method(payment_method_id, date_from?, date_to?)` читает один способ в том же
 периоде. Для ID вне доступных чеков возвращается `method: null` без запроса к Poster.
 
+## Сотрудники Poster для Payday
+
+`payday_employees()` возвращает `user_id` и `name` сотрудников из Poster — тот же справочник,
+что страница Payday берёт для выпадающих списков. Нужны право `payday` и обычный токен чтения.
+Логины, телефоны, роли и ставки не выводятся.
+
 ## Финансовые транзакции Payday
 
 `payday_finance_transactions(date_from?, date_to?, after_id?, limit?)` даёт страницу

@@ -190,6 +190,31 @@ final class PaydayTools extends AbstractToolset
                     'accounts'   => (object) $this->get(PosterLookupServiceInterface::class)->financeAccounts(),
                     'categories' => (object) $this->get(PosterLookupServiceInterface::class)->financeCategories(),
                 ]),
+
+            new Tool('payday_employees', 'Payday: сотрудники Poster',
+                'Справочник для выбора на странице Payday: ID и имена сотрудников в Poster.',
+                $p, [],
+                fn () => ['employees' => self::employeeNames(
+                    $this->get(PosterLookupServiceInterface::class)->employees(),
+                )]),
         ];
+    }
+
+    /**
+     * Из строки Poster берём только ID и имя: логин, телефон и роль сюда не идут.
+     *
+     * @return list<array{user_id: int, name: string}>
+     */
+    private static function employeeNames(array $rows): array
+    {
+        $employees = [];
+        foreach ($rows as $row) {
+            $id = is_array($row) ? filter_var($row['user_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]) : false;
+            $name = $id !== false && is_string($row['name'] ?? null) ? trim($row['name']) : '';
+            if ($name !== '') {
+                $employees[] = ['user_id' => $id, 'name' => $name];
+            }
+        }
+        return $employees;
     }
 }
