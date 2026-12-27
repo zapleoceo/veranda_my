@@ -45,7 +45,7 @@ $tr = $item['translations'] ?? [];
             <button class="btn btn-sm btn-primary" onclick="setCategory()">Привязать</button>
             <span id="catStatus" style="font-size:.8rem"></span>
         </div>
-        <div style="font-size:.72rem;color:#9ca3af;margin-top:.4rem">Без категории сайта позицию нельзя опубликовать.</div>
+        <div style="font-size:.72rem;color:#9ca3af;margin-top:.4rem">Без категории сайта позицию нельзя опубликовать. Перенос в другую категорию в Poster переносит позицию и на сайте; выбранная здесь категория держится до такого переноса.</div>
     </div>
 
     <div style="display:grid;gap:1.25rem">
