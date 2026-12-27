@@ -137,6 +137,10 @@ final class PosterSupplyCatalogTest extends TestCase
         self::assertSame($packs[1], $catalog->pack(9));
         $poster->responses['storage.getPack'] = $custom + ['delete' => '1'];
         self::assertNull($catalog->pack(9));
+        foreach ([null, [], ['response' => null]] as $emptyResponse) {
+            $poster->responses['storage.getPack'] = $emptyResponse;
+            self::assertNull($catalog->pack(9));
+        }
         $poster->responses['storage.getPack'] = $custom;
         $this->expectException(\UnexpectedValueException::class);
         $catalog->pack(4);
