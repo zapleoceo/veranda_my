@@ -147,7 +147,7 @@ class Model {
      * Чеки, из которых складываются итоги periodTotals: те же отбор и пагинация.
      * Только поля чека без данных гостя.
      *
-     * @return list<array{transaction_id:int, receipt_number:string, closed_at:string, spot_id:int,
+     * @return list<array{transaction_id:int, receipt_number:string, closed_at:?string, spot_id:int,
      *     table_id:int, table_name:string, waiter:string, sum_minor:int, hookah_sum_minor:int}>
      */
     public function periodChecks(string $dateFrom, string $dateTo): array {
@@ -231,11 +231,15 @@ class Model {
             }
 
             if ($list !== null) {
+                // Только время закрытия: время открытия за него не выдаём.
                 $closedAt = (string)($tx['date_close_date'] ?? '');
+                if ($closedAt === '' || str_starts_with($closedAt, '0000')) {
+                    $closedAt = $this->fmtTs((int)($tx['date_close'] ?? 0)) ?: null;
+                }
                 $list[] = [
                     'transaction_id' => $txId,
                     'receipt_number' => (string)($tx['receipt_number'] ?? $txId),
-                    'closed_at' => $closedAt !== '' ? $closedAt : $this->fmtTs((int)($tx['date_start'] ?? 0)),
+                    'closed_at' => $closedAt,
                     'spot_id' => (int)($tx['spot_id'] ?? 0),
                     'table_id' => $tableId,
                     'table_name' => (string)($tx['table_name'] ?? $tableId),

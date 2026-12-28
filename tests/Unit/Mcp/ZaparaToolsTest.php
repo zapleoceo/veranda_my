@@ -9,6 +9,7 @@ use App\Mcp\Domain\Caller;
 use App\Mcp\Domain\ToolError;
 use App\Mcp\Services\ToolRegistry;
 use App\Mcp\Tools\ZaparaTools;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Unit\Payday3\Fakes\ScriptedPoster;
 
@@ -18,21 +19,12 @@ final class ZaparaToolsTest extends TestCase
 {
     public function testDayProjectsHourlyAggregatesOnly(): void
     {
-        $poster = new ScriptedPoster();
-        $model = new class ($poster) extends \ApiPosterZaparaModel {
-            protected function fetchDayInitialParallel(string $date): array
-            {
-                return [
-                    [['workshop_id' => 1, 'workshop_name' => 'Бар'], ['workshop_id' => 2, 'workshop_name' => 'Горячий цех']],
-                    [['product_id' => 10, 'workshop' => 1], ['product_id' => 11, 'workshop' => 2]],
-                    [[
-                        'transaction_id' => 5, 'date_start' => strtotime('2026-12-01 10:30:00 +07:00') * 1000,
-                        'client_phone' => 'private',
-                        'products' => [['product_id' => 10, 'count' => '2'], ['product_id' => 11, 'count' => 1]],
-                    ]],
-                ];
-            }
-        };
+        $poster = self::poster([[
+            'transaction_id' => 5, 'date_start' => strtotime('2026-12-01 10:30:00 +07:00') * 1000,
+            'client_phone' => 'private',
+            'products' => [['product_id' => 10, 'count' => '2'], ['product_id' => 11, 'count' => 1]],
+        ]]);
+        $model = new \ApiPosterZaparaModel($poster);
         $result = $this->call($model, 'zapara_day', ['date' => '2026-12-01']);
 
         self::assertSame(['date', 'day_of_week', 'checks_by_hour', 'dishes_by_hour', 'bar_dishes_by_hour',
@@ -71,6 +63,86 @@ final class ZaparaToolsTest extends TestCase
         } catch (ToolError) {
             self::assertSame([], $poster->calls);
         }
+    }
+
+    #[DataProvider('brokenPages')]
+    public function testBrokenOrRepeatedPagesFailInsteadOfReturningPartialTotals(mixed $second): void
+    {
+        $good = ['transaction_id' => 5, 'date_start' => 1796095800000, 'products' => []];
+        foreach ([['zapara_day', ['date' => '2026-12-01']], ['zapara_range', ['date_from' => '2026-12-01']]] as [$name, $args]) {
+            $poster = self::poster([$good], $second);
+            try {
+                $this->call(new \ApiPosterZaparaModel($poster), $name, $args);
+                self::fail('Частичный итог выдан за полный.');
+            } catch (\UnexpectedValueException) {
+                self::assertCount(2, $poster->callsTo('dash.getTransactions'));
+            }
+        }
+    }
+
+    public static function brokenPages(): array
+    {
+        return [
+            'not a list' => [['error' => 'private']],
+            'null' => [null],
+            'not a row' => [['row']],
+            'no id' => [[['date_start' => 1796095800000, 'products' => []]]],
+            'no open time' => [[['transaction_id' => 6, 'products' => []]]],
+            'repeated cursor' => [[['transaction_id' => 5, 'date_start' => 1796095800000, 'products' => []]]],
+        ];
+    }
+
+    public function testDayRejectsIncompleteProductsAndCatalogs(): void
+    {
+        $row = ['transaction_id' => 5, 'date_start' => 1796095800000];
+        $broken = [self::poster([$row]), self::poster([$row + ['products' => [['count' => 1]]]])];
+        $broken[] = $empty = self::poster([]);
+        $empty->responses['menu.getProducts'] = [];
+        foreach ($broken as $poster) {
+            try {
+                $this->call(new \ApiPosterZaparaModel($poster), 'zapara_day', ['date' => '2026-12-01']);
+                self::fail('Неполные данные приняты.');
+            } catch (\UnexpectedValueException) {
+                $this->addToAssertionCount(1);
+            }
+        }
+    }
+
+    public function testTimeBudgetAndPageLimitStopTheRead(): void
+    {
+        $clock = 0;
+        $pages = static function (array $params) use (&$clock): array {
+            $clock += 14_000_000_000;
+            return [['transaction_id' => ($params['next_tr'] ?? 0) + 1, 'date_start' => 1796095800000]];
+        };
+        $slow = new ScriptedPoster(['dash.getTransactions' => $pages]);
+        $model = new \ApiPosterZaparaModel($slow, static function () use (&$clock): int { return $clock; });
+        $this->assertStopped($model, 'Не хватило времени');
+        self::assertCount(2, $slow->callsTo('dash.getTransactions'));
+
+        $endless = new ScriptedPoster(['dash.getTransactions' => $pages]);
+        $this->assertStopped(new \ApiPosterZaparaModel($endless, static fn (): int => 0), 'Слишком много чеков');
+        self::assertCount(500, $endless->callsTo('dash.getTransactions'));
+    }
+
+    private function assertStopped(\ApiPosterZaparaModel $model, string $message): void
+    {
+        try {
+            $this->call($model, 'zapara_range', ['date_from' => '2026-12-01']);
+            self::fail($message);
+        } catch (\DomainException $e) {
+            self::assertStringContainsString($message, $e->getMessage());
+        }
+    }
+
+    /** Первая страница чеков, затем $second (по умолчанию конец). */
+    private static function poster(array $first, mixed $second = []): ScriptedPoster
+    {
+        return new ScriptedPoster([
+            'menu.getWorkshops' => [['workshop_id' => 1, 'workshop_name' => 'Бар'], ['workshop_id' => 2, 'workshop_name' => 'Горячий цех']],
+            'menu.getProducts' => [['product_id' => 10, 'workshop' => 1], ['product_id' => 11, 'workshop' => 2]],
+            'dash.getTransactions' => static fn (array $params): mixed => isset($params['next_tr']) ? $second : $first,
+        ]);
     }
 
     private function call(\ApiPosterZaparaModel $model, string $name, array $args): array

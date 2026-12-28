@@ -324,8 +324,10 @@ final class BanyaToolsTest extends TestCase
                 'transaction_id' => 23, 'table_id' => 19, 'payed_sum' => 700, 'products' => [],
             ]],
             23 => [['transaction_id' => 24, 'table_id' => 141, 'sum' => 500, 'products' => [],
-                'date_close_date' => '2026-12-01 10:00:00']],
-            24 => [],
+                'date_close_date' => '2026-12-01 10:00:00'], [
+                'transaction_id' => 25, 'table_id' => 141, 'sum' => 300, 'products' => [],
+                'date_start' => 1796095800000]],
+            25 => [],
         });
         $poster->responses['spots.getTableHallTables'] = [['table_id' => 13, 'hall_id' => 9]];
         $result = self::report(self::server($poster), 'banya_checks', ['date_from' => '2026-12-01', 'date_to' => '2026-12-02']);
@@ -333,6 +335,8 @@ final class BanyaToolsTest extends TestCase
         self::assertSame([
             'date_from' => '2026-12-01', 'date_to' => '2026-12-02',
             'checks' => [
+                ['transaction_id' => 25, 'receipt_number' => '25', 'closed_at' => null, 'spot_id' => 0,
+                    'table_id' => 141, 'table_name' => '141', 'waiter' => '', 'sum_minor' => 300, 'hookah_sum_minor' => 0],
                 ['transaction_id' => 24, 'receipt_number' => '24', 'closed_at' => '2026-12-01 10:00:00', 'spot_id' => 0,
                     'table_id' => 141, 'table_name' => '141', 'waiter' => '', 'sum_minor' => 500, 'hookah_sum_minor' => 0],
                 ['transaction_id' => 22, 'receipt_number' => '8', 'closed_at' => '2026-12-02 12:00:00', 'spot_id' => 1,
