@@ -971,6 +971,10 @@ return [
         require_once __DIR__ . '/../../banya/Model.php';
         return new \Banya\Model($c->get(PosterApiProviderInterface::class)->client());
     },
+    \ApiPosterZaparaModel::class => function ($c): \ApiPosterZaparaModel {
+        require_once __DIR__ . '/../../api/poster/zapara/Model.php';
+        return new \ApiPosterZaparaModel($c->get(PosterApiProviderInterface::class)->client());
+    },
     // New MCP toolsets are registered here.
     \App\Mcp\Services\ToolRegistry::class => function ($c) {
         $services = static fn(string $id): object => $c->get($id);
@@ -980,6 +984,7 @@ return [
             new \App\Mcp\Tools\CashflowTools($services),
             new \App\Mcp\Tools\RomaTools($services),
             new \App\Mcp\Tools\BanyaTools($services),
+            new \App\Mcp\Tools\ZaparaTools($services),
             new \App\Mcp\Tools\EmployeesTools($services),
             new \App\Mcp\Tools\OrderTools($services),
             new \App\Mcp\Tools\StopListTools($services),
