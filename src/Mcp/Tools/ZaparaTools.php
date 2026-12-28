@@ -23,7 +23,7 @@ final class ZaparaTools extends AbstractToolset
                     if ($date === '') {
                         throw new ToolError('date: нужна дата в виде ГГГГ-ММ-ДД.');
                     }
-                    $day = $this->get(\ApiPosterZaparaModel::class)->day($date);
+                    $day = $this->get(\ApiPosterZaparaModel::class)->strictDay($date);
                     return [
                         'date' => $date,
                         'day_of_week' => $day['dow'],
@@ -44,7 +44,7 @@ final class ZaparaTools extends AbstractToolset
                 ['zapara'], Args::RANGE,
                 function (Args $args): array {
                     $period = $args->range();
-                    $data = $this->get(\ApiPosterZaparaModel::class)->data($period->from, $period->to);
+                    $data = $this->get(\ApiPosterZaparaModel::class)->strictData($period->from, $period->to);
                     return [
                         'date_from' => $period->from,
                         'date_to' => $period->to,
