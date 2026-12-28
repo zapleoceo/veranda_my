@@ -156,11 +156,15 @@ test('staff menu opens the selected dish from search and refreshes after explici
     const q = screen.querySelector('#q');
     q.value = 'борщ';
     q.dispatchEvent(new window.Event('input', { bubbles: true }));
-    screen.querySelector('.pic [data-quick-stop="301"]').click();
+    const stop = screen.querySelector('.pic [data-quick-stop="301"]');
+    assert.equal(stop.closest('[data-open]'), null, 'stop has no product opener ancestor');
+    assert.ok(stop.closest('.pic').querySelector('[data-open="301"] img'), 'photo opens separately');
+    stop.querySelector('span').click();
     const sheet = () => document.querySelector('.stop-sheet');
     await until(sheet);
     assert.equal(sheet().querySelector('h2').textContent, 'Борщ');
     assert.equal(screen.dataset.screen, 'menu');
+    assert.equal(document.querySelector('#shAdd'), null, 'order sheet never opened');
     assert.ok(screen.querySelector('[data-add="301"]'), 'cart untouched');
     assert.ok(sheet().querySelector('[data-act="save"]').disabled);
     assert.equal(saved, false);
@@ -186,6 +190,7 @@ test('quick stop honours live access and Poster availability, and closing never 
     } });
     const stop = () => document.querySelector('[data-quick-stop="302"]');
     await until(stop);
+    assert.equal(stop().closest('[data-open]'), null, 'no-photo stop is also independent');
     stop().click();
     await until(() => document.querySelector('.stop-sheet [data-mode="courier"]'));
     assert.equal(document.querySelector('.stop-sheet h2').textContent, 'Стейк лосося');
