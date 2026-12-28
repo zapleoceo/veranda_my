@@ -44,15 +44,20 @@ function itemHtml(p) {
     const price = priceOf({ ...p, price: fromPrice });
     const meta = `<div class="meta"><span class="price num">${(p.modifier_groups || []).length && !p.price ? t('from') + ' ' : ''}${vnd(price)}</span>`
         + (p.prep_min ? `<span class="prep">${icon.clock}~${p.prep_min} ${t('min')}</span>` : '') + '</div>';
-    const text = `<div class="item-text"><div class="name">${esc(p.display || p.name)}</div>${meta}</div>`;
-    const stop = canManageStops()
-        ? `<button class="quick-stop" type="button" data-quick-stop="${Number(p.id)}" aria-label="Поставить на стоп: ${esc(p.display || p.name)}">Стоп</button>`
+    const open = `data-open="${Number(p.id)}"`;
+    const staff = canManageStops();
+    // A staff action must never be a descendant of a product opener.
+    const rowOpen = staff ? '' : open;
+    const text = `<div class="item-text" ${staff ? open : ''}><div class="name">${esc(p.display || p.name)}</div>${meta}</div>`;
+    const stop = staff
+        ? `<button class="quick-stop" type="button" data-quick-stop="${Number(p.id)}" aria-label="Поставить на стоп: ${esc(p.display || p.name)}"><span>Стоп</span></button>`
         : '';
     if (!p.photo) {
         const controls = stop ? `<div class="item-actions">${stop}${itemControl(p)}</div>` : itemControl(p);
-        return `<div class="item text" data-open="${p.id}">${text}${controls}</div>`;
+        return `<div class="item text" ${rowOpen}>${text}${controls}</div>`;
     }
-    return `<div class="item" data-open="${p.id}">${text}<div class="pic">${thumb(p)}${itemControl(p)}${stop}</div></div>`;
+    const photo = staff ? `<div ${open}>${thumb(p)}</div>` : thumb(p);
+    return `<div class="item" ${rowOpen}>${text}<div class="pic">${photo}${itemControl(p)}${stop}</div></div>`;
 }
 
 function skeleton() {
@@ -209,6 +214,8 @@ export function onMenuClick(e, root, ctx) {
     const el = e.target;
     const stop = el.closest('[data-quick-stop]');
     if (stop) {
+        e.preventDefault();
+        e.stopPropagation();
         if (canManageStops()) openMenuStop(Number(stop.dataset.quickStop), ctx);
         return true;
     }
