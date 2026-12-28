@@ -150,7 +150,33 @@ export function onStopsClick(e, root, ctx) {
     const end = e.target.closest('[data-end]');
     if (end) { endStop(end, ctx); return; }
     const dish = e.target.closest('[data-dish]');
-    if (dish && !dish.disabled) openStopSheet(Number(dish.dataset.dish), ctx);
+    if (dish && !dish.disabled) openStopSheet(Number(dish.dataset.dish), ctx, data.pos);
+}
+
+/** Menu shortcuts also need the live Poster capability and active stops. */
+export async function openMenuStop(id, ctx) {
+    const p = store.product(id);
+    if (!p || !store.session?.can_manage_delivery) return;
+    tg.mainButton(null);
+    const sheet = openSheet(`<h2>${esc(p.display || p.name)}</h2><div class="sk sk-line"></div>`, {
+        label: 'Поставить на стоп',
+        onClose: () => ctx.rerender(),
+    });
+    try {
+        const current = await api.stops();
+        if (!sheet.isConnected) return; // Dismissed or replaced while loading.
+        if (current.active.some((s) => Number(s.dish_id) === id)) {
+            closeSheet();
+            ctx.toast('Блюдо уже на стопе');
+            return;
+        }
+        openStopSheet(id, ctx, current.pos, sheet);
+    } catch (e) {
+        if (!sheet.isConnected) return;
+        closeSheet();
+        ctx.toast(e.code === 'forbidden' ? 'Нет доступа к стоп-листу' : (e.text || errorText(e.code)), 'error');
+        if (e.code === 'forbidden') ctx.reloadSession();
+    }
 }
 
 async function endStop(btn, ctx) {
@@ -168,12 +194,15 @@ async function endStop(btn, ctx) {
 }
 
 function refresh(ctx) {
-    load(ctx);
+    if (ctx.current() === 'stops') load(ctx);
+    else data = null;
     // The guest menu hides stopped dishes from the fresh stop ids.
-    ctx.reloadMenu?.().catch(() => {});
+    ctx.reloadMenu().then(() => {
+        if (ctx.current() === 'menu') ctx.rerender();
+    }).catch(() => ctx.toast('Не удалось обновить меню', 'error'));
 }
 
-function openStopSheet(id, ctx) {
+function openStopSheet(id, ctx, pos, sheet = null) {
     const p = store.product(id);
     if (!p) return;
     const name = p.display || p.name;
@@ -189,13 +218,14 @@ function openStopSheet(id, ctx) {
     const draw = () => `
         <h2>${esc(name)}</h2>
         <div class="field"><label>Что делаем</label>
-            ${seg(Object.entries(MODE).filter(([k]) => data.pos || k === 'courier').map(([k, m]) => [k, m.label]), st.mode, 'data-mode', 'cols2')}
+            ${seg(Object.entries(MODE).filter(([k]) => pos || k === 'courier').map(([k, m]) => [k, m.label]), st.mode, 'data-mode', 'cols2')}
             ${st.mode ? `<span class="muted small">${esc(MODE[st.mode].hint)}</span>` : ''}</div>
         <div class="field"><label>На сколько</label>${seg(DURATIONS, st.minutes, 'data-min', 'cols3')}</div>
         <div class="field"><label>Причина</label>${seg(REASONS.map((r) => [r, r]), st.custom.trim() ? '' : st.chip, 'data-reason', 'cols2')}
             <input id="stopReason" maxlength="500" placeholder="Или напишите свою" value="${esc(st.custom)}"></div>
         <button class="btn primary block" type="button" data-act="save"${ready() ? '' : ' disabled'}>${esc(saveLabel())}</button>`;
-    const sheet = openSheet(draw(), { label: 'Поставить на стоп' });
+    if (sheet) sheet.innerHTML = draw();
+    else sheet = openSheet(draw(), { label: 'Поставить на стоп' });
     sheet.classList.add('stop-sheet');
     const syncSave = () => {
         const b = sheet.querySelector('[data-act="save"]');
@@ -220,7 +250,7 @@ function openStopSheet(id, ctx) {
         try {
             await api.addStop({ dish_id: id, mode: st.mode, minutes: st.minutes, reason: reason(), key: st.requestKey });
             tg.haptic('success');
-            closeSheet();
+            if (sheet.isConnected) closeSheet();
             query = '';
             ctx.toast(`${name}: ${MODE[st.mode].label.toLowerCase()} до ${until()}`);
             refresh(ctx);

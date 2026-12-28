@@ -12,10 +12,13 @@ import { tg } from '../core/tg.js';
 import { openProduct } from './product.js';
 import { openLogin } from './login.js';
 import { openMode, closedBanner } from './checkout.js';
+import { openMenuStop } from './stops.js';
 
 let query = '';
 let activeCat = null;
 let scrollBound = null;
+
+const canManageStops = () => store.session?.can_manage_delivery;
 
 function itemControl(p) {
     const n = store.countOf(p.id);
@@ -42,10 +45,14 @@ function itemHtml(p) {
     const meta = `<div class="meta"><span class="price num">${(p.modifier_groups || []).length && !p.price ? t('from') + ' ' : ''}${vnd(price)}</span>`
         + (p.prep_min ? `<span class="prep">${icon.clock}~${p.prep_min} ${t('min')}</span>` : '') + '</div>';
     const text = `<div class="item-text"><div class="name">${esc(p.display || p.name)}</div>${meta}</div>`;
+    const stop = canManageStops()
+        ? `<button class="quick-stop" type="button" data-quick-stop="${Number(p.id)}" aria-label="Поставить на стоп: ${esc(p.display || p.name)}">Стоп</button>`
+        : '';
     if (!p.photo) {
-        return `<div class="item text" data-open="${p.id}">${text}${itemControl(p)}</div>`;
+        const controls = stop ? `<div class="item-actions">${stop}${itemControl(p)}</div>` : itemControl(p);
+        return `<div class="item text" data-open="${p.id}">${text}${controls}</div>`;
     }
-    return `<div class="item" data-open="${p.id}">${text}<div class="pic">${thumb(p)}${itemControl(p)}</div></div>`;
+    return `<div class="item" data-open="${p.id}">${text}<div class="pic">${thumb(p)}${itemControl(p)}${stop}</div></div>`;
 }
 
 function skeleton() {
@@ -96,7 +103,7 @@ export function renderMenu(root, ctx) {
 
     root.innerHTML = `
         <div class="menu-top" id="menuTop">
-            ${store.session?.can_manage_delivery ? `<button class="staff-link" type="button" data-go="stops">Стоп-лист${(store.menu.delivery_stop_ids || []).length ? ` <span class="num">${(store.menu.delivery_stop_ids || []).length}</span>` : ''}</button>` : ''}
+            ${canManageStops() ? `<button class="staff-link" type="button" data-go="stops">Стоп-лист${(store.menu.delivery_stop_ids || []).length ? ` <span class="num">${(store.menu.delivery_stop_ids || []).length}</span>` : ''}</button>` : ''}
             <div class="top-row">
                 <button class="mode-pill" type="button" data-act="mode">
                     <span class="t"><b>${esc(c.mode === 'pickup' ? t('pickup') : t('delivery'))}</b><span>${esc(modeSub)}</span></span>${icon.chevD}
@@ -200,6 +207,11 @@ function bindScrollSpy(root) {
 /** Delegated clicks for the menu screen. Returns true when handled. */
 export function onMenuClick(e, root, ctx) {
     const el = e.target;
+    const stop = el.closest('[data-quick-stop]');
+    if (stop) {
+        if (canManageStops()) openMenuStop(Number(stop.dataset.quickStop), ctx);
+        return true;
+    }
     const add = el.closest('[data-add]');
     if (add) {
         e.stopPropagation();
