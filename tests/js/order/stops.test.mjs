@@ -21,7 +21,7 @@ Object.assign(globalThis, {
 });
 
 const now = Math.floor(Date.now() / 1000);
-const products = [{ id: 301, name: 'Борщ', category_id: 1 }, { id: 302, name: 'Стейк лосося', category_id: 1 }];
+const products = [{ id: 301, name: 'Борщ', photo: 'soup.jpg', category_id: 1 }, { id: 302, name: 'Стейк лосося', category_id: 1 }];
 const res = (status, body) => ({ status, ok: status < 400, json: async () => body });
 
 async function until(check, timeout = 1500) {
@@ -132,4 +132,68 @@ test('the log shows today only and pages the history 20 at a time', async () => 
     await until(() => screen.querySelectorAll('.stop-row.log').length === 25);
     assert.ok(!screen.querySelector('[data-act="more"]'), 'no more pages');
     assert.ok(calls.some(([, url]) => url.endsWith('/stops/history?before=81')), 'second page continues after the last row');
+});
+
+test('a guest has neither stop entry point and requests no staff data', async () => {
+    startParam = '';
+    const calls = await boot({ staff: false });
+    const screen = document.getElementById('screen');
+    await until(() => screen.querySelector('[data-add="301"]'));
+    assert.equal(screen.querySelector('[data-go="stops"], [data-quick-stop]'), null);
+    assert.ok(!calls.some(([, url]) => url.endsWith('/stops')));
+});
+
+test('staff menu opens the selected dish from search and refreshes after explicit save', async () => {
+    startParam = '';
+    let saved = false;
+    const calls = await boot({ staff: true, extra: (url, method) => {
+        if (url.endsWith('/stops') && method === 'POST') saved = true;
+        if (url.endsWith('/menu') && saved) return res(200, { ok: true, categories: [{ id: 1, name: 'Кухня' }],
+            products, stop_ids: [301], delivery_stop_ids: [301] });
+    } });
+    const screen = document.getElementById('screen');
+    await until(() => screen.querySelector('[data-go="stops"]'));
+    const q = screen.querySelector('#q');
+    q.value = 'борщ';
+    q.dispatchEvent(new window.Event('input', { bubbles: true }));
+    screen.querySelector('.pic [data-quick-stop="301"]').click();
+    const sheet = () => document.querySelector('.stop-sheet');
+    await until(sheet);
+    assert.equal(sheet().querySelector('h2').textContent, 'Борщ');
+    assert.equal(screen.dataset.screen, 'menu');
+    assert.ok(screen.querySelector('[data-add="301"]'), 'cart untouched');
+    assert.ok(sheet().querySelector('[data-act="save"]').disabled);
+    assert.equal(saved, false);
+    for (const sel of ['[data-mode="not_cooking"]', '[data-min="30"]', '[data-reason="Нет продукта"]', '[data-act="save"]']) {
+        sheet().querySelector(sel).click();
+    }
+    await until(() => !screen.querySelector('[data-open="301"]'));
+    assert.equal(screen.querySelector('#q').value, 'борщ');
+    assert.equal(screen.querySelector('.staff-link .num').textContent, '1');
+    assert.deepEqual(calls.filter(([m]) => m === 'POST').map(([, , body]) => body.dish_id), [301]);
+    screen.querySelector('[data-act="search-close"]').click();
+    screen.querySelector('[data-quick-stop="302"]').click();
+    await until(() => document.getElementById('toast').textContent === 'Блюдо уже на стопе');
+    assert.equal(sheet(), null);
+});
+
+test('quick stop honours live access and Poster availability, and closing never saves', async () => {
+    startParam = '';
+    let denied = false;
+    const calls = await boot({ staff: true, extra: (url) => {
+        if (url.endsWith('/stops')) return denied ? res(403, { ok: false, error: 'forbidden' })
+            : res(200, { ok: true, pos: false, active: [], log: [] });
+    } });
+    const stop = () => document.querySelector('[data-quick-stop="302"]');
+    await until(stop);
+    stop().click();
+    await until(() => document.querySelector('.stop-sheet [data-mode="courier"]'));
+    assert.equal(document.querySelector('.stop-sheet h2').textContent, 'Стейк лосося');
+    assert.equal(document.querySelector('[data-mode="not_cooking"]'), null);
+    document.getElementById('scrim').click();
+    denied = true;
+    stop().click();
+    await until(() => document.getElementById('toast').textContent === 'Нет доступа к стоп-листу');
+    assert.equal(document.querySelector('.stop-sheet'), null);
+    assert.ok(!calls.some(([method]) => method === 'POST'));
 });
