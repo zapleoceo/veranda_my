@@ -49,7 +49,8 @@ final class ToolCatalogTest extends TestCase
             ]],
             'cashflow'   => [['cashflow'], ['cashflow_month', 'cashflow_day_revenue', 'cashflow_day_checks', 'cashflow_day_column']],
             'roma'       => [['roma'], ['roma_product_sales']],
-            'banya'      => [['banya'], ['banya_month_report', 'banya_day_report', 'banya_tables_list', 'banya_table_report']],
+            'banya'      => [['banya'], ['banya_month_report', 'banya_day_report', 'banya_checks', 'banya_tables_list', 'banya_table_report']],
+            'zapara'     => [['zapara'], ['zapara_day', 'zapara_range']],
             'neworder'   => [['neworder'], ['order_menu', 'order_locations', 'order_open_checks', 'order_pickup_create', 'order_pickup_status', 'order_guest_lookup', 'order_staff_create', 'order_staff_append', 'order_staff_status']],
             'stoplist'   => [['stoplist'], ['stoplist_active', 'stoplist_history']],
             'schedule'   => [['schedule'], ['schedule_current', 'schedule_staff', 'schedule_versions']],
@@ -96,6 +97,8 @@ final class ToolCatalogTest extends TestCase
         self::assertNotContains('payday_day', $names);
         self::assertContains('reservation_halls', $names);
         self::assertContains('reservation_tables', $names);
+        self::assertContains('menu_admin_items', $names);
+        self::assertContains('banya_checks', $names);
         self::assertContains('menu_admin_product', $names);
         self::assertContains('menu_admin_workshops', $names);
         self::assertContains('menu_admin_categories', $names);
@@ -142,7 +145,7 @@ final class ToolCatalogTest extends TestCase
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(58, $tools);
+        self::assertCount(62, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);

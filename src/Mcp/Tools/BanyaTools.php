@@ -39,6 +39,14 @@ final class BanyaTools extends AbstractToolset
                     }
                     return ['date' => $date, 'totals' => $this->totals($date, $date)];
                 }, ['date']),
+            new Tool('banya_checks', 'Баня: чеки за период',
+                'Закрытые оплаченные чеки Бани за период до 31 дня: время, номер, стол, официант, сумма и сумма кальянов. Суммы в сотых долях донга. Данных гостей нет.',
+                ['banya'], Args::RANGE,
+                function (Args $args): array {
+                    $period = $args->range();
+                    return ['date_from' => $period->from, 'date_to' => $period->to,
+                        'checks' => $this->get(Model::class)->periodChecks($period->from, $period->to)];
+                }),
             new Tool('banya_tables_list', 'Баня: список столов',
                 'ID, номер и название столов из списка раздела Бани, включая столы из истории.',
                 ['banya'], [], fn (): array => ['tables' => $this->get(Model::class)->banyaTables()]),

@@ -143,8 +143,23 @@ class Model {
         return $this->reportTotals($dateFrom, $dateTo, $paginate ? $this->reportDeadline() : null);
     }
 
+    /**
+     * Чеки, из которых складываются итоги periodTotals: те же отбор и пагинация.
+     * Только поля чека без данных гостя.
+     *
+     * @return list<array{transaction_id:int, receipt_number:string, closed_at:string, spot_id:int,
+     *     table_id:int, table_name:string, waiter:string, sum_minor:int, hookah_sum_minor:int}>
+     */
+    public function periodChecks(string $dateFrom, string $dateTo): array {
+        $list = [];
+        $this->reportTotals($dateFrom, $dateTo, $this->reportDeadline(), null, $list);
+        usort($list, static fn (array $a, array $b): int =>
+            [$a['closed_at'], $a['transaction_id']] <=> [$b['closed_at'], $b['transaction_id']]);
+        return $list;
+    }
+
     /** @return array{checks:int, sum_minor:int, hookah_minor:int, without_minor:int, fetched:int} */
-    private function reportTotals(string $dateFrom, string $dateTo, ?int $deadline, ?int $onlyTableId = null): array {
+    private function reportTotals(string $dateFrom, string $dateTo, ?int $deadline, ?int $onlyTableId = null, ?array &$list = null): array {
         $productCat = [];
         foreach ($this->loadProductMap($deadline) as $pid => $p) {
             $productCat[$pid] = (int)$p['menu_category_id'];
@@ -213,6 +228,21 @@ class Model {
                 $line = isset($p['payed_sum']) ? (int)$p['payed_sum'] : (int)($p['product_sum'] ?? 0);
                 if ($line <= 0) $line = (int)round(((int)($p['product_price'] ?? 0)) * $num);
                 if ($line > 0) $hookahInCheck += $line;
+            }
+
+            if ($list !== null) {
+                $closedAt = (string)($tx['date_close_date'] ?? '');
+                $list[] = [
+                    'transaction_id' => $txId,
+                    'receipt_number' => (string)($tx['receipt_number'] ?? $txId),
+                    'closed_at' => $closedAt !== '' ? $closedAt : $this->fmtTs((int)($tx['date_start'] ?? 0)),
+                    'spot_id' => (int)($tx['spot_id'] ?? 0),
+                    'table_id' => $tableId,
+                    'table_name' => (string)($tx['table_name'] ?? $tableId),
+                    'waiter' => (string)($tx['name'] ?? $tx['employee_name'] ?? ''),
+                    'sum_minor' => $checkSum,
+                    'hookah_sum_minor' => $hookahInCheck,
+                ];
             }
 
             $checks++;

@@ -312,6 +312,35 @@ final class BanyaToolsTest extends TestCase
         self::assertSame(array_slice(self::tableMetadataCalls(), 0, 2), $poster->calls);
     }
 
+    public function testCheckListMatchesTheTotalsAndHidesGuestData(): void
+    {
+        $poster = self::tablePoster(static fn (array $params): array => match ($params['next_tr'] ?? null) {
+            null => [[
+                'transaction_id' => 22, 'table_id' => 13, 'payed_sum' => 1000, 'spot_id' => 1, 'table_name' => '5',
+                'name' => 'Официант', 'date_close_date' => '2026-12-02 12:00:00', 'receipt_number' => 8,
+                'client_id' => 9, 'client_phone' => 'private', 'comment' => 'private',
+                'products' => [['product_id' => 7, 'payed_sum' => 200]],
+            ], [
+                'transaction_id' => 23, 'table_id' => 19, 'payed_sum' => 700, 'products' => [],
+            ]],
+            23 => [['transaction_id' => 24, 'table_id' => 141, 'sum' => 500, 'products' => [],
+                'date_close_date' => '2026-12-01 10:00:00']],
+            24 => [],
+        });
+        $poster->responses['spots.getTableHallTables'] = [['table_id' => 13, 'hall_id' => 9]];
+        $result = self::report(self::server($poster), 'banya_checks', ['date_from' => '2026-12-01', 'date_to' => '2026-12-02']);
+
+        self::assertSame([
+            'date_from' => '2026-12-01', 'date_to' => '2026-12-02',
+            'checks' => [
+                ['transaction_id' => 24, 'receipt_number' => '24', 'closed_at' => '2026-12-01 10:00:00', 'spot_id' => 0,
+                    'table_id' => 141, 'table_name' => '141', 'waiter' => '', 'sum_minor' => 500, 'hookah_sum_minor' => 0],
+                ['transaction_id' => 22, 'receipt_number' => '8', 'closed_at' => '2026-12-02 12:00:00', 'spot_id' => 1,
+                    'table_id' => 13, 'table_name' => '5', 'waiter' => 'Официант', 'sum_minor' => 1000, 'hookah_sum_minor' => 200],
+            ],
+        ], $result);
+    }
+
     private static function tablePoster(?\Closure $pages = null): ScriptedPoster
     {
         $poster = self::poster($pages ?? static fn (): array => []);

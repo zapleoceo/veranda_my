@@ -28,7 +28,7 @@ class ApiPosterZaparaModel
      *
      * Возвращает: [workshopsArr, productsArr, transactionsFirstBatch].
      */
-    private function fetchDayInitialParallel(string $date): array
+    protected function fetchDayInitialParallel(string $date): array
     {
         // Достаём токен через рефлексию — он private в PosterAPI, переиспользуем
         // тот же ключ без правки публичного API клиента.

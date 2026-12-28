@@ -7,14 +7,31 @@ namespace App\Mcp\Tools;
 use App\Infrastructure\Database;
 use App\Mcp\Domain\Args;
 use App\Mcp\Domain\Tool;
+use App\Mcp\Domain\ToolError;
 use App\Payday3\Contracts\PosterApiProviderInterface;
 
-/** Чтение каталога Poster из раздела /admin/menu. */
+/** Чтение каталога из раздела /admin/menu: Poster и позиции меню сайта. */
 final class MenuAdminTools extends AbstractToolset
 {
+    private const ITEMS_PER_PAGE = 50;
+    private const LANGUAGES = ['ru', 'en', 'vn', 'ko'];
+
     public function tools(): array
     {
         return [
+            new Tool('menu_admin_items', 'Позиции меню сайта',
+                'Список и поиск действующих позиций меню: название и цена из Poster, цех и категория, статус публикации на сайте и переводы. По 50 на странице.',
+                ['admin'],
+                [
+                    'search' => ['type' => 'string', 'description' => 'Часть названия или перевода на любом языке, либо часть ID в Poster.'],
+                    'status' => ['type' => 'string', 'enum' => ['all', 'published', 'unpublished'], 'description' => 'По умолчанию all.'],
+                    'page' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Номер страницы, по умолчанию 1.'],
+                ],
+                fn (Args $args) => $this->items(
+                    $args->string('search'),
+                    $args->oneOf('status', ['all', 'published', 'unpublished'], 'all'),
+                    $args->int('page', 1),
+                )),
             new Tool('menu_admin_product', 'Блюдо по ID',
                 'Возвращает название, категорию и цех блюда или товара по его ID в Poster.',
                 ['admin'],
@@ -53,6 +70,91 @@ final class MenuAdminTools extends AbstractToolset
                     $args->provided('product_id') ? $args->int('product_id') : 0,
                 )]),
         ];
+    }
+
+    /** @return array{total:int, page:int, pages:int, items:list<array<string,mixed>>} */
+    private function items(string $search, string $status, int $page): array
+    {
+        if (mb_strlen($search) > 100 || $page > 100000) {
+            throw new ToolError('Слишком длинный поиск или слишком большой номер страницы.');
+        }
+        $db = $this->get(Database::class);
+        $pmi = $db->t('poster_menu_items');
+        $mi = $db->t('menu_items');
+        $tr = $db->t('menu_item_tr');
+
+        $from = "FROM {$pmi} pmi LEFT JOIN {$mi} mi ON mi.poster_item_id = pmi.id";
+        $where = ['pmi.is_active = 1'];
+        $params = [];
+        if ($search !== '') {
+            $like = '%' . addcslashes($search, '%_\\') . '%';
+            $where[] = "(pmi.name_raw LIKE ? OR CAST(pmi.poster_id AS CHAR) LIKE ?
+                OR EXISTS (SELECT 1 FROM {$tr} s WHERE s.item_id = mi.id AND s.title LIKE ?))";
+            $params = [$like, $like, $like];
+        }
+        if ($status !== 'all') {
+            $where[] = 'COALESCE(mi.is_published, 0) = ' . ($status === 'published' ? '1' : '0');
+        }
+        $whereSql = implode(' AND ', $where);
+
+        $total = (int) $db->query("SELECT COUNT(*) {$from} WHERE {$whereSql}", $params)->fetchColumn();
+        $limit = self::ITEMS_PER_PAGE;
+        $offset = ($page - 1) * $limit;
+        $rows = $db->query(
+            "SELECT pmi.poster_id, pmi.name_raw, pmi.price_raw, pmi.station_name,
+                    COALESCE(NULLIF(pmi.sub_category_name, ''), pmi.main_category_name, '') AS category_name,
+                    COALESCE(mi.is_published, 0) AS is_published, mi.id AS menu_item_id, mi.category_id
+             {$from} WHERE {$whereSql}
+             ORDER BY pmi.name_raw ASC, pmi.poster_id ASC LIMIT {$limit} OFFSET {$offset}",
+            $params
+        )->fetchAll();
+
+        $translations = $this->translations(array_values(array_filter(
+            array_map(static fn (array $row): int => (int) $row['menu_item_id'], $rows)
+        )));
+
+        $items = [];
+        foreach ($rows as $row) {
+            $items[] = [
+                'product_id' => (int) $row['poster_id'],
+                'name' => (string) $row['name_raw'],
+                'price_vnd' => $row['price_raw'] === null ? null : (int) round((float) $row['price_raw']),
+                'workshop_name' => (string) $row['station_name'],
+                'category_name' => (string) $row['category_name'],
+                'site_category_id' => self::positiveId($row['category_id']),
+                'published' => (int) $row['is_published'] === 1,
+                'translations' => (object) ($translations[(int) $row['menu_item_id']] ?? []),
+            ];
+        }
+        return ['total' => $total, 'page' => $page, 'pages' => max(1, (int) ceil($total / $limit)), 'items' => $items];
+    }
+
+    /**
+     * @param list<int> $itemIds
+     * @return array<int, array<string, array{title:string, description:string}>>
+     */
+    private function translations(array $itemIds): array
+    {
+        if ($itemIds === []) {
+            return [];
+        }
+        $db = $this->get(Database::class);
+        $marks = implode(',', array_fill(0, count($itemIds), '?'));
+        $rows = $db->query(
+            "SELECT item_id, lang, title, description FROM {$db->t('menu_item_tr')} WHERE item_id IN ({$marks}) ORDER BY item_id, lang",
+            $itemIds
+        )->fetchAll();
+
+        $translations = [];
+        foreach ($rows as $row) {
+            if (in_array($row['lang'], self::LANGUAGES, true)) {
+                $translations[(int) $row['item_id']][$row['lang']] = [
+                    'title' => (string) $row['title'],
+                    'description' => (string) $row['description'],
+                ];
+            }
+        }
+        return $translations;
     }
 
     private function product(int $id): ?array
