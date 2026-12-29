@@ -81,7 +81,7 @@ final class OrderTools extends AbstractToolset
                 'Только чтение: открытые чеки одного гостя в заведении, без обхода столов. Без client_id — своя карта гостя из Mini App. '
                 . 'client_id другого гостя берите из order_guest_lookup, только когда пользователь назвал этого гостя; совпадение имени само не разрешает запись. '
                 . 'match=one — можно вызывать order_staff_append с этими spot_id, table_id, transaction_id и client_id. '
-                . 'none, several или unconfirmed — ничего не записывайте, задайте пользователю один вопрос; не угадывайте стол и не создавайте вместо этого новый заказ.',
+                . 'none, several или unconfirmed — ничего не записывайте, задайте пользователю один вопрос; не угадывайте стол и не создавайте вместо этого новый заказ. Если при several пользователь сам выбрал чек, передайте в order_staff_append его точные номера и не задавайте тот же вопрос снова.',
                 $p, [
                     'spot_id'   => ['type' => 'integer', 'minimum' => 1, 'description' => 'Номер заведения из order_locations.'],
                     'client_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Гость, названный пользователем. Без него — вы сами.'],

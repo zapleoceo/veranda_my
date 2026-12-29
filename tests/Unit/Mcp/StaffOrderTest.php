@@ -327,6 +327,16 @@ final class StaffOrderTest extends TestCase
         yield 'service mode not stated' => [[array_diff_key(self::OPEN,['service_mode'=>0])], 'unconfirmed', 0];
         yield 'venue not stated' => [[array_diff_key(self::OPEN,['spot_id'=>0])], 'unconfirmed', 0];
         yield 'no table' => [[self::OPEN, array_replace(self::OPEN,['transaction_id'=>41,'table_id'=>0])], 'unconfirmed', 1];
+        yield 'numeric strings' => [[array_map('strval', self::OPEN)], 'one', 1];
+        foreach ([
+            'suffixed service mode' => ['service_mode', '1x'], 'float service mode' => ['service_mode', 1.0],
+            'fractional table' => ['table_id', 17.5], 'padded table' => ['table_id', ' 17'],
+            'bool status' => ['status', true], 'suffixed status' => ['status', '1x'],
+            'suffixed transaction' => ['transaction_id', '40x'], 'bool venue' => ['spot_id', true],
+            'fractional venue' => ['spot_id', 1.5], 'suffixed guest' => ['client_id', '9x'],
+        ] as $name => [$field, $value]) {
+            yield $name => [[array_replace(self::OPEN, [$field => $value])], 'unconfirmed', 0];
+        }
     }
 
     #[\PHPUnit\Framework\Attributes\DataProvider('guestChecks')]

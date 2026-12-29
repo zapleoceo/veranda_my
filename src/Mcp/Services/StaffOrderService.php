@@ -124,13 +124,16 @@ final class StaffOrderService
             if (!is_array($row)) { $unconfirmed = true; continue; }
             $owner = PosterOrderFeed::clientId($row);
             if ($owner !== null && $owner !== $guest) continue; // never disclose another guest's check
-            if ((isset($row['status']) && (int)$row['status'] !== 1)
-                || (isset($row['service_mode']) && (int)$row['service_mode'] !== 1)
-                || (isset($row['spot_id']) && (int)$row['spot_id'] !== $spotId)) continue;
-            $tx = (int)($row['transaction_id'] ?? 0);
-            $table = (int)($row['table_id'] ?? 0);
-            // A missing field proves nothing: only a row stating all of them is a target.
-            if ($owner === null || !isset($row['status'], $row['service_mode'], $row['spot_id'])
+            // Validate the raw values before any comparison: a cast would read '1x' as 1 and 17.5 as 17.
+            $status = self::wholeNumber($row['status'] ?? null);
+            $mode = self::wholeNumber($row['service_mode'] ?? null);
+            $venue = self::wholeNumber($row['spot_id'] ?? null);
+            if (($status !== null && $status !== 1) || ($mode !== null && $mode !== 1)
+                || ($venue !== null && $venue !== $spotId)) continue;
+            $tx = self::wholeNumber($row['transaction_id'] ?? null) ?? 0;
+            $table = self::wholeNumber($row['table_id'] ?? null) ?? 0;
+            // A missing or malformed field proves nothing: only a row stating all of them is a target.
+            if ($owner === null || $status === null || $mode === null || $venue === null
                 || $tx <= 0 || $table <= 0) { $unconfirmed = true; continue; }
             $checks[] = ['transaction_id' => $tx, 'spot_id' => $spotId, 'table_id' => $table,
                 'opened_at' => (string)($row['date_start'] ?? ''),
@@ -348,6 +351,13 @@ final class StaffOrderService
         $legacy = $row['comment'] ?? null;
         if (is_string($current) && is_string($legacy) && $current !== $legacy) return null;
         return is_string($current) ? $current : (is_string($legacy) ? $legacy : null);
+    }
+
+    /** A non-negative integer or its canonical string form; null for anything else. */
+    private static function wholeNumber(mixed $value): ?int
+    {
+        if (is_int($value)) return $value >= 0 ? $value : null;
+        return is_string($value) && preg_match('/\A(0|[1-9][0-9]{0,17})\z/', $value) === 1 ? (int)$value : null;
     }
 
     private function matches(array $row, int $spot, int $table, int $tx, int $guest, bool $open): bool
