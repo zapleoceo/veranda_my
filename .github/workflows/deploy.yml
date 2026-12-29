@@ -7,30 +7,30 @@ on:
 
 concurrency:
   group: deploy-veranda-my
-  cancel-in-progress: true
+  # Прерванная посередине выкладка оставила бы на сервере смесь двух версий.
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
   premerge:
-    name: Verify exact premerge CI
+    name: Verify green CI of the merged PR
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
-      pull-requests: read
     steps:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Require premerge proof for this deployment tree
+      - name: Require green full CI on the merged PR head
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PUSH_BEFORE: ${{ github.event.before }}
-        run: python3 .github/scripts/require-tested-tree.py
+        run: python3 .github/scripts/require-green-ci.py
 
   recovery_tests:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -43,10 +43,18 @@ jobs:
       ((github.event_name == 'push' && needs.premerge.result == 'success') ||
       (github.event_name == 'workflow_dispatch' && needs.recovery_tests.result == 'success'))
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    env:
+      SSH_PORT: ${{ secrets.SSH_PORT }}
+      SSH_USER: ${{ secrets.SSH_USER }}
+      SSH_HOST: ${{ secrets.SSH_HOST }}
+      DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
     steps:
       - uses: actions/checkout@v6
         with:
-          fetch-depth: 1
+          path: release
 
       - name: Ensure rsync
         shell: bash
@@ -75,84 +83,52 @@ jobs:
           SSH_OPTS="-p ${{ secrets.SSH_PORT }} -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
           ssh ${SSH_OPTS} "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" "echo SSH_AUTH_OK"
 
-      - name: Deploy files
-        shell: bash
-        run: |
-          set -euo pipefail
-          SSH_OPTS="-p ${{ secrets.SSH_PORT }} -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+      - name: Release
+        id: release
+        uses: ./release/.github/actions/release
+        with:
+          source: release
 
-          for i in 1 2 3; do
-            echo "rsync attempt ${i}/3"
-            rsync -az \
-              --delete \
-              --delete-after \
-              --exclude ".env" \
-              --exclude ".env.*" \
-              --exclude "*.log" \
-              --exclude "tmp/" \
-              --exclude "cache/" \
-              --exclude ".cache/" \
-              --exclude "vendor/" \
-              --exclude "logs/" \
-              --exclude "payday3/balance_shots/" \
-              --exclude ".git/" \
-              --exclude ".github/" \
-              --exclude "owner_tools/" \
-              --exclude "wa_listener/auth/" \
-              --exclude "wa_listener/qr_state.json" \
-              --exclude "wa_listener/node_modules/" \
-              -e "ssh ${SSH_OPTS}" \
-              ./ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_PATH }}/" && exit 0
-            if [ "$i" -lt 3 ]; then sleep $((i * 3)); fi
-          done
-          echo '::error::File synchronization failed after 3 attempts'
-          exit 1
-
-      - name: Deploy ops scripts outside webroot
+      # Файлы уже могли уйти на сервер. Возвращаем последнюю версию, чья выкладка прошла целиком.
+      - name: Find the last good release
+        id: good
+        if: failure() && steps.release.outcome == 'failure'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -euo pipefail
-          # owner_tools/ — служебные скрипты владельца (активация бота и т.п.). Кладутся в
-          # ~/veranda_ops ВНЕ веб-корня: nginx отдаёт статику в обход .htaccess.
-          SSH_OPTS="-p ${{ secrets.SSH_PORT }} -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
-          ssh ${SSH_OPTS} "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" 'mkdir -p ~/veranda_ops && chmod 700 ~/veranda_ops'
-          rsync -az --delete -e "ssh ${SSH_OPTS}" owner_tools/ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:veranda_ops/"
-          ssh ${SSH_OPTS} "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" 'chmod 700 ~/veranda_ops'
-
-      - name: Link static assets into public/
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // empty')
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v6
+        if: failure() && steps.good.outputs.sha
+        with:
+          ref: ${{ steps.good.outputs.sha }}
+          path: previous
+      - name: Return the last good release
+        id: back
+        if: failure() && steps.good.outputs.sha
+        uses: ./release/.github/actions/release
+        with:
+          source: previous
+      - name: Name the change to revert
+        if: failure() && steps.release.outcome == 'failure'
         shell: bash
+        env:
+          GOOD: ${{ steps.good.outputs.sha }}
+          BACK: ${{ steps.back.outcome }}
         run: |
-          set -euo pipefail
-          SSH_OPTS="-p ${{ secrets.SSH_PORT }} -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
-          ssh ${SSH_OPTS} "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" "
-            D='${{ secrets.DEPLOY_PATH }}'
-            ln -sfn \$D/assets \$D/public/assets
-            rm -rf \$D/public/tr3
-          "
-
-      - name: Composer install
-        shell: bash
-        run: |
-          set -euo pipefail
-          SSH_OPTS="-p ${{ secrets.SSH_PORT }} -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
-          ssh ${SSH_OPTS} "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" \
-            "cd '${{ secrets.DEPLOY_PATH }}' && /opt/php82/bin/php /usr/local/bin/composer install --no-dev --optimize-autoloader --no-interaction 2>&1"
-
-      - name: Verify PHP syntax
-        shell: bash
-        run: |
-          set -euo pipefail
-          SSH_OPTS="-p ${{ secrets.SSH_PORT }} -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
-          ssh ${SSH_OPTS} "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" \
-            "PHP=/opt/php82/bin/php && cd '${{ secrets.DEPLOY_PATH }}' && \$PHP -l public/index.php && \$PHP -l cron/kitchen_sync.php && \$PHP -l cron/telegram_alerts.php"
-
-      - name: Smoke test
-        shell: bash
-        run: |
-          sleep 3
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 https://veranda.my/login || echo "000")
-          echo "HTTP status: ${STATUS}"
-          if [ "${STATUS}" != "200" ] && [ "${STATUS}" != "302" ]; then
-            echo "::error::Smoke test returned ${STATUS} — check PHP-FPM and nginx vhost"
-            exit 1
+          if [ "$BACK" = success ]; then
+            state="на прод возвращена версия $GOOD"
+          else
+            state="ВОЗВРАТ НЕ УДАЛСЯ, нужен человек"
           fi
+          echo "::error::Выкладка $GITHUB_SHA не принята: $state"
+          {
+            echo "### Выкладка не принята: $state"
+            echo "Исправьте новым PR или отмените слияние через PR:"
+            echo '```'
+            echo "git revert -m 1 $GITHUB_SHA"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

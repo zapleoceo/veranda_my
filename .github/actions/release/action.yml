@@ -1,0 +1,94 @@
+name: Release a source tree to veranda.my
+description: Передаёт файлы, ставит зависимости и проверяет сайт. Нужны SSH-ключ в ~/.ssh и SSH_PORT, SSH_USER, SSH_HOST, DEPLOY_PATH в env.
+inputs:
+  source:
+    description: Каталог с выкладываемой версией
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Deploy files
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+      run: |
+        set -euo pipefail
+        SSH_OPTS="-p $SSH_PORT -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+
+        for i in 1 2 3; do
+          echo "rsync attempt ${i}/3"
+          rsync -az \
+            --delete \
+            --delete-after \
+            --exclude ".env" \
+            --exclude ".env.*" \
+            --exclude "*.log" \
+            --exclude "tmp/" \
+            --exclude "cache/" \
+            --exclude ".cache/" \
+            --exclude "vendor/" \
+            --exclude "logs/" \
+            --exclude "payday3/balance_shots/" \
+            --exclude ".git/" \
+            --exclude ".github/" \
+            --exclude "owner_tools/" \
+            --exclude "wa_listener/auth/" \
+            --exclude "wa_listener/qr_state.json" \
+            --exclude "wa_listener/node_modules/" \
+            -e "ssh ${SSH_OPTS}" \
+            "$SOURCE/" "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/" && exit 0
+          if [ "$i" -lt 3 ]; then sleep $((i * 3)); fi
+        done
+        echo '::error::File synchronization failed after 3 attempts'
+        exit 1
+
+    - name: Deploy ops scripts outside webroot
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source }}
+      run: |
+        set -euo pipefail
+        # owner_tools/ — служебные скрипты владельца (активация бота и т.п.). Кладутся в
+        # ~/veranda_ops ВНЕ веб-корня: nginx отдаёт статику в обход .htaccess.
+        SSH_OPTS="-p $SSH_PORT -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+        ssh ${SSH_OPTS} "$SSH_USER@$SSH_HOST" 'mkdir -p ~/veranda_ops && chmod 700 ~/veranda_ops'
+        rsync -az --delete -e "ssh ${SSH_OPTS}" "$SOURCE/owner_tools/" "$SSH_USER@$SSH_HOST:veranda_ops/"
+        ssh ${SSH_OPTS} "$SSH_USER@$SSH_HOST" 'chmod 700 ~/veranda_ops'
+
+    - name: Link static assets into public/
+      shell: bash
+      run: |
+        set -euo pipefail
+        SSH_OPTS="-p $SSH_PORT -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+        ssh ${SSH_OPTS} "$SSH_USER@$SSH_HOST" "
+          D='$DEPLOY_PATH'
+          ln -sfn \$D/assets \$D/public/assets
+          rm -rf \$D/public/tr3
+        "
+
+    - name: Composer install
+      shell: bash
+      run: |
+        set -euo pipefail
+        SSH_OPTS="-p $SSH_PORT -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+        ssh ${SSH_OPTS} "$SSH_USER@$SSH_HOST" \
+          "cd '$DEPLOY_PATH' && /opt/php82/bin/php /usr/local/bin/composer install --no-dev --optimize-autoloader --no-interaction 2>&1"
+
+    - name: Verify PHP syntax
+      shell: bash
+      run: |
+        set -euo pipefail
+        SSH_OPTS="-p $SSH_PORT -i ~/.ssh/id_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3"
+        ssh ${SSH_OPTS} "$SSH_USER@$SSH_HOST" \
+          "PHP=/opt/php82/bin/php && cd '$DEPLOY_PATH' && \$PHP -l public/index.php && \$PHP -l cron/kitchen_sync.php && \$PHP -l cron/telegram_alerts.php"
+
+    - name: Smoke test
+      shell: bash
+      run: |
+        sleep 3
+        STATUS=$(curl -s -o /dev/null -w "%{http_code}" --max-time 10 https://veranda.my/login || echo "000")
+        echo "HTTP status: ${STATUS}"
+        if [ "${STATUS}" != "200" ] && [ "${STATUS}" != "302" ]; then
+          echo "::error::Smoke test returned ${STATUS} — check PHP-FPM and nginx vhost"
+          exit 1
+        fi
