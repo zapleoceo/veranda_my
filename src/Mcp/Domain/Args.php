@@ -99,7 +99,7 @@ final class Args
         return array_key_exists($key, $this->values);
     }
 
-    private function has(string $key): bool
+    public function has(string $key): bool
     {
         return !in_array($this->values[$key] ?? null, [null, ''], true);
     }

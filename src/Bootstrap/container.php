@@ -948,7 +948,6 @@ return [
     \App\Mcp\Services\StaffOrderService::class => fn($c) => new \App\Mcp\Services\StaffOrderService(
         $c->get(\App\Mcp\Contracts\StaffOrderContextInterface::class),
         $c->get(\App\Order\Contracts\OrdersServiceInterface::class),
-        $c->get(\App\Order\Contracts\OpenChecksProviderInterface::class),
         $c->get(\App\Order\Contracts\PosterLocationProviderInterface::class),
         $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
         $c->get(\App\Delivery\Contracts\GuestDirectoryInterface::class),

@@ -11,7 +11,6 @@ use App\Delivery\Services\PosterOrderFeed;
 use App\Mcp\Contracts\StaffOrderContextInterface;
 use App\Mcp\Domain\Caller;
 use App\Mcp\Domain\ToolError;
-use App\Order\Contracts\OpenChecksProviderInterface;
 use App\Order\Contracts\OrdersServiceInterface;
 use App\Order\Contracts\PosterLocationProviderInterface;
 use App\Order\Contracts\PosterMenuProviderInterface;
@@ -27,7 +26,6 @@ final class StaffOrderService
     public function __construct(
         private readonly StaffOrderContextInterface $context,
         private readonly OrdersServiceInterface $orders,
-        private readonly OpenChecksProviderInterface $checks,
         private readonly PosterLocationProviderInterface $locations,
         private readonly PosterMenuProviderInterface $menu,
         private readonly GuestDirectoryInterface $guests,
@@ -62,31 +60,35 @@ final class StaffOrderService
         return ['guests' => array_values($matches), 'truncated' => count($rows) >= 1000];
     }
 
-    public function openChecks(Caller $caller, int $spotId, int $tableId): array
+    public function openChecks(Caller $caller, ?int $spotId = null, ?int $tableId = null): array
     {
-        $this->context->userId($caller, false);
-        $this->table($spotId, $tableId);
-        $result = [];
-        foreach ($this->checks->fetchForTable($spotId, $tableId) as $check) {
-            $clientId = $check->clientId;
-            $name = null;
-            if ($clientId === null) {
-                try {
-                    $row = $this->transaction($check->transactionId);
-                    $liveId = PosterOrderFeed::clientId($row);
-                    if ($liveId !== null && $this->matches($row, $spotId, $tableId, $check->transactionId, $liveId, true)) {
-                        $clientId = $liveId;
-                    }
-                } catch (\Throwable) { /* No guess from the last check or another table. */ }
-            }
-            if (($clientId ?? 0) > 0) {
-                try { $name = $this->guests->get($clientId)?->displayName(); }
-                catch (\Throwable) { /* ID is known; name is unknown. */ }
-            }
-            $result[] = $check->toJson() + ['spot_id' => $spotId, 'table_id' => $tableId,
-                'client_id' => $clientId, 'guest_name' => $name];
+        $guest = $this->context->linkedGuestId($caller);
+        $rows = $this->poster->client()->request('dash.getTransactions', [
+            'type' => 'clients', 'id' => $guest, 'status' => 1,
+            'include_products' => 'false', 'include_history' => 'false',
+        ], 'GET');
+        $question = ['checks' => [], 'question' => 'Какой открытый чек привязан к вашей карте гостя?'];
+        if (!is_array($rows) || !array_is_list($rows) || count($rows) !== 1) return $question;
+        $row = $rows[0];
+        if (!is_array($row)) return $question;
+        $ids = [];
+        foreach (['spot_id', 'table_id', 'transaction_id'] as $key) {
+            $id = filter_var($row[$key] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+            if ($id === false || is_bool($row[$key])) return $question;
+            $ids[$key] = $id;
         }
-        return ['checks' => $result];
+        if (!$this->matches($row, $ids['spot_id'], $ids['table_id'], $ids['transaction_id'], $guest, true)
+            || ($spotId !== null && $ids['spot_id'] !== $spotId)
+            || ($tableId !== null && $ids['table_id'] !== $tableId)) return $question;
+        return ['checks' => [$ids + ['client_id' => $guest]]];
+    }
+
+    private function assertLinkedCheck(Caller $caller, int $spot, int $table, int $tx, int $guest): void
+    {
+        $checks = $this->openChecks($caller, $spot, $table)['checks'];
+        if (($checks[0]['transaction_id'] ?? null) !== $tx || $checks[0]['client_id'] !== $guest) {
+            throw new ToolError('Какой открытый чек привязан к вашей карте гостя?');
+        }
     }
 
     public function create(Caller $caller, string $id, int $spot, int $table, int $guest, array $items, string $comment, int $max): array
@@ -120,10 +122,11 @@ final class StaffOrderService
     public function append(Caller $caller, string $id, int $spot, int $table, int $tx, int $guest, array $items, string $comment, int $max): array
     {
         $lines = self::lines($items, $comment);
-        if ($guest < 0 || $tx <= 0) throw new ToolError('Select explicit check and guest IDs.');
+        if ($guest <= 0 || $tx <= 0) throw new ToolError('Select explicit check and guest IDs.');
         return $this->write($caller, $id, ['append', $spot, $table, $tx, $guest, $items, $comment, $max],
             function (int $userId, callable $markSent) use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max): array {
                 return $this->lock->synchronized('mcp_neworder_check_' . $tx, 4, function () use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max, $markSent): array {
+                    $this->assertLinkedCheck($caller, $spot, $table, $tx, $guest);
                     $tablet = $this->table($spot, $table);
                     $total = $this->price($lines, $max);
                     $current = $this->transaction($tx);
@@ -155,6 +158,7 @@ final class StaffOrderService
                     $this->context->userId($caller, true);
                     // Recheck even after read of products and cost: the POS could
                     // have closed or moved the check during these reads.
+                    $this->assertLinkedCheck($caller, $spot, $table, $tx, $guest);
                     $latest = $this->transaction($tx);
                     if (!$this->matches($latest, $spot, $table, $tx, $guest, true)
                         || ($hasNotes && self::checkComment($latest) !== $oldComment)) {
@@ -301,9 +305,13 @@ final class StaffOrderService
 
     private function matches(array $row, int $spot, int $table, int $tx, int $guest, bool $open): bool
     {
-        return (int)($row['transaction_id'] ?? 0) === $tx && (int)($row['spot_id'] ?? 0) === $spot
-            && (int)($row['table_id'] ?? 0) === $table && PosterOrderFeed::clientId($row) === $guest
-            && ($open ? (int)($row['status'] ?? 0) === 1 : in_array((int)($row['status'] ?? 0), [1,2], true));
+        foreach (['spot_id' => $spot, 'table_id' => $table, 'transaction_id' => $tx] as $key => $expected) {
+            $value = $row[$key] ?? null;
+            if ((!is_int($value) && !is_string($value)) || (string)$value !== (string)$expected) return false;
+        }
+        $status = $row['status'] ?? null;
+        return PosterOrderFeed::clientId($row) === $guest
+            && in_array($status, $open ? [1, '1'] : [1, '1', 2, '2'], true);
     }
 
     private function quantities(int $tx): array

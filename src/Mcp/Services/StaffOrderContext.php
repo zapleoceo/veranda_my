@@ -39,6 +39,20 @@ final class StaffOrderContext implements StaffOrderContextInterface
         return (int)$row['id'];
     }
 
+    public function linkedGuestId(Caller $caller): int
+    {
+        $user = $this->userId($caller, false);
+        $row = $this->db->query(
+            "SELECT l.client_id FROM {$this->db->t('users')} u
+             JOIN {$this->db->t('tma_links')} l ON l.tg_user_id = u.telegram_user_id
+             WHERE u.id = ? AND u.telegram_user_id > 0 AND u.is_active = 1",
+            [$user],
+        )->fetch();
+        $guest = (int)($row['client_id'] ?? 0);
+        if ($guest <= 0) throw new ToolError('Сначала привяжите карту гостя в Mini App.');
+        return $guest;
+    }
+
     public function claim(int $userId, string $key, string $fingerprint): ?array
     {
         return $this->receipts->claim($userId, $key, $fingerprint);
