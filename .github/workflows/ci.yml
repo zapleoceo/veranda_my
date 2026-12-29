@@ -1,7 +1,7 @@
 name: CI
 
-# Обычное обновление PR проверяет затронутые файлы.
-# Готовность к слиянию запускает полный набор на дереве будущего merge.
+# Черновик PR проверяет затронутые файлы.
+# Каждый push в готовый PR запускает полный набор.
 # При ручном восстановлении deploy.yml вызывает тот же набор проверок.
 on:
   pull_request:
@@ -20,7 +20,7 @@ permissions:
 jobs:
   changed:
     name: Changed-file checks
-    if: github.event_name == 'pull_request' && github.event.action != 'ready_for_review'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -53,7 +53,7 @@ jobs:
 
   tests:
     name: Lint + PHPUnit
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review'
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -125,7 +125,7 @@ jobs:
   # одноразовость кода и гонки заглушками не проверить.
   mcp-database:
     name: MCP на MariaDB
-    if: github.event_name != 'pull_request' || github.event.action == 'ready_for_review'
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-latest
     services:
       mariadb:
@@ -163,7 +163,7 @@ jobs:
     name: Tested tree receipt
     needs: [tests, mcp-database]
     if: >-
-      github.event_name == 'pull_request' && github.event.action == 'ready_for_review' &&
+      github.event_name == 'pull_request' && !github.event.pull_request.draft &&
       github.base_ref == 'main' &&
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
