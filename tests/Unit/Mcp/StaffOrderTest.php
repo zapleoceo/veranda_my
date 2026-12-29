@@ -133,36 +133,30 @@ final class StaffOrderTest extends TestCase
         self::assertSame('rejected',$this->service->append($this->caller,'request-0007',1,17,40,9,self::ITEMS,'',30000)['state']);
     }
 
-    public function test_append_accepts_an_explicitly_unassigned_guest(): void
+    public function test_append_never_targets_a_check_without_a_linked_guest(): void
     {
-        $check = array_replace(self::TX, ['client_id' => 0]);
-        $reads = 0;
-        $this->api->method('request')->willReturnCallback(static function ($method) use ($check, &$reads) {
-            if ($method === 'dash.getTransaction') return $check;
-            if ($method === 'dash.getTransactionProducts') return [['product_id' => 10, 'num' => ++$reads === 1 ? 1 : 3]];
-            throw new \LogicException($method);
-        });
-        $this->orders->expects(self::once())->method('appendToTransaction')
-            ->with(1, 3, 40, '', self::callback(static fn ($lines) => $lines[0]->productId === 10))
-            ->willReturn(['added' => 1]);
-
-        $result = $this->service->append($this->caller, 'guest-zero-match', 1, 17, 40, 0, self::ITEMS, '', 30000);
-        self::assertSame('verified', $result['state']);
-        self::assertSame(0, $result['client_id']);
+        $this->api->expects(self::never())->method('request');
+        $this->orders->expects(self::never())->method(self::anything());
+        $this->expectException(ToolError::class);
+        $this->service->append($this->caller, 'guest-zero', 1, 17, 40, 0, self::ITEMS, '', 30000);
     }
 
-    public function test_append_with_expected_zero_rejects_an_assigned_or_unknown_guest(): void
+    /** @return iterable<string,array{array<string,mixed>}> */
+    public static function looseValues(): iterable
     {
-        $missingGuest = self::TX;
-        unset($missingGuest['client_id']);
-        $this->api->expects(self::exactly(3))->method('request')->with('dash.getTransaction')
-            ->willReturnOnConsecutiveCalls(self::TX, array_replace(self::TX, ['client_id' => null]), $missingGuest);
-        $this->orders->expects(self::never())->method('appendToTransaction');
+        yield 'bool status' => [['status' => true]];
+        yield 'suffixed status' => [['status' => '1x']];
+        yield 'float table' => [['table_id' => 17.5]];
+        yield 'suffixed transaction' => [['transaction_id' => '40x']];
+        yield 'bool venue' => [['spot_id' => true]];
+    }
 
-        foreach (['assigned', 'null', 'missing'] as $case) {
-            $result = $this->service->append($this->caller, 'guest-zero-' . $case, 1, 17, 40, 0, self::ITEMS, '', 30000);
-            self::assertSame('rejected', $result['state'], $case);
-        }
+    #[\PHPUnit\Framework\Attributes\DataProvider('looseValues')]
+    public function test_append_rejects_loosely_typed_check_fields(array $patch): void
+    {
+        $this->api->method('request')->willReturn(array_replace(self::TX, $patch));
+        $this->orders->expects(self::never())->method('appendToTransaction');
+        self::assertSame('rejected', $this->service->append($this->caller, 'loose-type', 1, 17, 40, 9, self::ITEMS, '', 30000)['state']);
     }
 
     public function test_uncertain_external_append_is_never_retried(): void

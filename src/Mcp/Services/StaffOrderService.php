@@ -171,7 +171,7 @@ final class StaffOrderService
     public function append(Caller $caller, string $id, int $spot, int $table, int $tx, int $guest, array $items, string $comment, int $max): array
     {
         $lines = self::lines($items, $comment);
-        if ($guest < 0 || $tx <= 0) throw new ToolError('Select explicit check and guest IDs.');
+        if ($guest <= 0 || $tx <= 0) throw new ToolError('Select explicit check and guest IDs.');
         return $this->write($caller, $id, ['append', $spot, $table, $tx, $guest, $items, $comment, $max],
             function (int $userId, callable $markSent) use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max): array {
                 return $this->lock->synchronized('mcp_neworder_check_' . $tx, 4, function () use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max, $markSent): array {
@@ -352,9 +352,13 @@ final class StaffOrderService
 
     private function matches(array $row, int $spot, int $table, int $tx, int $guest, bool $open): bool
     {
-        return (int)($row['transaction_id'] ?? 0) === $tx && (int)($row['spot_id'] ?? 0) === $spot
-            && (int)($row['table_id'] ?? 0) === $table && PosterOrderFeed::clientId($row) === $guest
-            && ($open ? (int)($row['status'] ?? 0) === 1 : in_array((int)($row['status'] ?? 0), [1,2], true));
+        // No casts: true, 1.5 or "40x" from Poster must not pass as a matching ID.
+        foreach (['transaction_id' => $tx, 'spot_id' => $spot, 'table_id' => $table] as $key => $expected) {
+            $value = $row[$key] ?? null;
+            if ((!is_int($value) && !is_string($value)) || (string)$value !== (string)$expected) return false;
+        }
+        return PosterOrderFeed::clientId($row) === $guest
+            && in_array($row['status'] ?? null, $open ? [1, '1'] : [1, '1', 2, '2'], true);
     }
 
     private function quantities(int $tx): array

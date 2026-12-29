@@ -26,7 +26,7 @@ final class OrderTools extends AbstractToolset
             'request_id' => ['type'=>'string','description'=>'Stable unique key, reuse on uncertain result.','minLength'=>8,'maxLength'=>64],
             'spot_id' => ['type'=>'integer','minimum'=>1],
             'table_id' => ['type'=>'integer','minimum'=>1],
-            'client_id' => ['type'=>'integer','minimum'=>0,'description'=>'Exact guest ID; zero is permitted only for an existing explicitly unbound check.'],
+            'client_id' => ['type'=>'integer','minimum'=>1,'description'=>'Exact guest ID of the check; a check without a linked guest cannot be appended.'],
             'items' => ['type'=>'array','minItems'=>1,'maxItems'=>20,'items'=>[
                 'type'=>'object','properties'=>[
                     'product_id'=>['type'=>'integer','minimum'=>1],
@@ -164,9 +164,9 @@ final class OrderTools extends AbstractToolset
                 array_replace($staffFields, ['client_id'=>['type'=>'integer','minimum'=>1,'description'=>'Exact existing guest ID from order_guest_lookup.']]),
                 fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->create($c,$a->string('request_id'),$a->int('spot_id'),$a->int('table_id'),$a->int('client_id'),$a->list('items'),$a->string('comment'),$a->int('max_total_vnd')),
                 $staffRequired, readOnly:false),
-            new Tool('order_staff_append', 'Append to existing check', 'Add dishes to an exact open check when the user asks to add to an existing order. First read order_guest_open_checks (match=one) or, for a table the user named, order_open_checks. If the check or guest is not unambiguous, ask one question and do not write. Never replace an append with a new order. After an uncertain result check order_staff_status with the same key and do not try another order route. Does not change payment or deposit.', $p,
+            new Tool('order_staff_append', 'Append to existing check', 'Add dishes to an exact open check when the user asks to add to an existing order. First read order_guest_open_checks (match=one) or, for a table the user named, order_open_checks. If the check or guest is not unambiguous, or the check has no linked guest, ask one question and do not write. Never replace an append with a new order. After an uncertain result check order_staff_status with the same key and do not try another order route. Does not change payment or deposit.', $p,
                 $staffFields + ['transaction_id'=>['type'=>'integer','minimum'=>1]],
-                fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->append($c,$a->string('request_id'),$a->int('spot_id'),$a->int('table_id'),$a->int('transaction_id'),$a->nonNegativeInt('client_id'),$a->list('items'),$a->string('comment'),$a->int('max_total_vnd')),
+                fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->append($c,$a->string('request_id'),$a->int('spot_id'),$a->int('table_id'),$a->int('transaction_id'),$a->int('client_id'),$a->list('items'),$a->string('comment'),$a->int('max_total_vnd')),
                 [...$staffRequired,'transaction_id'], readOnly:false),
             new Tool('order_staff_status', 'Table order status', 'Read own existing request receipt without writing to Poster. not_sent permits the same request ID retry. check_required means reconcile; never retry with a new key.', $p,
                 ['request_id'=>['type'=>'string']],

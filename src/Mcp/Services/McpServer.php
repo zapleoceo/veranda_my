@@ -63,7 +63,7 @@ final class McpServer
         return [
             'protocolVersion' => in_array($asked, self::PROTOCOLS, true) ? $asked : self::PROTOCOLS[0],
             'capabilities'    => ['tools' => new \stdClass()],
-            'serverInfo'      => ['name' => 'veranda', 'title' => 'Veranda', 'version' => '1.1.0'],
+            'serverInfo'      => ['name' => 'veranda', 'title' => 'Veranda', 'version' => '1.2.0'],
             'instructions'    => self::INSTRUCTIONS,
         ];
     }
