@@ -17,6 +17,7 @@ telegram.log
 tmp/
 cache/
 .cache/
+.phpunit.result.cache
 .DS_Store
 
 # IDE/OS
