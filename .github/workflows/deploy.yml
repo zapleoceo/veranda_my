@@ -89,6 +89,12 @@ jobs:
         with:
           source: release
 
+      # Название читает автовыпуск (muai, OUTSIDE в office/auto_release/config.py):
+      # повторяет выкладку и не отменяет слияние.
+      - name: "Правка ни при чём: нет связи с сервером, файлы не передавались"
+        if: failure() && steps.release.outcome != 'failure'
+        run: echo "Отменять слияние не нужно. Устраните причину и повторите упавшее задание."
+
       # Файлы уже могли уйти на сервер. Возвращаем последнюю версию, чья выкладка прошла целиком.
       - name: Find the last good release
         id: good
