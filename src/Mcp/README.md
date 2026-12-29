@@ -45,10 +45,22 @@
 
 ## Staff neworder
 
+### Which order route
+
+| User wants | Route |
+|---|---|
+| A new personal order | `order_pickup_create`, then `order_pickup_status` |
+| Add dishes to an open check | `order_guest_open_checks` (or `order_open_checks` for a named table), then `order_staff_append` |
+| A new table order for a named guest, asked explicitly | `order_staff_create` (manager operation, never a fallback) |
+
+- `order_guest_open_checks` is read-only. It asks Poster for one guest (`type=clients`) at one venue: the token owner's linked card by default, or an explicit `client_id` (counts against the guest lookup limit). Append only on `match=one`; `none`, `several` and `unconfirmed` mean one question to the user and no write.
+- Pickup and staff receipts use separate keys: the same `request_id` does not block a duplicate across routes. After an uncertain write check the status of that route only.
+
+
 - order_open_checks now returns spot_id, table_id, transaction_id, client_id and guest_name (null if unknown).
 - order_guest_lookup returns only a small set of guest IDs and names; refine ambiguous queries and never guess a guest. A staff-level request limit applies across tokens.
 - order_staff_create creates a dine-in incoming order for an explicitly selected existing guest.
-- order_staff_append adds items to the exact currently open check and expected guest; zero is valid only for explicitly unbound checks. The existing note is preserved. It does not change the guest, close, pay, or debit a deposit.
+- order_staff_append adds items to the exact currently open check and expected guest; a check without a linked guest cannot be appended. The existing note is preserved. It does not change the guest, close, pay, or debit a deposit.
 - Both require the existing neworder right and the token's write grant, rechecked immediately before writing. Menu cost is bounded before any mutation. A durable user-scoped receipt is claimed before the external call, with a distinct staff request key. Only an explicitly recorded not_sent result can be retried with the same ID. A different payload with the same ID is rejected.
 - order_staff_status is read-only. accepted means the incoming order exists but a matching POS check is not proven yet. For create, verified refers to the guest and matching table/check, not the individual products. For append, verified includes the available product quantities. check_required means the outcome cannot be fully verified; never issue a fresh request ID to retry. Modifiers are sent through the existing OrdersService, but the basic transaction-product response is insufficient to verify their exact add-on configuration.
 - No guest contacts, balances, payment instruments, or unrelated records are returned. A real order requires explicit user instruction, including target, contents and cost; use mocks for tests.

@@ -26,7 +26,7 @@ final class OrderTools extends AbstractToolset
             'request_id' => ['type'=>'string','description'=>'Stable unique key, reuse on uncertain result.','minLength'=>8,'maxLength'=>64],
             'spot_id' => ['type'=>'integer','minimum'=>1],
             'table_id' => ['type'=>'integer','minimum'=>1],
-            'client_id' => ['type'=>'integer','minimum'=>0,'description'=>'Exact guest ID; zero is permitted only for an existing explicitly unbound check.'],
+            'client_id' => ['type'=>'integer','minimum'=>1,'description'=>'Exact guest ID of the check; a check without a linked guest cannot be appended.'],
             'items' => ['type'=>'array','minItems'=>1,'maxItems'=>20,'items'=>[
                 'type'=>'object','properties'=>[
                     'product_id'=>['type'=>'integer','minimum'=>1],
@@ -67,7 +67,8 @@ final class OrderTools extends AbstractToolset
                     $this->get(PosterLocationProviderInterface::class)->fetchAll())),
 
             new Tool('order_open_checks', 'Открытые чеки стола',
-                'Открытые чеки на одном столе. Номера заведения и стола — из order_locations.',
+                'Открытые чеки на одном столе. Номера заведения и стола — из order_locations. '
+                . 'Только когда пользователь сам назвал стол; чеки гостя по столам не перебирайте, для этого order_guest_open_checks.',
                 $p, [
                     'spot_id'  => ['type' => 'integer', 'description' => 'Номер заведения. По умолчанию 1.'],
                     'table_id' => ['type' => 'integer', 'description' => 'Номер стола.'],
@@ -76,9 +77,23 @@ final class OrderTools extends AbstractToolset
                     $caller, $a->int('spot_id', 1), $a->int('table_id')),
                 ['table_id']),
 
+            new Tool('order_guest_open_checks', 'Открытые чеки гостя',
+                'Только чтение: открытые чеки одного гостя в заведении, без обхода столов. Без client_id — своя карта гостя из Mini App. '
+                . 'client_id другого гостя берите из order_guest_lookup, только когда пользователь назвал этого гостя; совпадение имени само не разрешает запись. '
+                . 'match=one — можно вызывать order_staff_append с этими spot_id, table_id, transaction_id и client_id. '
+                . 'none, several или unconfirmed — ничего не записывайте, задайте пользователю один вопрос; не угадывайте стол и не создавайте вместо этого новый заказ. Если при several пользователь сам выбрал чек, передайте в order_staff_append его точные номера и не задавайте тот же вопрос снова.',
+                $p, [
+                    'spot_id'   => ['type' => 'integer', 'minimum' => 1, 'description' => 'Номер заведения из order_locations.'],
+                    'client_id' => ['type' => 'integer', 'minimum' => 1, 'description' => 'Гость, названный пользователем. Без него — вы сами.'],
+                ],
+                fn (Args $a, Caller $caller) => $this->get(StaffOrderService::class)->guestOpenChecks(
+                    $caller, $a->int('spot_id'), $a->int('client_id', 0) ?: null),
+                ['spot_id']),
+
             new Tool('order_pickup_create', 'Заказать самовывоз',
-                'Реальный личный заказ от имени владельца токена через Mini App → Poster. Только после явного поручения пользователя. '
-                . 'Не повторяйте вызов с новым request_id после ошибки или потери ответа; проверяйте order_pickup_status. '
+                'Обычный путь для нового личного заказа («закажи мне»): реальный заказ от имени владельца токена через Mini App → Poster. Только после явного поручения пользователя. '
+                . 'Не для добавления в уже открытый чек — это order_staff_append. Комментарий короткий; место указывайте, только если пользователь сам его назвал, к столу чек это не привязывает. '
+                . 'После вызова проверьте order_pickup_status. Не повторяйте вызов с новым request_id после ошибки или потери ответа и не пробуйте другой способ заказа. '
                 . 'Номера блюд из order_menu; оплата наличными при получении или собственным депозитом.',
                 $p, [
                     'request_id' => ['type' => 'string', 'description' => 'Уникальный постоянный ключ для этого поручения (8–64 символа).'],
@@ -145,13 +160,13 @@ final class OrderTools extends AbstractToolset
             new Tool('order_guest_lookup', 'Guest lookup', 'Find matching guest names and IDs. Refine the name when requested; never select an ambiguous guest.', $p,
                 ['name'=>['type'=>'string','minLength'=>3,'maxLength'=>120]],
                 fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->lookup($c, $a->string('name')), ['name']),
-            new Tool('order_staff_create', 'Create table order', 'Create a real dine-in order for an exact table and existing guest via neworder. Only after the user requests the order; never repeat with a new key after uncertainty. Does not pay or charge deposit.', $p,
+            new Tool('order_staff_create', 'Create table order', 'Manager operation, not the default order route: opens a new dine-in order for an exact table and existing guest via neworder. Use only when the user explicitly asks to open a new table order for that guest; a personal order goes through order_pickup_create. Never a fallback when append or pickup is refused, ambiguous or uncertain. After an uncertain result check order_staff_status with the same key and do not try another order route. Does not pay or charge deposit.', $p,
                 array_replace($staffFields, ['client_id'=>['type'=>'integer','minimum'=>1,'description'=>'Exact existing guest ID from order_guest_lookup.']]),
                 fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->create($c,$a->string('request_id'),$a->int('spot_id'),$a->int('table_id'),$a->int('client_id'),$a->list('items'),$a->string('comment'),$a->int('max_total_vnd')),
                 $staffRequired, readOnly:false),
-            new Tool('order_staff_append', 'Append to existing check', 'Add dishes to an exact open check for the specified table and guest. Read order_open_checks first; no other check or new order. Does not change payment or deposit.', $p,
+            new Tool('order_staff_append', 'Append to existing check', 'Add dishes to an exact open check when the user asks to add to an existing order. First read order_guest_open_checks (match=one) or, for a table the user named, order_open_checks. If the check or guest is not unambiguous, or the check has no linked guest, ask one question and do not write. Never replace an append with a new order. After an uncertain result check order_staff_status with the same key and do not try another order route. Does not change payment or deposit.', $p,
                 $staffFields + ['transaction_id'=>['type'=>'integer','minimum'=>1]],
-                fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->append($c,$a->string('request_id'),$a->int('spot_id'),$a->int('table_id'),$a->int('transaction_id'),$a->nonNegativeInt('client_id'),$a->list('items'),$a->string('comment'),$a->int('max_total_vnd')),
+                fn (Args $a, Caller $c) => $this->get(StaffOrderService::class)->append($c,$a->string('request_id'),$a->int('spot_id'),$a->int('table_id'),$a->int('transaction_id'),$a->int('client_id'),$a->list('items'),$a->string('comment'),$a->int('max_total_vnd')),
                 [...$staffRequired,'transaction_id'], readOnly:false),
             new Tool('order_staff_status', 'Table order status', 'Read own existing request receipt without writing to Poster. not_sent permits the same request ID retry. check_required means reconcile; never retry with a new key.', $p,
                 ['request_id'=>['type'=>'string']],

@@ -89,6 +89,60 @@ final class StaffOrderService
         return ['checks' => $result];
     }
 
+    /**
+     * Open dine-in checks of one verified guest at one venue, to pick the append
+     * target without walking tables. Asks Poster for this guest only and never
+     * returns a row that does not carry the guest's ID.
+     */
+    public function guestOpenChecks(Caller $caller, int $spotId, ?int $clientId): array
+    {
+        $userId = $this->context->userId($caller, false);
+        if (!in_array($spotId, array_map(static fn($s) => $s->id, $this->locations->fetchAll()['spots']), true)) {
+            throw new ToolError('Unknown venue.');
+        }
+        $own = $this->context->ownGuestId($userId);
+        $guest = $clientId ?? $own;
+        if ($guest === null) {
+            throw new ToolError('Your own guest card is not linked in the Mini App. Ask which guest is meant.');
+        }
+        if ($guest <= 0) throw new ToolError('Select an existing guest ID.');
+        if ($guest !== $own) {
+            $this->context->reserveGuestLookup($userId);
+            if ($this->guests->get($guest)?->clientId !== $guest) throw new ToolError('Guest ID not found.');
+        }
+        $today = new \DateTimeImmutable('now', new \DateTimeZone('Asia/Ho_Chi_Minh'));
+        $rows = $this->poster->client()->request('dash.getTransactions', [
+            'dateFrom' => $today->modify('-30 days')->format('Ymd'), 'dateTo' => $today->format('Ymd'),
+            'type' => 'clients', 'id' => $guest, 'status' => 1, 'service_mode' => 1,
+            'include_products' => 'false', 'include_history' => 'false', 'timezone' => 'client',
+        ], 'GET');
+        if (!is_array($rows) || !array_is_list($rows)) throw new ToolError('Open checks unavailable.');
+
+        $checks = [];
+        $unconfirmed = false;
+        foreach ($rows as $row) {
+            if (!is_array($row)) { $unconfirmed = true; continue; }
+            $owner = PosterOrderFeed::clientId($row);
+            if ($owner !== null && $owner !== $guest) continue; // never disclose another guest's check
+            // Validate the raw values before any comparison: a cast would read '1x' as 1 and 17.5 as 17.
+            $status = self::wholeNumber($row['status'] ?? null);
+            $mode = self::wholeNumber($row['service_mode'] ?? null);
+            $venue = self::wholeNumber($row['spot_id'] ?? null);
+            if (($status !== null && $status !== 1) || ($mode !== null && $mode !== 1)
+                || ($venue !== null && $venue !== $spotId)) continue;
+            $tx = self::wholeNumber($row['transaction_id'] ?? null) ?? 0;
+            $table = self::wholeNumber($row['table_id'] ?? null) ?? 0;
+            // A missing or malformed field proves nothing: only a row stating all of them is a target.
+            if ($owner === null || $status === null || $mode === null || $venue === null
+                || $tx <= 0 || $table <= 0) { $unconfirmed = true; continue; }
+            $checks[] = ['transaction_id' => $tx, 'spot_id' => $spotId, 'table_id' => $table,
+                'opened_at' => (string)($row['date_start'] ?? ''),
+                'sum' => is_numeric($row['sum'] ?? null) ? (int)round(((float)$row['sum']) / 100) : null];
+        }
+        $match = count($checks) > 1 ? 'several' : ($unconfirmed ? 'unconfirmed' : ($checks === [] ? 'none' : 'one'));
+        return ['client_id' => $guest, 'own_card' => $guest === $own, 'match' => $match, 'checks' => $checks];
+    }
+
     public function create(Caller $caller, string $id, int $spot, int $table, int $guest, array $items, string $comment, int $max): array
     {
         $lines = self::lines($items, $comment);
@@ -120,7 +174,7 @@ final class StaffOrderService
     public function append(Caller $caller, string $id, int $spot, int $table, int $tx, int $guest, array $items, string $comment, int $max): array
     {
         $lines = self::lines($items, $comment);
-        if ($guest < 0 || $tx <= 0) throw new ToolError('Select explicit check and guest IDs.');
+        if ($guest <= 0 || $tx <= 0) throw new ToolError('Select explicit check and guest IDs.');
         return $this->write($caller, $id, ['append', $spot, $table, $tx, $guest, $items, $comment, $max],
             function (int $userId, callable $markSent) use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max): array {
                 return $this->lock->synchronized('mcp_neworder_check_' . $tx, 4, function () use ($caller, $id, $spot, $table, $tx, $guest, $lines, $comment, $max, $markSent): array {
@@ -299,11 +353,22 @@ final class StaffOrderService
         return is_string($current) ? $current : (is_string($legacy) ? $legacy : null);
     }
 
+    /** A non-negative integer or its canonical string form; null for anything else. */
+    private static function wholeNumber(mixed $value): ?int
+    {
+        if (is_int($value)) return $value >= 0 ? $value : null;
+        return is_string($value) && preg_match('/\A(0|[1-9][0-9]{0,17})\z/', $value) === 1 ? (int)$value : null;
+    }
+
     private function matches(array $row, int $spot, int $table, int $tx, int $guest, bool $open): bool
     {
-        return (int)($row['transaction_id'] ?? 0) === $tx && (int)($row['spot_id'] ?? 0) === $spot
-            && (int)($row['table_id'] ?? 0) === $table && PosterOrderFeed::clientId($row) === $guest
-            && ($open ? (int)($row['status'] ?? 0) === 1 : in_array((int)($row['status'] ?? 0), [1,2], true));
+        // No casts: true, 1.5 or "40x" from Poster must not pass as a matching ID.
+        foreach (['transaction_id' => $tx, 'spot_id' => $spot, 'table_id' => $table] as $key => $expected) {
+            $value = $row[$key] ?? null;
+            if ((!is_int($value) && !is_string($value)) || (string)$value !== (string)$expected) return false;
+        }
+        return PosterOrderFeed::clientId($row) === $guest
+            && in_array($row['status'] ?? null, $open ? [1, '1'] : [1, '1', 2, '2'], true);
     }
 
     private function quantities(int $tx): array

@@ -45,11 +45,15 @@ final class StaffOrderTest extends TestCase
             private array $rows = [];
             public bool $finishFails = false;
             public bool $lookupDenied = false;
+            public ?int $ownGuest = 9;
+            public int $lookups = 0;
+            public function ownGuestId(int $userId): ?int { return $this->ownGuest; }
             public function userId(Caller $caller, bool $write): int {
                 if (!$caller->canAny('neworder') || ($write && !$caller->writeEnabled)) throw new ToolError('denied');
                 return $caller->tokenId;
             }
             public function reserveGuestLookup(int $userId): void {
+                $this->lookups++;
                 if ($this->lookupDenied) throw new ToolError('limit reached');
             }
             public function claim(int $u, string $key, string $fingerprint): ?array {
@@ -129,36 +133,30 @@ final class StaffOrderTest extends TestCase
         self::assertSame('rejected',$this->service->append($this->caller,'request-0007',1,17,40,9,self::ITEMS,'',30000)['state']);
     }
 
-    public function test_append_accepts_an_explicitly_unassigned_guest(): void
+    public function test_append_never_targets_a_check_without_a_linked_guest(): void
     {
-        $check = array_replace(self::TX, ['client_id' => 0]);
-        $reads = 0;
-        $this->api->method('request')->willReturnCallback(static function ($method) use ($check, &$reads) {
-            if ($method === 'dash.getTransaction') return $check;
-            if ($method === 'dash.getTransactionProducts') return [['product_id' => 10, 'num' => ++$reads === 1 ? 1 : 3]];
-            throw new \LogicException($method);
-        });
-        $this->orders->expects(self::once())->method('appendToTransaction')
-            ->with(1, 3, 40, '', self::callback(static fn ($lines) => $lines[0]->productId === 10))
-            ->willReturn(['added' => 1]);
-
-        $result = $this->service->append($this->caller, 'guest-zero-match', 1, 17, 40, 0, self::ITEMS, '', 30000);
-        self::assertSame('verified', $result['state']);
-        self::assertSame(0, $result['client_id']);
+        $this->api->expects(self::never())->method('request');
+        $this->orders->expects(self::never())->method(self::anything());
+        $this->expectException(ToolError::class);
+        $this->service->append($this->caller, 'guest-zero', 1, 17, 40, 0, self::ITEMS, '', 30000);
     }
 
-    public function test_append_with_expected_zero_rejects_an_assigned_or_unknown_guest(): void
+    /** @return iterable<string,array{array<string,mixed>}> */
+    public static function looseValues(): iterable
     {
-        $missingGuest = self::TX;
-        unset($missingGuest['client_id']);
-        $this->api->expects(self::exactly(3))->method('request')->with('dash.getTransaction')
-            ->willReturnOnConsecutiveCalls(self::TX, array_replace(self::TX, ['client_id' => null]), $missingGuest);
-        $this->orders->expects(self::never())->method('appendToTransaction');
+        yield 'bool status' => [['status' => true]];
+        yield 'suffixed status' => [['status' => '1x']];
+        yield 'float table' => [['table_id' => 17.5]];
+        yield 'suffixed transaction' => [['transaction_id' => '40x']];
+        yield 'bool venue' => [['spot_id' => true]];
+    }
 
-        foreach (['assigned', 'null', 'missing'] as $case) {
-            $result = $this->service->append($this->caller, 'guest-zero-' . $case, 1, 17, 40, 0, self::ITEMS, '', 30000);
-            self::assertSame('rejected', $result['state'], $case);
-        }
+    #[\PHPUnit\Framework\Attributes\DataProvider('looseValues')]
+    public function test_append_rejects_loosely_typed_check_fields(array $patch): void
+    {
+        $this->api->method('request')->willReturn(array_replace(self::TX, $patch));
+        $this->orders->expects(self::never())->method('appendToTransaction');
+        self::assertSame('rejected', $this->service->append($this->caller, 'loose-type', 1, 17, 40, 9, self::ITEMS, '', 30000)['state']);
     }
 
     public function test_uncertain_external_append_is_never_retried(): void
@@ -297,5 +295,81 @@ final class StaffOrderTest extends TestCase
         $this->orders->expects(self::never())->method('createOrder');
         $this->expectException(ToolError::class);
         $this->service->create($this->caller,'request-0014',1,17,9,self::ITEMS,'note 🙂',30000);
+    }
+
+    private const OPEN = ['transaction_id'=>40,'spot_id'=>1,'table_id'=>17,'client_id'=>9,'status'=>1,'service_mode'=>1,'sum'=>1500000,'date_start'=>'today'];
+
+    public function test_own_guest_selector_asks_poster_for_that_guest_only_and_finds_one_check(): void
+    {
+        $this->api->expects(self::once())->method('request')->with('dash.getTransactions', self::callback(
+            static fn(array $p) => $p['type']==='clients' && $p['id']===9 && $p['status']===1), 'GET')->willReturn([self::OPEN]);
+        $this->guests->expects(self::never())->method('get');
+        $this->checks->expects(self::never())->method('fetchForTable');
+        $this->orders->expects(self::never())->method(self::anything());
+        $result = $this->service->guestOpenChecks($this->caller,1,null);
+        self::assertSame('one',$result['match']);
+        self::assertTrue($result['own_card']);
+        self::assertSame([['transaction_id'=>40,'spot_id'=>1,'table_id'=>17,'opened_at'=>'today','sum'=>15000]],$result['checks']);
+        self::assertSame(0,$this->context->lookups);
+    }
+
+    /** @return iterable<string,array{array<int,array<string,mixed>>,string,int}> */
+    public static function guestChecks(): iterable
+    {
+        yield 'no check' => [[], 'none', 0];
+        yield "another guest's check" => [[array_replace(self::OPEN,['client_id'=>8])], 'none', 0];
+        yield 'closed' => [[array_replace(self::OPEN,['status'=>2])], 'none', 0];
+        yield 'another venue' => [[array_replace(self::OPEN,['spot_id'=>2])], 'none', 0];
+        yield 'not dine-in' => [[array_replace(self::OPEN,['service_mode'=>2])], 'none', 0];
+        yield 'two checks' => [[self::OPEN, array_replace(self::OPEN,['transaction_id'=>41])], 'several', 2];
+        yield 'guest not stated' => [[array_diff_key(self::OPEN,['client_id'=>0])], 'unconfirmed', 0];
+        yield 'status not stated' => [[array_diff_key(self::OPEN,['status'=>0])], 'unconfirmed', 0];
+        yield 'service mode not stated' => [[array_diff_key(self::OPEN,['service_mode'=>0])], 'unconfirmed', 0];
+        yield 'venue not stated' => [[array_diff_key(self::OPEN,['spot_id'=>0])], 'unconfirmed', 0];
+        yield 'no table' => [[self::OPEN, array_replace(self::OPEN,['transaction_id'=>41,'table_id'=>0])], 'unconfirmed', 1];
+        yield 'numeric strings' => [[array_map('strval', self::OPEN)], 'one', 1];
+        foreach ([
+            'suffixed service mode' => ['service_mode', '1x'], 'float service mode' => ['service_mode', 1.0],
+            'fractional table' => ['table_id', 17.5], 'padded table' => ['table_id', ' 17'],
+            'bool status' => ['status', true], 'suffixed status' => ['status', '1x'],
+            'suffixed transaction' => ['transaction_id', '40x'], 'bool venue' => ['spot_id', true],
+            'fractional venue' => ['spot_id', 1.5], 'suffixed guest' => ['client_id', '9x'],
+        ] as $name => [$field, $value]) {
+            yield $name => [[array_replace(self::OPEN, [$field => $value])], 'unconfirmed', 0];
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('guestChecks')]
+    public function test_guest_selector_never_offers_an_unproven_target(array $rows, string $match, int $count): void
+    {
+        $this->api->method('request')->willReturn($rows);
+        $this->orders->expects(self::never())->method(self::anything());
+        $result = $this->service->guestOpenChecks($this->caller,1,null);
+        self::assertSame($match,$result['match']);
+        self::assertCount($count,$result['checks']);
+    }
+
+    public function test_selector_for_a_named_guest_is_verified_and_rate_limited(): void
+    {
+        $this->guests->expects(self::once())->method('get')->with(12)->willReturn(GuestProfile::fromPoster(['client_id'=>12,'lastname'=>'Guest']));
+        $this->api->method('request')->willReturn([array_replace(self::OPEN,['client_id'=>12])]);
+        $result = $this->service->guestOpenChecks($this->caller,1,12);
+        self::assertSame(['one',false,12],[$result['match'],$result['own_card'],$result['client_id']]);
+        self::assertSame(1,$this->context->lookups);
+    }
+
+    public function test_selector_refuses_without_a_guest_or_over_the_limit_before_reading_checks(): void
+    {
+        $this->api->expects(self::never())->method('request');
+        $this->context->lookupDenied = true;
+        foreach ([[1,12],[1,null],[5,9]] as [$spot,$guest]) {
+            $this->context->ownGuest = $guest === null ? null : 9;
+            try {
+                $this->service->guestOpenChecks($this->caller,$spot,$guest);
+                self::fail('Expected refusal');
+            } catch (ToolError $e) {
+                self::assertNotSame('', $e->getMessage());
+            }
+        }
     }
 }
