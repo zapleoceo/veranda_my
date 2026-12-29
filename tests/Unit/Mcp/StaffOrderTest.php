@@ -329,6 +329,9 @@ final class StaffOrderTest extends TestCase
         yield 'not dine-in' => [[array_replace(self::OPEN,['service_mode'=>2])], 'none', 0];
         yield 'two checks' => [[self::OPEN, array_replace(self::OPEN,['transaction_id'=>41])], 'several', 2];
         yield 'guest not stated' => [[array_diff_key(self::OPEN,['client_id'=>0])], 'unconfirmed', 0];
+        yield 'status not stated' => [[array_diff_key(self::OPEN,['status'=>0])], 'unconfirmed', 0];
+        yield 'service mode not stated' => [[array_diff_key(self::OPEN,['service_mode'=>0])], 'unconfirmed', 0];
+        yield 'venue not stated' => [[array_diff_key(self::OPEN,['spot_id'=>0])], 'unconfirmed', 0];
         yield 'no table' => [[self::OPEN, array_replace(self::OPEN,['transaction_id'=>41,'table_id'=>0])], 'unconfirmed', 1];
     }
 

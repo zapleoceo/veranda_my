@@ -129,7 +129,9 @@ final class StaffOrderService
                 || (isset($row['spot_id']) && (int)$row['spot_id'] !== $spotId)) continue;
             $tx = (int)($row['transaction_id'] ?? 0);
             $table = (int)($row['table_id'] ?? 0);
-            if ($owner === null || !isset($row['spot_id']) || $tx <= 0 || $table <= 0) { $unconfirmed = true; continue; }
+            // A missing field proves nothing: only a row stating all of them is a target.
+            if ($owner === null || !isset($row['status'], $row['service_mode'], $row['spot_id'])
+                || $tx <= 0 || $table <= 0) { $unconfirmed = true; continue; }
             $checks[] = ['transaction_id' => $tx, 'spot_id' => $spotId, 'table_id' => $table,
                 'opened_at' => (string)($row['date_start'] ?? ''),
                 'sum' => is_numeric($row['sum'] ?? null) ? (int)round(((float)$row['sum']) / 100) : null];
