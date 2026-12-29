@@ -292,6 +292,18 @@ final class McpDatabaseTest extends TestCase
         }
     }
 
+    public function test_own_guest_card_comes_only_from_the_employees_linked_telegram(): void
+    {
+        $context = new \App\Mcp\Services\StaffOrderContext($this->db);
+        $id = (int) $this->db->query("SELECT id FROM {$this->db->t('users')} WHERE email = ?", ['staff@example.com'])->fetch()['id'];
+        self::assertNull($context->ownGuestId($id));
+        $this->db->query("UPDATE {$this->db->t('users')} SET telegram_user_id = ? WHERE id = ?", [555001, $id]);
+        self::assertNull($context->ownGuestId($id));
+        (new \App\Delivery\Repositories\MysqlGuestLinkRepository($this->db))->link(555001, 9);
+        self::assertSame(9, $context->ownGuestId($id));
+        (new \App\Delivery\Repositories\MysqlGuestLinkRepository($this->db))->unlink(555001);
+    }
+
     public function test_guest_lookup_budget_is_per_employee_and_persistent(): void
     {
         $context = new \App\Mcp\Services\StaffOrderContext($this->db);

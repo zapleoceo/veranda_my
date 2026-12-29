@@ -3,7 +3,9 @@ declare(strict_types=1);
 
 namespace App\Mcp\Services;
 
+use App\Delivery\Repositories\MysqlGuestLinkRepository;
 use App\Infrastructure\Database;
+use App\Infrastructure\TelegramUserDirectory;
 use App\Mcp\Contracts\StaffOrderContextInterface;
 use App\Mcp\Domain\Caller;
 use App\Mcp\Domain\ToolError;
@@ -37,6 +39,14 @@ final class StaffOrderContext implements StaffOrderContextInterface
             throw new ToolError('No active neworder permission.');
         }
         return (int)$row['id'];
+    }
+
+    public function ownGuestId(int $userId): ?int
+    {
+        (new TelegramUserDirectory($this->db))->ensureSchema();
+        $row = $this->db->query("SELECT telegram_user_id FROM {$this->db->t('users')} WHERE id = ?", [$userId])->fetch();
+        $tgId = is_array($row) ? (int)($row['telegram_user_id'] ?? 0) : 0;
+        return $tgId > 0 ? (new MysqlGuestLinkRepository($this->db))->clientIdFor($tgId) : null;
     }
 
     public function claim(int $userId, string $key, string $fingerprint): ?array

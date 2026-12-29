@@ -51,7 +51,7 @@ final class ToolCatalogTest extends TestCase
             'roma'       => [['roma'], ['roma_product_sales']],
             'banya'      => [['banya'], ['banya_month_report', 'banya_day_report', 'banya_checks', 'banya_tables_list', 'banya_table_report']],
             'zapara'     => [['zapara'], ['zapara_day', 'zapara_range']],
-            'neworder'   => [['neworder'], ['order_menu', 'order_locations', 'order_open_checks', 'order_pickup_create', 'order_pickup_status', 'order_guest_lookup', 'order_staff_create', 'order_staff_append', 'order_staff_status']],
+            'neworder'   => [['neworder'], ['order_menu', 'order_locations', 'order_open_checks', 'order_guest_open_checks', 'order_pickup_create', 'order_pickup_status', 'order_guest_lookup', 'order_staff_create', 'order_staff_append', 'order_staff_status']],
             'stoplist'   => [['stoplist'], ['stoplist_active', 'stoplist_history']],
             'schedule'   => [['schedule'], ['schedule_current', 'schedule_staff', 'schedule_versions']],
             'bloggers'   => [['bloggers'], ['bloggers_report']],
@@ -145,7 +145,7 @@ final class ToolCatalogTest extends TestCase
     {
         $all = new Caller('x@example.com', 1, array_fill_keys(array_keys(UserPermissionsService::effective(null)), true), true);
         $tools = self::registry()->availableTo($all);
-        self::assertCount(62, $tools);
+        self::assertCount(63, $tools);
         foreach ($tools as $tool) {
             $d = json_decode((string) json_encode($tool->describe()));
             self::assertMatchesRegularExpression('/\A[a-z_]{1,64}\z/', $d->name);

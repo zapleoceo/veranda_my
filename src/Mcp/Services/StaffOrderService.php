@@ -89,6 +89,55 @@ final class StaffOrderService
         return ['checks' => $result];
     }
 
+    /**
+     * Open dine-in checks of one verified guest at one venue, to pick the append
+     * target without walking tables. Asks Poster for this guest only and never
+     * returns a row that does not carry the guest's ID.
+     */
+    public function guestOpenChecks(Caller $caller, int $spotId, ?int $clientId): array
+    {
+        $userId = $this->context->userId($caller, false);
+        if (!in_array($spotId, array_map(static fn($s) => $s->id, $this->locations->fetchAll()['spots']), true)) {
+            throw new ToolError('Unknown venue.');
+        }
+        $own = $this->context->ownGuestId($userId);
+        $guest = $clientId ?? $own;
+        if ($guest === null) {
+            throw new ToolError('Your own guest card is not linked in the Mini App. Ask which guest is meant.');
+        }
+        if ($guest <= 0) throw new ToolError('Select an existing guest ID.');
+        if ($guest !== $own) {
+            $this->context->reserveGuestLookup($userId);
+            if ($this->guests->get($guest)?->clientId !== $guest) throw new ToolError('Guest ID not found.');
+        }
+        $today = new \DateTimeImmutable('now', new \DateTimeZone('Asia/Ho_Chi_Minh'));
+        $rows = $this->poster->client()->request('dash.getTransactions', [
+            'dateFrom' => $today->modify('-30 days')->format('Ymd'), 'dateTo' => $today->format('Ymd'),
+            'type' => 'clients', 'id' => $guest, 'status' => 1, 'service_mode' => 1,
+            'include_products' => 'false', 'include_history' => 'false', 'timezone' => 'client',
+        ], 'GET');
+        if (!is_array($rows) || !array_is_list($rows)) throw new ToolError('Open checks unavailable.');
+
+        $checks = [];
+        $unconfirmed = false;
+        foreach ($rows as $row) {
+            if (!is_array($row)) { $unconfirmed = true; continue; }
+            $owner = PosterOrderFeed::clientId($row);
+            if ($owner !== null && $owner !== $guest) continue; // never disclose another guest's check
+            if ((isset($row['status']) && (int)$row['status'] !== 1)
+                || (isset($row['service_mode']) && (int)$row['service_mode'] !== 1)
+                || (isset($row['spot_id']) && (int)$row['spot_id'] !== $spotId)) continue;
+            $tx = (int)($row['transaction_id'] ?? 0);
+            $table = (int)($row['table_id'] ?? 0);
+            if ($owner === null || !isset($row['spot_id']) || $tx <= 0 || $table <= 0) { $unconfirmed = true; continue; }
+            $checks[] = ['transaction_id' => $tx, 'spot_id' => $spotId, 'table_id' => $table,
+                'opened_at' => (string)($row['date_start'] ?? ''),
+                'sum' => is_numeric($row['sum'] ?? null) ? (int)round(((float)$row['sum']) / 100) : null];
+        }
+        $match = count($checks) > 1 ? 'several' : ($unconfirmed ? 'unconfirmed' : ($checks === [] ? 'none' : 'one'));
+        return ['client_id' => $guest, 'own_card' => $guest === $own, 'match' => $match, 'checks' => $checks];
+    }
+
     public function create(Caller $caller, string $id, int $spot, int $table, int $guest, array $items, string $comment, int $max): array
     {
         $lines = self::lines($items, $comment);

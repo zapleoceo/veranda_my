@@ -45,6 +45,18 @@
 
 ## Staff neworder
 
+### Which order route
+
+| User wants | Route |
+|---|---|
+| A new personal order | `order_pickup_create`, then `order_pickup_status` |
+| Add dishes to an open check | `order_guest_open_checks` (or `order_open_checks` for a named table), then `order_staff_append` |
+| A new table order for a named guest, asked explicitly | `order_staff_create` (manager operation, never a fallback) |
+
+- `order_guest_open_checks` is read-only. It asks Poster for one guest (`type=clients`) at one venue: the token owner's linked card by default, or an explicit `client_id` (counts against the guest lookup limit). Append only on `match=one`; `none`, `several` and `unconfirmed` mean one question to the user and no write.
+- Pickup and staff receipts use separate keys: the same `request_id` does not block a duplicate across routes. After an uncertain write check the status of that route only.
+
+
 - order_open_checks now returns spot_id, table_id, transaction_id, client_id and guest_name (null if unknown).
 - order_guest_lookup returns only a small set of guest IDs and names; refine ambiguous queries and never guess a guest. A staff-level request limit applies across tokens.
 - order_staff_create creates a dine-in incoming order for an explicitly selected existing guest.
