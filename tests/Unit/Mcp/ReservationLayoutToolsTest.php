@@ -131,7 +131,7 @@ final class ReservationLayoutToolsTest extends TestCase
             ['poster_table_id' => 99, 'scheme_num' => 99, 'display_name' => 'Orphan', 'bookable' => 1],
         ]);
         $db->expects(self::once())->method('query')->willReturnCallback(static function ($sql, $params) use ($stmt) {
-            self::assertSame('SELECT poster_table_id, scheme_num, display_name, bookable FROM reservation_table_settings_test WHERE spot_id = ? AND hall_id = ?', preg_replace('/\s+/', ' ', trim($sql)));
+            self::assertSame('SELECT poster_table_id, scheme_num, display_name, bookable FROM reservation_table_settings_test WHERE spot_id = ? AND hall_id = ? LIMIT 201', preg_replace('/\s+/', ' ', trim($sql)));
             self::assertSame([2, 3], $params);
             return $stmt;
         });
@@ -183,5 +183,171 @@ final class ReservationLayoutToolsTest extends TestCase
         $db->expects(self::never())->method('query');
         $this->configure($provider, $db, '');
         self::assertTrue($this->call('reservation_halls', ['spot_id' => 1])['result']['isError']);
+    }
+    /** @param list<array{0:string,1:array,2:mixed}> $responses */
+    private function configureResponses(array $responses, ?array $settings = null, string $configuredSpot = '2'): void
+    {
+        $api = $this->createMock(PosterAPI::class);
+        $api->expects(self::exactly(count($responses)))->method('request')
+            ->willReturnCallback(static function ($method, $params, $httpMethod) use (&$responses) {
+                [$expectedMethod, $expectedParams, $response] = array_shift($responses);
+                self::assertSame([$expectedMethod, $expectedParams, 'GET'], [$method, $params, $httpMethod]);
+                if ($response instanceof \Throwable) throw $response;
+                return $response;
+            });
+        $provider = $this->createMock(PosterApiProviderInterface::class);
+        $provider->expects(self::exactly(count($responses)))->method('client')->willReturn($api);
+        $db = $this->createMock(Database::class);
+        $db->expects(self::never())->method('getPdo');
+        $db->expects(self::never())->method('transaction');
+        if ($settings === null) {
+            $db->expects(self::never())->method('query');
+        } else {
+            $db->expects(self::once())->method('t')->with('reservation_table_settings')->willReturn('settings_test');
+            $stmt = $this->createMock(\PDOStatement::class);
+            $stmt->expects(self::once())->method('fetchAll')->willReturn($settings);
+            $db->expects(self::once())->method('query')->willReturnCallback(static function ($sql, $params) use ($stmt) {
+                self::assertSame(
+                    'SELECT poster_table_id, scheme_num, display_name, bookable FROM settings_test WHERE spot_id = ? AND hall_id = ? LIMIT 201',
+                    preg_replace('/\s+/', ' ', trim($sql)),
+                );
+                self::assertSame([2, 3], $params);
+                return $stmt;
+            });
+        }
+        $this->configure($provider, $db, $configuredSpot);
+    }
+
+    private static function hallResponse(mixed $response): array
+    {
+        return ['spots.getSpotTablesHalls', ['spot_id' => 2], $response];
+    }
+
+    private static function tableResponse(mixed $response): array
+    {
+        return ['spots.getTableHallTables', ['spot_id' => 2, 'hall_id' => 3, 'without_deleted' => 1], $response];
+    }
+
+    private static function validHall(): array
+    {
+        return ['spot_id' => 2, 'hall_id' => 3, 'hall_name' => 'Garden'];
+    }
+
+    private static function validTable(): array
+    {
+        return ['spot_id' => 2, 'hall_id' => 3, 'table_id' => 7, 'table_title' => 'Seven'];
+    }
+
+    private function assertToolError(string $name, array $args, string $message): void
+    {
+        $result = $this->call($name, $args)['result'];
+        self::assertTrue($result['isError']);
+        self::assertStringContainsString($message, $result['content'][0]['text']);
+        self::assertStringNotContainsString('private-fixture', $result['content'][0]['text']);
+    }
+
+    public function test_malformed_or_failed_hall_list_is_not_reported_as_empty(): void
+    {
+        $responses = [
+            [null, 'Hall list is unavailable.'],
+            [['response' => []], 'Hall list is unavailable.'],
+            [[null, ['hall_id' => 3, 'hall_name' => 'Unproven']], 'no identifiable rows'],
+            [[['spot_id' => 2, 'hall_id' => 3]], 'hall name is missing'],
+            [new \RuntimeException('private-fixture'), 'Не получилось получить данные'],
+        ];
+        foreach ($responses as [$response, $message]) {
+            $this->configureResponses([self::hallResponse($response)]);
+            $this->assertToolError('reservation_halls', ['spot_id' => 2], $message);
+        }
+    }
+
+    public function test_malformed_or_failed_table_list_is_not_reported_as_empty_or_read_from_db(): void
+    {
+        $responses = [
+            [null, 'Table list is unavailable.'],
+            [['response' => []], 'Table list is unavailable.'],
+            [[null, ['table_id' => 7], ['hall_id' => 3, 'table_id' => 7, 'spot_id' => 'invalid']], 'no identifiable rows'],
+            [new \RuntimeException('private-fixture'), 'Не получилось получить данные'],
+        ];
+        foreach ($responses as [$response, $message]) {
+            $this->configureResponses([self::hallResponse([self::validHall()]), self::tableResponse($response)]);
+            $this->assertToolError('reservation_tables', ['spot_id' => 2, 'hall_id' => 3], $message);
+        }
+    }
+
+    public function test_empty_and_identifiable_foreign_or_deleted_rows_are_legitimate_empty_results(): void
+    {
+        foreach ([[], [['spot_id' => 9, 'hall_id' => 3], ['spot_id' => 2, 'hall_id' => 5, 'deleted' => 1]]] as $halls) {
+            $this->configureResponses([self::hallResponse($halls)]);
+            self::assertSame(['spot_id' => 2, 'halls' => []], $this->answer('reservation_halls', ['spot_id' => 2]));
+        }
+        foreach ([[], [
+            ['spot_id' => 9, 'hall_id' => 3, 'table_id' => 7],
+            ['hall_id' => 4, 'table_id' => 8],
+            ['hall_id' => 3, 'table_id' => 9, 'delete' => 1],
+        ]] as $tables) {
+            $this->configureResponses([self::hallResponse([self::validHall()]), self::tableResponse($tables)]);
+            self::assertSame(['spot_id' => 2, 'hall_id' => 3, 'tables' => []],
+                $this->answer('reservation_tables', ['spot_id' => 2, 'hall_id' => 3]));
+        }
+    }
+
+    public function test_hall_and_table_row_caps_fail_closed_without_partial_data(): void
+    {
+        $halls = array_fill(0, 101, self::validHall());
+        $this->configureResponses([self::hallResponse($halls)]);
+        $this->assertToolError('reservation_halls', ['spot_id' => 2], 'safe limit (100 rows)');
+        $this->configureResponses([self::hallResponse($halls)]);
+        $this->assertToolError('reservation_tables', ['spot_id' => 2, 'hall_id' => 3], 'safe limit (100 rows)');
+
+        $tables = array_fill(0, 201, self::validTable());
+        $this->configureResponses([self::hallResponse([self::validHall()]), self::tableResponse($tables)]);
+        $this->assertToolError('reservation_tables', ['spot_id' => 2, 'hall_id' => 3], 'safe limit (200 rows)');
+        $this->configureResponses([self::hallResponse([self::validHall()]), self::tableResponse([self::validTable()])],
+            array_fill(0, 201, ['poster_table_id' => 7]));
+        $this->assertToolError('reservation_tables', ['spot_id' => 2, 'hall_id' => 3], 'settings exceed the safe limit (200 rows)');
+    }
+
+    public function test_exact_row_and_unicode_label_limits_succeed(): void
+    {
+        $label = str_repeat('界', 80);
+        $halls = array_map(static fn (int $id): array => ['spot_id' => 2, 'hall_id' => $id, 'hall_name' => $label], range(1, 100));
+        $this->configureResponses([self::hallResponse($halls)]);
+        $answer = $this->answer('reservation_halls', ['spot_id' => 2]);
+        self::assertCount(100, $answer['halls']);
+        self::assertSame($label, $answer['halls'][99]['hall_name']);
+
+        $tables = array_map(static fn (int $id): array => ['hall_id' => 3, 'table_id' => $id, 'table_title' => $label], range(1, 200));
+        $this->configureResponses([self::hallResponse([self::validHall()]), self::tableResponse($tables)], []);
+        $answer = $this->answer('reservation_tables', ['spot_id' => 2, 'hall_id' => 3]);
+        self::assertCount(200, $answer['tables']);
+        self::assertSame($label, $answer['tables'][199]['label']);
+    }
+
+    public function test_overlong_or_invalid_labels_fail_closed_without_truncating(): void
+    {
+        foreach ([str_repeat('界', 81), str_repeat('a', 321), "\xff"] as $label) {
+            $hall = array_replace(self::validHall(), ['hall_name' => $label]);
+            $this->configureResponses([self::hallResponse([$hall])]);
+            $this->assertToolError('reservation_halls', ['spot_id' => 2], 'invalid or longer than 80 characters');
+
+            foreach (['table_title', 'table_num'] as $field) {
+                $table = array_replace(self::validTable(), [$field => $label]);
+                $this->configureResponses([self::hallResponse([self::validHall()]), self::tableResponse([$table])], []);
+                $this->assertToolError('reservation_tables', ['spot_id' => 2, 'hall_id' => 3], 'invalid or longer than 80 characters');
+            }
+            $this->configureResponses([self::hallResponse([self::validHall()]), self::tableResponse([self::validTable()])],
+                [['poster_table_id' => 7, 'display_name' => $label]]);
+            $this->assertToolError('reservation_tables', ['spot_id' => 2, 'hall_id' => 3], 'invalid or longer than 80 characters');
+        }
+    }
+
+    public function test_missing_or_invalid_spot_config_blocks_both_tools_before_reads(): void
+    {
+        foreach (['', '0', 'invalid', '2.5'] as $configuredSpot) {
+            $this->configureResponses([], configuredSpot: $configuredSpot);
+            $this->assertToolError('reservation_halls', ['spot_id' => 1], 'Spot not available.');
+            $this->assertToolError('reservation_tables', ['spot_id' => 1, 'hall_id' => 3], 'Spot not available.');
+        }
     }
 }
