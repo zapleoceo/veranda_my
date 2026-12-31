@@ -27,4 +27,23 @@ final class BusinessLunchMenu
         return $hidden === null || !self::isLunch($posterId)
             || ($categoryRu === self::LABELS['ru'] && !isset($hidden[$posterId]));
     }
+
+    /** Keep ordinary products and only lunches confirmed available in the published category. */
+    public static function filterCheckout(array $catalog, array $layout, ?array $stopped): array
+    {
+        $allowed = [];
+        if ($stopped !== null) {
+            $hidden = array_fill_keys($stopped, true);
+            foreach ($layout as $category) {
+                if ($category['category']['ru'] !== self::LABELS['ru']) continue;
+                foreach ($category['poster_ids'] as $id) {
+                    if (self::visible($id, self::LABELS['ru'], $hidden)) $allowed[$id] = true;
+                }
+            }
+        }
+        foreach (BusinessLunchCalendar::DISHES as $id) {
+            if (!isset($allowed[$id])) unset($catalog[$id]);
+        }
+        return $catalog;
+    }
 }

@@ -46,20 +46,30 @@ final class GuestMenuService
     }
 
     /**
-     * The menu exactly as Poster has it right now — what checkout prices
-     * against, so the QR amount always equals what Poster will charge.
+     * Uncached Poster prices, with the current channel's stops and lunch publication.
      *
      * @return array<int, MenuItem>
      */
     public function liveCatalog(bool $courier = false, ?int $timestamp = null, ?int $serviceAt = null): array
     {
         $catalog = self::sellable(($this->live ?? $this->menu)->fetchActiveProducts());
-        if ($this->dishStops !== null) {
-            foreach ($this->dishStops->active($timestamp, $serviceAt)[$courier ? 'delivery' : 'all'] as $id) {
-                unset($catalog[$id]);
-            }
+        $stopped = $this->dishStops?->active($timestamp, $serviceAt)[$courier ? 'delivery' : 'all'];
+        foreach ($stopped ?? [] as $id) unset($catalog[$id]);
+        return $this->filterCheckoutLunch($catalog, $courier, $timestamp, $serviceAt, $stopped);
+    }
+
+    /** Also used by the public delivery checkout, which keeps its own pricing catalog. */
+    public function filterCheckoutLunch(
+        array $catalog, bool $courier, ?int $timestamp = null, ?int $serviceAt = null, ?array $stopped = null,
+    ): array {
+        if (!BusinessLunchMenu::enabled() || !array_intersect_key(
+            $catalog, array_fill_keys(BusinessLunchCalendar::DISHES, true),
+        )) {
+            return $catalog;
         }
-        return $catalog;
+        $stopped ??= $this->dishStops?->active($timestamp, $serviceAt)[$courier ? 'delivery' : 'all'];
+        $layout = $this->site === null ? [] : $this->safe(fn() => $this->site->layout(), []);
+        return BusinessLunchMenu::filterCheckout($catalog, $layout, $stopped);
     }
 
     /** @param MenuItem[] $items */

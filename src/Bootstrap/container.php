@@ -594,6 +594,17 @@ return [
         new \App\OnlineOrder\Http\Actions\QuoteAction(
             $c->get(\App\OnlineOrder\Services\DeliveryQuoteService::class),
         ),
+    'onlineorder.lunch_catalog' => fn($c) => function (array $catalog) use ($c): array {
+        try {
+            return $c->get(\App\Delivery\Services\GuestMenuService::class)->filterCheckoutLunch($catalog, true);
+        } catch (\Throwable) {
+            return \App\Delivery\Services\BusinessLunchMenu::filterCheckout($catalog, [], null);
+        }
+    },
+    \App\Order\Http\Actions\MenuAction::PUBLIC_DELIVERY => fn($c) => new \App\Order\Http\Actions\MenuAction(
+        $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
+        $c->get('onlineorder.lunch_catalog'),
+    ),
     \App\OnlineOrder\Http\Actions\OrderCreateAction::class => function ($c) {
         $cfg = $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class);
         // Courier auto-dispatch only exists when a real provider is
@@ -615,6 +626,7 @@ return [
             new \App\OnlineOrder\Infrastructure\SubmitThrottle(),
             $cfg,
             $dispatch,
+            businessLunchCatalog: $c->get('onlineorder.lunch_catalog'),
         );
     },
 
