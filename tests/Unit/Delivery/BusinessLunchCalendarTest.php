@@ -99,6 +99,35 @@ final class BusinessLunchCalendarTest extends TestCase
         self::assertSame(4, $pos->writes);
     }
 
+    public function testPosterReadCrossingMidnightCannotRestoreYesterdaysLunch(): void
+    {
+        $db = new FakeHoldsDb();
+        $pos = new class extends FakeRegister {
+            public ?\Closure $afterRead = null;
+
+            public function state(int $productId): array
+            {
+                $state = parent::state($productId);
+                if ($productId === 671 && $this->afterRead !== null) ($this->afterRead)();
+                return $state;
+            }
+        };
+        $now = strtotime('2027-01-03T12:00:00+07:00');
+        $clock = static function () use (&$now): int { return $now; };
+        $stops = new DishStopService($db, $pos, clock: $clock, businessLunch: true);
+        $stops->restoreDue();
+        $now = strtotime('2027-01-04T23:59:59+07:00');
+        $pos->afterRead = static function () use (&$now): void { $now++; };
+        $stops->restoreDue();
+        self::assertSame(672, BusinessLunchCalendar::dishAt($now));
+        self::assertFalse($pos->visible[671]);
+        self::assertSame(5, $pos->writes);
+        $pos->afterRead = null;
+        $stops->restoreDue();
+        self::assertFalse($pos->visible[671]);
+        self::assertTrue($pos->visible[672]);
+    }
+
     public function testAnEarlierManualStopHandsOffOnlyConfirmedVisibility(): void
     {
         $db = new FakeHoldsDb();

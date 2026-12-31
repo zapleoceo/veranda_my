@@ -460,9 +460,14 @@ final class DishStopService
             try {
                 $state = $this->pos->state($dishId);
                 if ($state['dish'] && !$state['visible'] && empty($state['globally_hidden'])) {
-                    if ((int)$hold['pos_state'] !== self::POS_CONFIRMED || $hold['ended_by'] === self::POS_ERROR_ACTOR) {
+                    $refused = $calendarDish ? !$owned
+                        : ((int)$hold['pos_state'] !== self::POS_CONFIRMED || $hold['ended_by'] === self::POS_ERROR_ACTOR);
+                    if ($refused) {
                         $restoreError = 'Источник скрытия в кассе не подтверждён. Проверьте блюдо в Poster.';
                     } else {
+                        if ($this->businessLunch && $calendarDish && BusinessLunchCalendar::dishAt($this->now()) !== $dishId) {
+                            return null;
+                        }
                         $this->pos->setVisible($dishId, true);
                     }
                 } elseif ($calendarDish && !$state['visible']) {
