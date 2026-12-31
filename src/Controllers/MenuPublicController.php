@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Controllers;
 
+use App\Delivery\Services\BusinessLunchMenu;
 use App\Services\MenuFreshness;
 use App\Services\MenuPublicService;
 use Psr\Http\Message\ResponseInterface;
@@ -45,6 +46,7 @@ class MenuPublicController
         $html = (string)ob_get_clean();
 
         $response->getBody()->write($html);
-        return $response->withHeader('Content-Type', 'text/html; charset=utf-8');
+        $response = $response->withHeader('Content-Type', 'text/html; charset=utf-8');
+        return BusinessLunchMenu::enabled() ? $response->withHeader('Cache-Control', 'no-store') : $response;
     }
 }

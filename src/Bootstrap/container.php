@@ -143,7 +143,12 @@ return [
     UserPermissionsService::class        => fn($c) => new UserPermissionsService(fn() => $c->get(Database::class)),
     KitchenOnlineService::class         => fn($c) => new KitchenOnlineService($c->get(Database::class)),
     RawdataService::class               => fn($c) => new RawdataService($c->get(Database::class)),
-    MenuPublicService::class            => fn($c) => new MenuPublicService($c->get(Database::class)),
+    MenuPublicService::class            => fn($c) => new MenuPublicService(
+        $c->get(Database::class),
+        new \App\Delivery\Services\DishStopService(
+            $c->get(Database::class), businessLunch: Config::bool('BUSINESS_LUNCH_SCHEDULE'),
+        ),
+    ),
     ReservationsService::class          => fn($c) => new ReservationsService($c->get(Database::class)),
     PosterReservationsService::class    => fn() => new PosterReservationsService(),
     ReservationMessagingService::class  => fn() => new ReservationMessagingService(),

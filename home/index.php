@@ -32,4 +32,8 @@ setcookie(\App\Home\I18n\Locale::COOKIE, $lang, [
     'samesite' => 'Lax',
 ]);
 
+if (\App\Delivery\Services\BusinessLunchMenu::enabled()) {
+    header('Cache-Control: no-store');
+}
+
 echo (new \App\Home\HomeController())->render($lang);
