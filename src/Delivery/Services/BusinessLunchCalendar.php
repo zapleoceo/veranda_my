@@ -11,8 +11,16 @@ final class BusinessLunchCalendar
 {
     public const DISHES = [1 => 671, 2 => 672, 3 => 676, 4 => 664, 5 => 667];
 
+    public static function serving(int $timestamp, ?int $serviceAt = null): bool
+    {
+        $hour = (int) self::local($timestamp)->format('G');
+        return $hour >= OrderIntake::OPEN_HOUR && $hour < 15
+            && ($serviceAt === null || (self::sameDay($timestamp, $serviceAt) && self::serving($serviceAt)));
+    }
+
     public static function dishAt(int $timestamp): ?int
     {
+        if (!self::serving($timestamp)) return null;
         return self::DISHES[(int) self::local($timestamp)->format('N')] ?? null;
     }
 
@@ -29,8 +37,9 @@ final class BusinessLunchCalendar
             throw new \InvalidArgumentException('Блюдо отсутствует в расписании бизнес-ланча.');
         }
         $day = self::local($timestamp);
-        $days = ($weekday - (int) $day->format('N') + 7) % 7 ?: 7;
-        return $day->setTime(0, 0)->modify("+{$days} days")->getTimestamp();
+        $days = ($weekday - (int) $day->format('N') + 7) % 7;
+        $start = $day->setTime(OrderIntake::OPEN_HOUR, 0)->modify("+{$days} days");
+        return ($start > $day ? $start : $start->modify('+7 days'))->getTimestamp();
     }
 
     public static function sameDay(int $a, int $b): bool

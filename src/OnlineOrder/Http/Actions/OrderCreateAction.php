@@ -103,6 +103,7 @@ final class OrderCreateAction
         try {
             $catalog = CartPricer::catalog($this->menu->fetchActiveProducts());
             if (BusinessLunchMenu::enabled()) {
+                $catalog = BusinessLunchMenu::filterBreakfast($catalog);
                 foreach ($lines as $line) {
                     if (!BusinessLunchMenu::isLunch($line->productId)) continue;
                     $catalog = $this->businessLunchCatalog === null

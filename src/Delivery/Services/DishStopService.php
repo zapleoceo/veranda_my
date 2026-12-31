@@ -132,8 +132,8 @@ final class DishStopService
             if (($r['mode'] ?? 'courier') === 'not_cooking') $all[(int)$r['dish_id']] = true;
         }
         if ($this->businessLunch) {
-            $wrongDay = $serviceAt !== null && !BusinessLunchCalendar::sameDay($now, $serviceAt);
-            foreach ($wrongDay ? BusinessLunchCalendar::DISHES : BusinessLunchCalendar::unavailableAt($now) as $id) {
+            $outsideHours = !BusinessLunchCalendar::serving($now, $serviceAt);
+            foreach ($outsideHours ? BusinessLunchCalendar::DISHES : BusinessLunchCalendar::unavailableAt($now) as $id) {
                 $delivery[$id] = $all[$id] = true;
             }
             $today = BusinessLunchCalendar::dishAt($now);

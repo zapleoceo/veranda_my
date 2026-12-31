@@ -62,7 +62,9 @@ final class GuestMenuService
     public function filterCheckoutLunch(
         array $catalog, bool $courier, ?int $timestamp = null, ?int $serviceAt = null, ?array $stopped = null,
     ): array {
-        if (!BusinessLunchMenu::enabled() || !array_intersect_key(
+        if (!BusinessLunchMenu::enabled()) return $catalog;
+        $catalog = BusinessLunchMenu::filterBreakfast($catalog, $timestamp, $serviceAt);
+        if (!array_intersect_key(
             $catalog, array_fill_keys(BusinessLunchCalendar::DISHES, true),
         )) {
             return $catalog;
@@ -143,6 +145,7 @@ final class GuestMenuService
     private function siteView(array $layout, ?array $hiddenLunch): array
     {
         $catalog = $this->catalog();
+        if ($hiddenLunch !== null) $catalog = BusinessLunchMenu::filterBreakfast($catalog);
         $products = [];
         $categories = [];
         $taken = [];
@@ -180,6 +183,7 @@ final class GuestMenuService
     {
         $catalog = $this->catalog();
         if ($lunchEnabled) {
+            $catalog = BusinessLunchMenu::filterBreakfast($catalog);
             // Without the site's published category we cannot offer a lunch.
             foreach (BusinessLunchCalendar::DISHES as $id) unset($catalog[$id]);
         }

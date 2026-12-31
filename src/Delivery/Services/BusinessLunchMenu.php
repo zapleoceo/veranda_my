@@ -9,7 +9,14 @@ use App\Infrastructure\Config;
 final class BusinessLunchMenu
 {
     // Menu translation tables store Vietnamese as vn.
+    public const BREAKFAST_CATEGORY = 14; // Poster, not the local menu ID
     public const LABELS = ['ru' => 'Бизнес-ланч', 'en' => 'Business lunch', 'vn' => 'Cơm trưa văn phòng'];
+
+    public static function filterBreakfast(array $catalog, ?int $now = null, ?int $serviceAt = null): array
+    {
+        if (BusinessLunchCalendar::serving($now ?? time(), $serviceAt)) return $catalog;
+        return array_filter($catalog, static fn($item) => $item->categoryId !== self::BREAKFAST_CATEGORY);
+    }
 
     public static function enabled(): bool
     {
