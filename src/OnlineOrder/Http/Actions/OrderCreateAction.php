@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\OnlineOrder\Http\Actions;
 
+use App\Delivery\Services\BusinessLunchMenu;
 use App\Infrastructure\Logger;
 use App\OnlineOrder\Contracts\IncomingOrderServiceInterface;
 use App\OnlineOrder\Contracts\OrderNotifierInterface;
@@ -56,6 +57,8 @@ final class OrderCreateAction
         private readonly OnlineOrderConfig             $config,
         private readonly ?TaxiDispatchInterface        $dispatch,
         private readonly CartPricer                    $pricer = new CartPricer(),
+        /** @var \Closure(array): array|null Restricts only the scheduled lunch SKUs. */
+        private readonly ?\Closure                     $businessLunchCatalog = null,
     ) {}
 
     public function __invoke(ServerRequestInterface $request, ResponseInterface $response): ResponseInterface
@@ -98,7 +101,17 @@ final class OrderCreateAction
 
         // ── 2. Authoritative pricing against the live Poster menu ─
         try {
-            $priced   = $this->pricer->price($lines, CartPricer::catalog($this->menu->fetchActiveProducts()));
+            $catalog = CartPricer::catalog($this->menu->fetchActiveProducts());
+            if (BusinessLunchMenu::enabled()) {
+                foreach ($lines as $line) {
+                    if (!BusinessLunchMenu::isLunch($line->productId)) continue;
+                    $catalog = $this->businessLunchCatalog === null
+                        ? BusinessLunchMenu::filterCheckout($catalog, [], null)
+                        : ($this->businessLunchCatalog)($catalog);
+                    break;
+                }
+            }
+            $priced = $this->pricer->price($lines, $catalog);
             $totalVnd = $priced->totalVnd();
             // Backfill empty client labels so the kitchen comment and the
             // Telegram alert stay readable even if the client sent none.

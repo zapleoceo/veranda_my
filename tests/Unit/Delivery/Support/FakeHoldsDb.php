@@ -57,7 +57,7 @@ final class FakeHoldsDb extends Database
             $row = array_combine(array_map('trim', explode(',', $m[1])), $params);
             foreach ($this->rows as $r) if ($r['request_id'] === $row['request_id']) return new FakeStmt([], 0);
             $row += ['id' => count($this->rows) + 1, 'ended_by' => null, 'restored_ts' => null, 'restore_error' => null,
-                'pos_state' => null, 'revision' => 0];
+                'pos_state' => null, 'revision' => 0, 'origin' => null, 'pos_checked_ts' => null];
             $this->rows[$row['id']] = $row;
             return new FakeStmt([], 1);
         }
@@ -85,8 +85,8 @@ final class FakeHoldsDb extends Database
         if ($where === '') return true;
         $i = 0;
         foreach (explode(' AND ', $where) as $cond) {
-            if (preg_match('/^(\w+) IS NULL$/', $cond, $m)) { if ($row[$m[1]] !== null) return false; continue; }
-            if (preg_match('/^(\w+) IS NOT NULL$/', $cond, $m)) { if ($row[$m[1]] === null) return false; continue; }
+            if (preg_match('/^(\w+) IS NULL$/', $cond, $m)) { if (($row[$m[1]] ?? null) !== null) return false; continue; }
+            if (preg_match('/^(\w+) IS NOT NULL$/', $cond, $m)) { if (($row[$m[1]] ?? null) === null) return false; continue; }
             if (!preg_match("/^(\\w+)\\s*(=|>|<=|<)\\s*(\\?|'[^']*'|[0-9]+)$/", $cond, $m)) throw new \LogicException('unexpected condition: ' . $cond);
             $v = $m[3] === '?' ? $params[$i++] : trim($m[3], "'");
             $ok = match ($m[2]) { '=' => $row[$m[1]] !== null && (string)$row[$m[1]] === (string)$v, '>' => $row[$m[1]] > $v, '<=' => $row[$m[1]] <= $v, '<' => $row[$m[1]] < $v };

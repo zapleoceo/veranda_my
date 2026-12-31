@@ -389,13 +389,12 @@ $app->get('/neworder/assets/{file:.+}', [StaticController::class, 'neworderAsset
 // /onlineorder — PUBLIC customer-facing delivery checkout (no auth by
 // design: customers order food). Reads are open; both mutations go
 // through the same CSRF + origin guard as /neworder, plus a session
-// submit-throttle and honeypot inside OrderCreateAction. The menu
-// endpoint reuses the /neworder MenuAction — identical live Poster
-// snapshot, one implementation (DRY).
+// submit-throttle and honeypot inside OrderCreateAction. The public menu
+// uses the same Poster feed with the public business lunch filter.
 $app->group('/onlineorder', function (RouteCollectorProxy $g) {
     $g->get('[/]', [OnlineOrderController::class, 'index']);
     $g->group('/api', function (RouteCollectorProxy $api) {
-        $api->get('/menu',    NewOrderMenuAction::class);
+        $api->get('/menu',    NewOrderMenuAction::PUBLIC_DELIVERY);
         $api->post('/quote',  OnlineOrderQuoteAction::class)->add(NewOrderCsrfMiddleware::class);
         $api->post('/orders', OnlineOrderCreateAction::class)->add(NewOrderCsrfMiddleware::class);
     });

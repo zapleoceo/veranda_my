@@ -143,7 +143,12 @@ return [
     UserPermissionsService::class        => fn($c) => new UserPermissionsService(fn() => $c->get(Database::class)),
     KitchenOnlineService::class         => fn($c) => new KitchenOnlineService($c->get(Database::class)),
     RawdataService::class               => fn($c) => new RawdataService($c->get(Database::class)),
-    MenuPublicService::class            => fn($c) => new MenuPublicService($c->get(Database::class)),
+    MenuPublicService::class            => fn($c) => new MenuPublicService(
+        $c->get(Database::class),
+        new \App\Delivery\Services\DishStopService(
+            $c->get(Database::class), businessLunch: Config::bool('BUSINESS_LUNCH_SCHEDULE'),
+        ),
+    ),
     ReservationsService::class          => fn($c) => new ReservationsService($c->get(Database::class)),
     PosterReservationsService::class    => fn() => new PosterReservationsService(),
     ReservationMessagingService::class  => fn() => new ReservationMessagingService(),
@@ -589,6 +594,17 @@ return [
         new \App\OnlineOrder\Http\Actions\QuoteAction(
             $c->get(\App\OnlineOrder\Services\DeliveryQuoteService::class),
         ),
+    'onlineorder.lunch_catalog' => fn($c) => function (array $catalog) use ($c): array {
+        try {
+            return $c->get(\App\Delivery\Services\GuestMenuService::class)->filterCheckoutLunch($catalog, true);
+        } catch (\Throwable) {
+            return \App\Delivery\Services\BusinessLunchMenu::filterCheckout($catalog, [], null);
+        }
+    },
+    \App\Order\Http\Actions\MenuAction::PUBLIC_DELIVERY => fn($c) => new \App\Order\Http\Actions\MenuAction(
+        $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
+        $c->get('onlineorder.lunch_catalog'),
+    ),
     \App\OnlineOrder\Http\Actions\OrderCreateAction::class => function ($c) {
         $cfg = $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class);
         // Courier auto-dispatch only exists when a real provider is
@@ -610,6 +626,7 @@ return [
             new \App\OnlineOrder\Infrastructure\SubmitThrottle(),
             $cfg,
             $dispatch,
+            businessLunchCatalog: $c->get('onlineorder.lunch_catalog'),
         );
     },
 
@@ -777,6 +794,7 @@ return [
                 \App\Services\TelegramAlertService::stoplistKeyboard($c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botUsername()),
             ))->refresh();
         },
+        businessLunch: Config::bool('BUSINESS_LUNCH_SCHEDULE'),
     ),
     \App\Delivery\Http\DishStopController::class => fn($c) => new \App\Delivery\Http\DishStopController(
         $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)),

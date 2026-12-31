@@ -46,18 +46,30 @@ final class GuestMenuService
     }
 
     /**
-     * The menu exactly as Poster has it right now — what checkout prices
-     * against, so the QR amount always equals what Poster will charge.
+     * Uncached Poster prices, with the current channel's stops and lunch publication.
      *
      * @return array<int, MenuItem>
      */
-    public function liveCatalog(bool $courier = false): array
+    public function liveCatalog(bool $courier = false, ?int $timestamp = null, ?int $serviceAt = null): array
     {
         $catalog = self::sellable(($this->live ?? $this->menu)->fetchActiveProducts());
-        if ($this->dishStops !== null) {
-            foreach ($this->dishStops->active()[$courier ? 'delivery' : 'all'] as $id) unset($catalog[$id]);
+        $stopped = $this->dishStops?->active($timestamp, $serviceAt)[$courier ? 'delivery' : 'all'];
+        foreach ($stopped ?? [] as $id) unset($catalog[$id]);
+        return $this->filterCheckoutLunch($catalog, $courier, $timestamp, $serviceAt, $stopped);
+    }
+
+    /** Also used by the public delivery checkout, which keeps its own pricing catalog. */
+    public function filterCheckoutLunch(
+        array $catalog, bool $courier, ?int $timestamp = null, ?int $serviceAt = null, ?array $stopped = null,
+    ): array {
+        if (!BusinessLunchMenu::enabled() || !array_intersect_key(
+            $catalog, array_fill_keys(BusinessLunchCalendar::DISHES, true),
+        )) {
+            return $catalog;
         }
-        return $catalog;
+        $stopped ??= $this->dishStops?->active($timestamp, $serviceAt)[$courier ? 'delivery' : 'all'];
+        $layout = $this->site === null ? [] : $this->safe(fn() => $this->site->layout(), []);
+        return BusinessLunchMenu::filterCheckout($catalog, $layout, $stopped);
     }
 
     /** @param MenuItem[] $items */
@@ -110,11 +122,13 @@ final class GuestMenuService
     public function view(): array
     {
         $layout = $this->site === null ? [] : $this->safe(fn() => $this->site->layout(), []);
-        $view = $layout ? $this->siteView($layout) : $this->posterView();
-        if ($this->dishStops !== null) {
+        $stops = $this->dishStops?->active();
+        $lunchEnabled = BusinessLunchMenu::enabled();
+        $hiddenLunch = $lunchEnabled ? array_fill_keys($stops['all'] ?? BusinessLunchCalendar::DISHES, true) : null;
+        $view = $layout ? $this->siteView($layout, $hiddenLunch) : $this->posterView($lunchEnabled);
+        if ($stops !== null) {
             // The browsing menu is cached for minutes; stops apply at once.
             // delivery — off the courier menu; stop_ids — not cooked at all (pickup too).
-            $stops = $this->dishStops->active();
             $view['delivery_stop_ids'] = $stops['delivery'];
             $view['stop_ids'] = $stops['all'];
         }
@@ -126,7 +140,7 @@ final class GuestMenuService
      * categories and names in every language, only dishes published there,
      * in its order. Prices and options still come from Poster.
      */
-    private function siteView(array $layout): array
+    private function siteView(array $layout, ?array $hiddenLunch): array
     {
         $catalog = $this->catalog();
         $products = [];
@@ -136,6 +150,7 @@ final class GuestMenuService
             $n = 0;
             foreach ($cat['poster_ids'] as $pid) {
                 if (isset($taken[$pid]) || !isset($catalog[$pid])) continue;
+                if (!BusinessLunchMenu::visible($pid, (string)$cat['category']['ru'], $hiddenLunch)) continue;
                 $taken[$pid] = true;
                 [$prep, $tracked] = $this->prepFor($catalog[$pid]);
                 $j = $catalog[$pid]->toJson();
@@ -161,9 +176,13 @@ final class GuestMenuService
     }
 
     /** Fallback when the site layout can't be read: raw Poster categories. */
-    private function posterView(): array
+    private function posterView(bool $lunchEnabled): array
     {
         $catalog = $this->catalog();
+        if ($lunchEnabled) {
+            // Without the site's published category we cannot offer a lunch.
+            foreach (BusinessLunchCalendar::DISHES as $id) unset($catalog[$id]);
+        }
 
         $usedCats = [];
         $products = [];

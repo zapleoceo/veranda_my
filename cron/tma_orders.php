@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // Mini App (/order) background loop, every minute (cron/crontab.txt):
-//   • return dishes whose «Не готовим» stop ended to the Poster register;
+//   • reconcile the business lunch calendar and restore expired «Не готовим» stops;
 //   1. pull fresh bank transfers from SePay while QR orders wait for money;
 //   2. mark the ones whose transfer arrived as paid (bot tells guest + staff);
 //   3. refresh active orders from Poster and tell guests about new stages

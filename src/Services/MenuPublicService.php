@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Delivery\Services\BusinessLunchCalendar;
+use App\Delivery\Services\BusinessLunchMenu;
+use App\Delivery\Services\DishStopService;
 use App\Infrastructure\Config;
 use App\Infrastructure\Database;
 
@@ -11,7 +14,10 @@ class MenuPublicService
 {
     private const SUPPORTED_LANGS = ['ru', 'en', 'vi', 'ko'];
 
-    public function __construct(private readonly Database $db) {}
+    public function __construct(
+        private readonly Database $db,
+        private readonly ?DishStopService $dishStops = null,
+    ) {}
 
     public function resolveLanguage(?string $requested, ?string $cookie, string $acceptHeader): string
     {
@@ -32,6 +38,24 @@ class MenuPublicService
 
     public function getMenuData(string $lang): array
     {
+        return $this->_groupItems($this->loadItems($lang));
+    }
+
+    /** Home only advertises a lunch that is published and available right now. */
+    public function getBusinessLunch(string $lang): ?array
+    {
+        if (!BusinessLunchMenu::enabled()) return null;
+        $ids = array_values(BusinessLunchCalendar::DISHES);
+        foreach ($this->loadItems($lang, $ids) as $row) {
+            if ($row['title'] !== '' && is_numeric($row['price_raw']) && (float)$row['price_raw'] > 0) {
+                return $row;
+            }
+        }
+        return null;
+    }
+
+    private function loadItems(string $lang, array $posterIds = []): array
+    {
         $trLang = $lang === 'vi' ? 'vn' : $lang;
 
         $pmi  = $this->db->t('poster_menu_items');
@@ -41,6 +65,7 @@ class MenuPublicService
         $mcTr = $this->db->t('menu_category_tr');
         $mi   = $this->db->t('menu_items');
         $miTr = $this->db->t('menu_item_tr');
+        $idFilter = $posterIds ? ' AND p.poster_id IN (' . implode(',', array_fill(0, count($posterIds), '?')) . ')' : '';
 
         try {
             $rows = $this->db->query(
@@ -48,6 +73,7 @@ class MenuPublicService
                     w.id AS workshop_id,
                     COALESCE(NULLIF(wtr.name,''), NULLIF(wtr_ru.name,''), '') AS main_label,
                     c.id AS category_id,
+                    ctr_ru.name AS category_ru,
                     COALESCE(NULLIF(ctr.name,''), NULLIF(ctr_ru.name,''), '') AS sub_label,
                     p.poster_id, p.price_raw,
                     COALESCE(NULLIF(itr.title,''), NULLIF(itr_ru.title,''), NULLIF(p.name_raw,''), '') AS title,
@@ -66,15 +92,26 @@ class MenuPublicService
                  LEFT JOIN {$mwTr} wtr ON wtr.workshop_id=w.id AND wtr.lang=?
                  JOIN {$mcTr} ctr_ru ON ctr_ru.category_id=c.id AND ctr_ru.lang='ru' AND ctr_ru.name<>''
                  JOIN {$mwTr} wtr_ru ON wtr_ru.workshop_id=w.id AND wtr_ru.lang='ru' AND wtr_ru.name<>''
-                 WHERE mi.is_published=1
+                 WHERE mi.is_published=1{$idFilter}
                  ORDER BY w.sort_order ASC, main_label ASC, c.sort_order ASC, sub_label ASC, mi.sort_order ASC, title ASC",
-                [$trLang, $trLang, $trLang]
+                [$trLang, $trLang, $trLang, ...$posterIds]
             )->fetchAll();
         } catch (\Throwable) {
             return [];
         }
 
-        return $this->_groupItems($rows);
+        if ($rows && BusinessLunchMenu::enabled()) {
+            try {
+                $stopped = $this->dishStops?->active()['all'] ?? BusinessLunchCalendar::DISHES;
+            } catch (\Throwable) {
+                // Regular menu rows remain available when lunch availability cannot be read.
+                $stopped = BusinessLunchCalendar::DISHES;
+            }
+            $hidden = array_fill_keys($stopped, true);
+            $rows = array_values(array_filter($rows, static fn(array $row): bool =>
+                BusinessLunchMenu::visible((int)$row['poster_id'], (string)$row['category_ru'], $hidden)));
+        }
+        return $rows;
     }
 
     public function getLastSyncAt(): ?string

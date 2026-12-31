@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace App\Home;
 
 use App\Afisha\AfishaStore;
+use App\Delivery\Services\BusinessLunchMenu;
+use App\Delivery\Services\DishStopService;
 use App\Home\Content\Contacts;
 use App\Home\Content\PageContent;
 use App\Home\Content\Seo;
@@ -13,6 +15,8 @@ use App\Home\Content\WeeklyProgram;
 use App\Home\I18n\Lang;
 use App\Home\View\View;
 use App\Infrastructure\Config;
+use App\Infrastructure\Database;
+use App\Services\MenuPublicService;
 
 /**
  * Оркестрация публичной главной /home (RU/EN/VI).
@@ -47,6 +51,19 @@ final class HomeController
             'contacts' => $contacts,
             'program' => $program,
             'worlds' => $directory->worlds(),
+            'businessLunch' => $this->businessLunch($locale),
         ]);
+    }
+
+    private function businessLunch(string $locale): ?array
+    {
+        if (!BusinessLunchMenu::enabled()) return null;
+        try {
+            $db = Database::getInstance();
+            $menu = new MenuPublicService($db, new DishStopService($db, businessLunch: true));
+            return $menu->getBusinessLunch($locale);
+        } catch (\Throwable) {
+            return null;
+        }
     }
 }
