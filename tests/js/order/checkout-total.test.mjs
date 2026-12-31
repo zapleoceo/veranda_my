@@ -22,7 +22,7 @@ const MainButton = {
     hideProgress() { button.isProgressVisible = false; button.isActive = true; },
     onClick(h) { button.handler = h; }, offClick() { button.handler = null; },
 };
-const saved = { cart: [{ product_id: 301, count: 1 }, { product_id: 302, count: 1 }], checkout: { mode: 'delivery', addressId: 7, time: 'asap', pay: 'wallet', comment: '' } };
+let saved = { cart: [{ product_id: 301, count: 1 }, { product_id: 302, count: 1 }], checkout: { mode: 'delivery', addressId: 7, time: 'asap', pay: 'wallet', comment: '' } };
 window.Telegram = {
     WebView: { postEvent(name, _cb, params) { button.posts.push([name, params]); } },
     WebApp: {
@@ -31,7 +31,10 @@ window.Telegram = {
         ready() {}, expand() {}, onEvent() {}, offEvent() {}, setHeaderColor() {}, setBackgroundColor() {}, requestContact() {},
         BackButton: { show() {}, hide() {}, onClick() {}, offClick() {} },
         HapticFeedback: { impactOccurred() {}, notificationOccurred() {}, selectionChanged() {} },
-        CloudStorage: { getItem(k, cb) { cb(null, k === 'order_v1' ? JSON.stringify(saved) : ''); }, setItem(k, v, cb) { cb?.(null, true); } },
+        CloudStorage: {
+            getItem(k, cb) { cb(null, k === 'order_v1' ? JSON.stringify(saved) : ''); },
+            setItem(k, v, cb) { if (k === 'order_v1') saved = JSON.parse(v); cb?.(null, true); },
+        },
         MainButton,
     },
 };
@@ -43,6 +46,7 @@ Object.assign(globalThis, {
 
 let discount = 0;
 let quoteGate = null; // when set, /quote waits for it
+let creates = 0;
 const settings = { pickup: true, delivery: { fee_vnd: 30000, free_from_vnd: 0, cash_max_vnd: 0, min_order_vnd: 0 } };
 const res = (status, body) => ({ status, ok: status < 400, json: async () => body });
 globalThis.fetch = async (url) => {
@@ -51,6 +55,8 @@ globalThis.fetch = async (url) => {
     if (url.endsWith('/menu')) return res(200, { ok: true, categories: [{ id: 1, name: 'Кухня' }], popular: [],
         products: [{ id: 301, name: 'Креветка темпура', category_id: 1, price: 90000 }, { id: 302, name: 'Сет брускетт', category_id: 1, price: 90000 }] });
     if (url.endsWith('/quote')) { if (quoteGate) await quoteGate; return res(200, { ok: true, quote: { available: true, fee_vnd: 30000 } }); }
+    if (url.endsWith('/orders')) creates++;
+    if (url.endsWith('/orders/17/cancel')) return res(200, { ok: true, cart: [{ product_id: 301, count: 1 }] });
     return res(404, { ok: false, error: 'not_found' });
 };
 
@@ -71,6 +77,29 @@ test('the button always shows «Итого»', async () => {
     await until(() => button.handler);
     button.handler();                                      // menu → «Ваш заказ»
     await until(() => grand());
+    const { store } = await import('../../../order/assets/js/core/store.js');
+    assert.equal(store.checkout.mode, null, 'old draft could contain implicit delivery');
+    assert.equal(store.checkout.time, null, 'old draft could contain implicit ASAP');
+    assert.equal(screen().querySelectorAll('.required-choice').length, 2);
+    button.handler();
+    assert.equal(button.isVisible, false);
+    assert.equal(document.querySelector('#shDone').disabled, true);
+    assert.equal(document.querySelectorAll('#shMode [aria-pressed=true]').length, 0);
+    document.querySelector('#shMode [data-m=delivery]').click();
+    document.querySelector('#shDone').click();
+    assert.equal(screen().querySelectorAll('.required-choice').length, 1);
+    button.handler();
+    assert.equal(button.isVisible, false);
+    assert.equal(document.querySelector('#tAt').value, '');
+    assert.equal(document.querySelectorAll('input[name=t]:checked').length, 0);
+    assert.equal(document.querySelector('#tDone').disabled, true);
+    document.querySelector('input[name=t][value=asap]').click();
+    assert.equal(store.checkout.time, null, 'time is saved only on Done');
+    document.querySelector('#tDone').click();
+    assert.equal(creates, 0, 'choosing missing fields does not create an order');
+    await store.restore();
+    assert.deepEqual([store.checkout.mode, store.checkout.time], ['delivery', 'asap']);
+    assert.deepEqual([store.orderPayload().mode, store.orderPayload().time], ['delivery', 'asap']);
     await settled();
     assert.equal(grand(), '210 000 ₫', '2 × 90 000 + 30 000 delivery');
 
@@ -87,7 +116,6 @@ test('the button always shows «Итого»', async () => {
     // Delivery → pickup while a quote for the old address is still on its way.
     let release;
     quoteGate = new Promise((r) => { release = r; });
-    const { store } = await import('../../../order/assets/js/core/store.js');
     store.quote = null;                                    // forces a new quote request
     screen().querySelector('[data-act="mode"]').click();
     document.querySelector('#scrim [data-m="pickup"]').click();
@@ -101,9 +129,10 @@ test('the button always shows «Итого»', async () => {
 
     // ETA is explanatory: a time before the existing minimum stays blocked.
     const RealDate = globalThis.Date;
+    let checkoutClock = '2026-12-31T17:25:00+07:00';
     globalThis.Date = class extends RealDate {
-        constructor(...args) { super(...(args.length ? args : ['2026-12-31T17:25:00+07:00'])); }
-        static now() { return new RealDate('2026-12-31T17:25:00+07:00').getTime(); }
+        constructor(...args) { super(...(args.length ? args : [checkoutClock])); }
+        static now() { return new RealDate(checkoutClock).getTime(); }
     };
     try {
         store.session.settings.min_lead_min = 60;
@@ -122,6 +151,17 @@ test('the button always shows «Итого»', async () => {
         document.querySelector('#tDone').click();
         assert.equal(store.checkout.time, '18:25');
         assert.ok(screen().textContent.includes('18:25 ±10 мин.'));
+
+        checkoutClock = '2026-12-31T23:45:00+07:00';
+        screen().querySelector('[data-act="time"]').click();
+        const midnight = document.querySelector('#tAt');
+        midnight.value = '00:15';
+        midnight.dispatchEvent(new window.Event('input', { bubbles: true }));
+        assert.equal(document.querySelector('#tDone').disabled, true, 'tomorrow still needs enough lead time');
+        midnight.value = '00:45';
+        midnight.dispatchEvent(new window.Event('input', { bubbles: true }));
+        document.querySelector('#tDone').click();
+        assert.equal(store.checkout.time, '00:45');
     } finally { globalThis.Date = RealDate; }
 
     // Telegram gets the final state once more shortly after the last change.
@@ -129,4 +169,21 @@ test('the button always shows «Итого»', async () => {
     const last = button.posts.at(-1);
     assert.equal(last?.[0], 'web_app_setup_main_button');
     assert.equal(norm(last[1].text.split('·')[1]), '135 000 ₫');
+
+    store.replaceCart();
+    await store.restore();
+    assert.deepEqual([store.cart.length, store.checkout.mode, store.checkout.time], [0, null, null]);
+    const { cancelOrder } = await import('../../../order/assets/js/views/pay.js');
+    window.confirm = () => true;
+    store.checkout.mode = 'delivery';
+    store.checkout.time = 'asap';
+    const visited = [];
+    await cancelOrder({ disabled: false }, { go: (page) => visited.push(page), toast: assert.fail }, { id: 17 });
+    await store.restore();
+    assert.deepEqual([store.cart.length, store.checkout.mode, store.checkout.time], [1, null, null]);
+    assert.deepEqual(visited, ['menu', 'checkout']);
+
+    store.checkout.mode = 'pickup';
+    store.setSession({ ...store.session, settings: { ...store.session.settings, pickup: false } });
+    assert.equal(store.checkout.mode, null, 'pickup becoming unavailable must not select delivery');
 });

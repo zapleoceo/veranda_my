@@ -8,10 +8,10 @@
 
 'use strict';
 
-import { store } from '../core/store.js';
+import { isScheduledTime, store } from '../core/store.js';
 import { api } from '../core/api.js';
 import { esc, vnd, pct, qty as fmtQty, isMapsLink, hhmm as isoHhmm } from '../core/format.js';
-import { icon, openSheet, closeSheet, thumb } from '../core/ui.js';
+import { icon, openSheet, closeSheet, sheetIsOpen, thumb } from '../core/ui.js';
 import { t, errorText, lang } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 import { lineSum, lineLabel } from '../core/cart.js';
@@ -19,6 +19,8 @@ import { openLogin } from './login.js';
 import { mountPicker, openOnMap, inZone } from '../core/map.js';
 
 let submitting = false;
+
+const cashLabel = (mode) => t(mode === 'delivery' ? 'payCashCourier' : mode === 'pickup' ? 'payCashTill' : 'payCash');
 
 export function renderCheckout(root, ctx) {
     const c = store.checkout;
@@ -56,6 +58,7 @@ export function renderCheckout(root, ctx) {
 
     const whereHtml = c.mode === 'pickup'
         ? `<b>${esc(s.restaurant || 'Veranda')}</b><span>${esc(t('pickupHint'))}</span>`
+        : !c.mode ? `<b class="accent">${esc(t('chooseMode'))}</b>`
         : addr
             ? `<b>${esc(addr.label || (isMapsLink(addr.line) ? t('mapPinAddress') : addr.line))}</b><span>${esc([addr.label ? (isMapsLink(addr.line) ? t('mapPinAddress') : addr.line) : '', addr.details, addr.comment].filter(Boolean).join(' · ') || t('savedAddress'))}</span>`
             : newAddr
@@ -73,15 +76,16 @@ export function renderCheckout(root, ctx) {
         : `<div class="between muted"><span>${esc(t('deliveryFee'))}</span><span>${esc(t('feeByManager'))}</span></div>`;
 
     const rows = [
-        ['mode', c.mode === 'pickup' ? t('pickup') : t('delivery'), whereHtml],
+        ['mode', c.mode ? t(c.mode) : t('howToGet'), whereHtml, !c.mode],
         ['time', t('when'), c.time === 'asap'
             ? `<b>${esc(t('asap'))}</b><span>${esc(t('asapHint'))}</span>`
-            : `<b>${esc(t('atTime', { time: t('etaWindow', { time: c.time }) }))}</b><span>${esc(t(isTomorrow(c.time) ? 'tomorrow' : 'today'))}</span>`],
+            : c.time ? `<b>${esc(t('atTime', { time: t('etaWindow', { time: c.time }) }))}</b><span>${esc(t(isTomorrow(c.time) ? 'tomorrow' : 'today'))}</span>`
+                : `<b class="accent">${esc(t('chooseTime'))}</b>`, !c.time],
         ['pay', t('payment'), c.pay === 'qr'
             ? `<b>${esc(t('payQr'))}</b><span>${esc(t('payQrHint'))}</span>`
             : c.pay === 'wallet'
                 ? `<b>${esc(t('payDeposit'))}</b><span>${esc(t('payDepositHint', { sum: vnd(deposit) }))}</span>`
-                : `<b>${esc(c.mode === 'delivery' ? t('payCashCourier') : t('payCashTill'))}</b><span>${esc(t('payCashHint'))}</span>`],
+                : `<b>${esc(cashLabel(c.mode))}</b><span>${esc(t('payCashHint'))}</span>`],
         ['comment', t('wishes'), c.comment ? `<b class="normal">${esc(c.comment)}</b>` : `<span>${esc(t(c.pay === 'cash' ? 'changeHint' : 'wishesHint'))}</span>`],
     ];
 
@@ -91,7 +95,7 @@ export function renderCheckout(root, ctx) {
     root.innerHTML = `<h1 class="pad-top">${esc(t('yourOrder'))}</h1>
         ${closedBanner()}
         <div class="group">${lines}</div>
-        <div class="group">${rows.map(([k, label, v]) => `<button class="rowbtn" type="button" data-act="${k}"><span class="k">${esc(label)}</span><span class="v">${v}</span>${icon.chevR}</button>`).join('')}</div>
+        <div class="group">${rows.map(([k, label, v, required]) => `<button class="rowbtn${required ? ' required-choice' : ''}" type="button" data-act="${k}"><span class="k">${esc(label)}</span><span class="v">${v}</span>${icon.chevR}</button>`).join('')}</div>
         <div class="group totals">
             <div class="between"><span>${esc(t('dishes'))}</span><span class="num">${vnd(tot.subtotal)}</span></div>
             ${tot.discount > 0 ? `<div class="between ok"><span>${esc(t('guestDiscount', { pct: pct(store.discountPct()) }))}</span><span class="num">−${vnd(tot.discount)}</span></div>`
@@ -101,10 +105,13 @@ export function renderCheckout(root, ctx) {
         </div>
         ${belowMin ? `<p class="note bad">${esc(t('minOrder', { sum: vnd(min) }))}</p>` : ''}`;
 
-    if (submitting) tg.mainButton(t('sending'), () => {}, { active: false, progress: true });
+    if (sheetIsOpen()) tg.mainButton(null);
+    else if (submitting) tg.mainButton(t('sending'), () => {}, { active: false, progress: true });
     else if (store.intake && !store.intake.open) tg.mainButton(t('intakeClosedShort'), () => {}, { active: false });
     else if (!store.profile) tg.mainButton(t('loginContinue'), () => openLogin(ctx, { then: () => ctx.rerender() }));
+    else if (!c.mode) tg.mainButton(t('chooseMode'), () => openMode(ctx, () => ctx.rerender()));
     else if (c.mode === 'delivery' && !addr && !newAddr) tg.mainButton(t('addAddress'), () => openMode(ctx, () => ctx.rerender()));
+    else if (!c.time) tg.mainButton(t('chooseTime'), () => openTime(ctx));
     else if (belowMin) tg.mainButton(t('minOrderShort', { sum: vnd(min) }), () => {}, { active: false });
     else if (q && !q.loading && !q.available && q.reason === 'out_of_zone') tg.mainButton(t('outOfZone'), () => openMode(ctx, () => ctx.rerender()), { active: true });
     // No pay button until the new address is checked, and none for an address nobody can find.
@@ -164,18 +171,28 @@ function ensureQuote(ctx) {
 }
 
 async function submit(ctx) {
-    if (submitting) return;
+    if (submitting || sheetIsOpen()) return;
+    const c = store.checkout;
+    if (!c.mode) { openMode(ctx, () => ctx.rerender()); return; }
+    if (!c.time) { openTime(ctx); return; }
     submitting = true;
     ctx.rerender();
     try {
         const r = await api.place(store.orderPayload());
-        store.clearCart();
+        store.replaceCart();
         tg.haptic('success');
         ctx.go(r.order.stage === 'await_payment' ? 'pay' : 'track', { id: r.order.id, order: r.order }, { replace: true });
     } catch (e) {
         if (e.code === 'login_required') openLogin(ctx, { then: () => ctx.rerender() });
         else if (e.code === 'menu_changed') { await ctx.reloadMenu(); ctx.toast(t('menuChanged'), 'error'); }
         else if (e.code === 'intake_closed') { await ctx.reloadSession?.(); ctx.toast(t('intakeClosed'), 'error'); }
+        else if (['mode_invalid', 'pickup_disabled', 'time_required', 'time_invalid', 'time_too_soon'].includes(e.code)) {
+            if (e.code === 'mode_invalid' || e.code === 'pickup_disabled') c.mode = null;
+            else c.time = null;
+            store.save();
+            if (e.code === 'pickup_disabled') await ctx.reloadSession?.();
+            ctx.toast(errorText(e.code), 'error');
+        }
         else ctx.toast(errorText(e.code), 'error');
     } finally {
         submitting = false;
@@ -191,9 +208,9 @@ export function openMode(ctx, after) {
     const s = store.settings;
     const saved = store.profile?.addresses || [];
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('howToGet'))}</h2>
-        ${s.pickup ? `<div class="seg" id="shMode" role="group">
+        <div class="seg" id="shMode" role="group" aria-label="${esc(t('howToGet'))}">
             <button type="button" data-m="delivery" aria-pressed="${c.mode === 'delivery'}">${esc(t('delivery'))}</button>
-            <button type="button" data-m="pickup" aria-pressed="${c.mode === 'pickup'}">${esc(t('pickup'))}</button></div>` : ''}
+            ${s.pickup ? `<button type="button" data-m="pickup" aria-pressed="${c.mode === 'pickup'}">${esc(t('pickup'))}</button>` : ''}</div>
         <div id="shDel" ${c.mode === 'delivery' ? '' : 'hidden'}>
             ${saved.length ? `<div class="eyebrow">${esc(t('savedAddresses'))}</div>${saved.map((a) => `
                 <label class="opt"><input type="radio" name="addr" value="${a.id}" ${a.id === c.addressId ? 'checked' : ''}>
@@ -203,7 +220,8 @@ export function openMode(ctx, after) {
             <button class="btn ghost block" type="button" id="shNew">${icon.pin} ${esc(t('newAddressBtn'))}</button>
         </div>
         <p id="shPick" class="muted" ${c.mode === 'pickup' ? '' : 'hidden'}>${esc(s.restaurant || 'Veranda')}. ${esc(t('pickupInfo'))}</p>
-        <button class="btn primary block" type="button" id="shDone">${esc(t('done'))}</button>`, { onClose: after });
+        <button class="btn primary block" type="button" id="shDone" ${c.mode ? '' : 'disabled'}>${esc(t('done'))}</button>`, { onClose: after });
+    tg.mainButton(null);
 
     sheet.querySelector('#shMode')?.addEventListener('click', (e) => {
         const b = e.target.closest('[data-m]');
@@ -212,6 +230,7 @@ export function openMode(ctx, after) {
         sheet.querySelectorAll('#shMode button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
         sheet.querySelector('#shDel').hidden = c.mode !== 'delivery';
         sheet.querySelector('#shPick').hidden = c.mode !== 'pickup';
+        sheet.querySelector('#shDone').disabled = false;
         tg.haptic('select');
         store.save();
         ctx.rerender(); // the sum under the sheet and on the button follow at once
@@ -441,7 +460,6 @@ export function openNewAddress(ctx, after) {
             lng: pin.lng,
         };
         store.checkout.addressId = null;
-        store.checkout.mode = 'delivery';
         store.save();
         closeSheet();
     });
@@ -464,43 +482,53 @@ function openTime(ctx) {
     const c = store.checkout;
     const lead = Number(store.settings.min_lead_min) || 60;
     const earliest = Math.ceil((nowMinVn() + lead) / 5) * 5;
-    const picked = c.time !== 'asap' ? c.time : hhmm(Math.ceil(earliest / 15) * 15);
+    const picked = isScheduledTime(c.time) ? c.time : '';
     const sheet = openSheet(`<div class="grab"></div><h2>${esc(t('when'))}</h2>
         <label class="opt"><input type="radio" name="t" value="asap" ${c.time === 'asap' ? 'checked' : ''}>
             <span class="grow">${esc(t('asap'))}<small>${esc(t('asapLong'))}</small></span></label>
-        <label class="opt"><input type="radio" name="t" value="at" ${c.time !== 'asap' ? 'checked' : ''}>
+        <label class="opt"><input type="radio" name="t" value="at" ${picked ? 'checked' : ''}>
             <span class="grow">${esc(t('atChosenTime'))}<small>${esc(t('earliestAt', { time: hhmm(earliest) }))}</small></span>
             <input class="time-in num" type="time" id="tAt" value="${esc(picked)}" step="300" aria-label="${esc(t('atChosenTime'))}"></label>
         <p class="small muted" id="tEta"></p>
         <p class="small muted" id="tNote"></p>
         <button class="btn primary block" type="button" id="tDone">${esc(t('done'))}</button>`, { onClose: () => ctx.rerender() });
+    tg.mainButton(null);
     const at = sheet.querySelector('#tAt');
+    const scheduled = sheet.querySelector('input[name=t][value=at]');
+    const asap = sheet.querySelector('input[name=t][value=asap]');
+    const done = sheet.querySelector('#tDone');
     const note = sheet.querySelector('#tNote');
     const check = () => {
-        sheet.querySelector('#tEta').textContent = at.value ? t('etaWindow', { time: at.value }) : '';
-        const [h, m] = (at.value || '').split(':').map(Number);
-        if (Number.isNaN(h)) { note.textContent = ''; return false; }
+        const hasTime = scheduled.checked && isScheduledTime(at.value);
+        sheet.querySelector('#tEta').textContent = hasTime ? t('etaWindow', { time: at.value }) : '';
+        note.textContent = scheduled.checked && !hasTime ? t('chooseClockTime') : '';
+        note.classList.remove('bad');
+        if (!hasTime) { done.disabled = !asap.checked; return asap.checked; }
+        const [h, m] = at.value.split(':').map(Number);
         const v = h * 60 + m;
         // Earlier than now today = tomorrow; between now and the lead = too soon.
         const now = nowMinVn();
         const tomorrow = v <= now;
-        const soon = !tomorrow && v < earliest;
-        note.textContent = soon ? t('timeTooSoon', { time: hhmm(earliest) }) : tomorrow ? t('timeTomorrow', { time: at.value }) : '';
+        const next = Math.ceil((now + lead) / 5) * 5;
+        const soon = (tomorrow ? v + 1440 : v) < next;
+        note.textContent = soon ? t('timeTooSoon', { time: hhmm(next) }) : tomorrow ? t('timeTomorrow', { time: at.value }) : '';
         note.classList.toggle('bad', soon);
+        done.disabled = soon;
         return !soon;
     };
     sheet.addEventListener('change', (e) => {
-        if (e.target.name === 't' && e.target.value === 'asap') c.time = 'asap';
-        if (e.target.name === 't' && e.target.value === 'at') { at.focus(); at.showPicker?.(); }
+        if (e.target.name !== 't') return;
+        if (e.target === scheduled) {
+            at.focus();
+            try { at.showPicker?.(); } catch (_) { /* the field still accepts input */ }
+        }
+        check();
     });
-    at.addEventListener('focus', () => { sheet.querySelector('input[name=t][value=at]').checked = true; });
-    at.addEventListener('input', check);
+    at.addEventListener('input', () => { scheduled.checked = true; check(); });
     check();
-    sheet.querySelector('#tDone').addEventListener('click', () => {
-        if (sheet.querySelector('input[name=t][value=at]').checked) {
-            if (!check()) { tg.haptic('warning'); return; }
-            c.time = at.value;
-        } else c.time = 'asap';
+    done.addEventListener('click', () => {
+        if (!check()) return;
+        c.time = scheduled.checked ? at.value : 'asap';
         store.save();
         closeSheet();
     });
@@ -516,7 +544,7 @@ function openPay(ctx) {
     if (s.cash) {
         const fits = cashFits(payable);
         const lim = s.delivery?.cash_max_vnd || 0;
-        opts.push(['cash', c.mode === 'delivery' ? t('payCashCourier') : t('payCashTill'), fits ? t('payCashHint') : t('cashOnlyUpTo', { sum: vnd(lim) }), !fits]);
+        opts.push(['cash', cashLabel(c.mode), fits ? t('payCashHint') : t('cashOnlyUpTo', { sum: vnd(lim) }), !fits]);
     }
     const deposit = Number(store.profile?.deposit_vnd) || 0;
     if (s.deposit && deposit > 0) {

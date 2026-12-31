@@ -163,7 +163,9 @@ final class OrderApiController
     {
         return Api::run($response, function () use ($request) {
             $now = Api::now();
-            $order = $this->placement->place(Api::user($request), PlaceOrderRequest::fromInput(Api::body($request)), $now);
+            $order = $this->placement->place(
+                Api::user($request), PlaceOrderRequest::fromInput(Api::body($request), requireExplicitTime: true), $now
+            );
             [$stage, $progress, $load] = $this->tracking->evaluate($order, $now);
             return ['order' => $this->tracking->describe($order, $stage, $progress, $now, $load)];
         });
@@ -199,7 +201,7 @@ final class OrderApiController
     /**
      * POST /order/api/orders/{id}/cancel — the guest drops a QR order they
      * haven't paid (to change the cart or pay another way). Nothing reached
-     * Poster yet; the cart comes back so checkout opens as it was.
+     * Poster yet. The client can start a new checkout with the returned items.
      */
     public function cancel(Request $request, ResponseInterface $response, array $args): ResponseInterface
     {

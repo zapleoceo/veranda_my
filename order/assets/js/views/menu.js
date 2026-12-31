@@ -75,11 +75,11 @@ export function renderMenu(root, ctx) {
     const s = store.settings;
     const c = store.checkout;
     const addr = (store.profile?.addresses || []).find((a) => a.id === c.addressId);
-    const modeSub = c.mode === 'pickup'
+    const modeSub = !c.mode ? t('chooseMode') : c.mode === 'pickup'
         ? (s.restaurant || 'Veranda')
         : (addr ? addr.line : c.newAddress ? c.newAddress.address : t('addAddress'));
 
-    const stops = new Set(((c.mode === 'pickup' ? store.menu.stop_ids : store.menu.delivery_stop_ids) || []).map(Number));
+    const stops = new Set(((c.mode === 'delivery' ? store.menu.delivery_stop_ids : store.menu.stop_ids) || []).map(Number));
     const products = (store.menu.products || []).filter(p => !stops.has(Number(p.id)));
     // Categories as the site menu has them; sections (Кухня, Бар) when given.
     const cats = (store.menu.categories || []).filter((cat) => products.some((p) => Number(p.category_id) === Number(cat.id)));
@@ -111,7 +111,7 @@ export function renderMenu(root, ctx) {
             ${canManageStops() ? `<button class="staff-link" type="button" data-go="stops">Стоп-лист${(store.menu.delivery_stop_ids || []).length ? ` <span class="num">${(store.menu.delivery_stop_ids || []).length}</span>` : ''}</button>` : ''}
             <div class="top-row">
                 <button class="mode-pill" type="button" data-act="mode">
-                    <span class="t"><b>${esc(c.mode === 'pickup' ? t('pickup') : t('delivery'))}</b><span>${esc(modeSub)}</span></span>${icon.chevD}
+                    <span class="t"><b>${esc(c.mode ? t(c.mode) : t('howToGet'))}</b><span>${esc(modeSub)}</span></span>${icon.chevD}
                 </button>
                 ${store.discountPct() > 0 ? `<button class="disc-chip num" type="button" data-act="disc">−${pct(store.discountPct())}</button>` : ''}
                 <button class="icon-btn" type="button" data-act="search" aria-label="${esc(t('search'))}">${icon.search}</button>
