@@ -30,6 +30,8 @@ $workshopId = (int)$match[1];
 $ids = array_values(BusinessLunchCalendar::DISHES);
 $placeholders = implode(',', array_fill(0, count($ids), '?'));
 $label = BusinessLunchMenu::LABELS['ru'];
+$posterStation = 2;
+$posterCategory = 52;
 $customBase = 900000; // Local site categories use IDs above this boundary.
 $mw = $db->t('menu_workshops');
 $mwTr = $db->t('menu_workshop_tr');
@@ -40,7 +42,8 @@ $mi = $db->t('menu_items');
 
 try {
     $plan = $db->transaction(function () use (
-        $db, $apply, $workshopId, $ids, $placeholders, $label, $customBase, $mw, $mwTr, $mc, $mcTr, $pmi, $mi,
+        $db, $apply, $workshopId, $ids, $placeholders, $label, $posterStation, $posterCategory,
+        $customBase, $mw, $mwTr, $mc, $mcTr, $pmi, $mi,
     ): array {
         $lock = $apply ? ' FOR UPDATE' : '';
         $section = $db->query(
@@ -51,11 +54,13 @@ try {
         if (!$section) throw new RuntimeException('The selected workshop is not visible on the site.');
 
         $products = $db->query(
-            "SELECT id, poster_id FROM {$pmi} WHERE poster_id IN ({$placeholders}) ORDER BY poster_id" . $lock,
-            $ids,
+            "SELECT id, poster_id FROM {$pmi} WHERE poster_id IN ({$placeholders})
+                AND station_id = ? AND (main_category_id = ? OR sub_category_id = ?)
+                ORDER BY poster_id" . $lock,
+            [...$ids, $posterStation, $posterCategory, $posterCategory],
         )->fetchAll();
         if (count($products) !== count($ids)) {
-            throw new RuntimeException('All calendar dishes must already exist in the local Poster mirror.');
+            throw new RuntimeException('All five dishes must exist in the local mirror and belong to the approved Poster station and category.');
         }
 
         $categories = $db->query(
@@ -112,6 +117,8 @@ try {
             'category_id' => $categoryId,
             'names' => BusinessLunchMenu::LABELS,
             'poster_ids' => $ids,
+            'poster_station_id' => $posterStation,
+            'poster_category_id' => $posterCategory,
         ];
     });
     echo json_encode($plan, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . PHP_EOL;
