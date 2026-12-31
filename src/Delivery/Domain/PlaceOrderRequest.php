@@ -33,7 +33,7 @@ final class PlaceOrderRequest
     ) {}
 
     /** @throws \InvalidArgumentException with an error code */
-    public static function fromInput(array $b): self
+    public static function fromInput(array $b, bool $requireExplicitTime = false): self
     {
         $lines = [];
         foreach ((array)($b['items'] ?? []) as $row) {
@@ -51,7 +51,7 @@ final class PlaceOrderRequest
         if (!$lines) throw new \InvalidArgumentException('cart_empty');
         if (count($lines) > self::MAX_LINES) throw new \InvalidArgumentException('cart_too_large');
 
-        $mode = (string)($b['mode'] ?? '');
+        $mode = $b['mode'] ?? null;
         if (!in_array($mode, [GuestOrder::MODE_DELIVERY, GuestOrder::MODE_PICKUP], true)) {
             throw new \InvalidArgumentException('mode_invalid');
         }
@@ -81,7 +81,10 @@ final class PlaceOrderRequest
             }
         }
 
-        $time = trim((string)($b['time'] ?? ''));
+        $time = $b['time'] ?? '';
+        if (!is_string($time)) throw new \InvalidArgumentException('time_invalid');
+        $time = trim($time);
+        if ($requireExplicitTime && $time === '') throw new \InvalidArgumentException('time_required');
         if ($time === '' || $time === 'asap') {
             $time = null;
         } elseif (!preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time)) {

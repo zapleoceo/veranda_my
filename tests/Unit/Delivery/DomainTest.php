@@ -120,6 +120,33 @@ final class DomainTest extends TestCase
         ];
     }
 
+    #[DataProvider('explicitCheckoutRequestProvider')]
+    public function test_guest_checkout_requires_an_explicit_valid_choice(array $changes, string $code): void
+    {
+        $this->expectExceptionMessage($code);
+        PlaceOrderRequest::fromInput($this->req($changes), requireExplicitTime: true);
+    }
+
+    public static function explicitCheckoutRequestProvider(): array
+    {
+        return [
+            'no time' => [[], 'time_required'],
+            'null time' => [['time' => null], 'time_required'],
+            'blank time' => [['time' => ' '], 'time_required'],
+            'invalid time type' => [['time' => ['asap']], 'time_invalid'],
+            'invalid time value' => [['time' => '25:00'], 'time_invalid'],
+            'no mode' => [['mode' => null, 'time' => 'asap'], 'mode_invalid'],
+            'invalid mode type' => [['mode' => ['delivery'], 'time' => 'asap'], 'mode_invalid'],
+        ];
+    }
+
+    public function test_explicit_asap_and_scheduled_time_and_legacy_integration(): void
+    {
+        $this->assertNull(PlaceOrderRequest::fromInput($this->req(['time' => 'asap']), requireExplicitTime: true)->time);
+        $this->assertSame('18:25', PlaceOrderRequest::fromInput($this->req(['time' => '18:25']), requireExplicitTime: true)->time);
+        $this->assertNull(PlaceOrderRequest::fromInput($this->req())->time);
+    }
+
     public function test_request_parses_new_address_and_trims_comment(): void
     {
         $r = PlaceOrderRequest::fromInput($this->req(['address_id' => 0, 'address' => ['address' => 'Le Thanh Ton 9', 'apartment' => '512'], 'comment' => str_repeat('я', 500)]));

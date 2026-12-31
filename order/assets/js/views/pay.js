@@ -82,14 +82,14 @@ export function renderPay(root, ctx, params) {
 
 /**
  * «Change the order or payment»: an unpaid QR order is dropped (nothing is
- * in Poster yet) and its cart comes back, so checkout opens as it was.
+ * in Poster yet) and its items come back in a new checkout draft.
  */
 export async function cancelOrder(btn, ctx, order) {
     if (!(await tg.confirm(t('changeOrderAsk')))) return;
     btn.disabled = true;
     try {
         const r = await api.cancelOrder(order.id);
-        if (Array.isArray(r.cart) && r.cart.length) { store.cart = r.cart; store.save(); }
+        store.replaceCart(Array.isArray(r.cart) ? r.cart : store.cart);
         tg.haptic('success');
         ctx.go('menu');
         ctx.go('checkout');

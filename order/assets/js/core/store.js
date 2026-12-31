@@ -10,12 +10,15 @@ import { dishName } from './format.js';
 import { lang } from './i18n.js';
 
 const SAVE_KEY = 'order_v1';
+const CHOICE_VERSION = 1;
+
+export const isScheduledTime = (time) => typeof time === 'string' && time.length === 5 && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
 
 const defaultCheckout = () => ({
-    mode: 'delivery',      // delivery | pickup
+    mode: null,            // delivery | pickup after an explicit choice
     addressId: null,       // saved Poster address id
     newAddress: null,      // {address, apartment, note}
-    time: 'asap',          // asap | "HH:MM"
+    time: null,            // asap | "HH:MM" after an explicit choice
     pay: 'qr',             // qr | cash
     comment: '',
 });
@@ -40,18 +43,28 @@ export const store = {
             const raw = await tg.get(SAVE_KEY);
             const data = raw ? JSON.parse(raw) : null;
             if (data && Array.isArray(data.cart)) this.cart = data.cart.slice(0, 40);
-            if (data && data.checkout) this.checkout = { ...defaultCheckout(), ...data.checkout };
+            if (data?.checkout) {
+                const saved = data.checkout;
+                // Legacy checkout choices could carry over after an order even when the next cart has items.
+                const confirmed = data.choiceVersion === CHOICE_VERSION;
+                this.checkout = {
+                    ...defaultCheckout(), ...saved,
+                    mode: confirmed && ['delivery', 'pickup'].includes(saved.mode) ? saved.mode : null,
+                    time: confirmed && (saved.time === 'asap' || isScheduledTime(saved.time)) ? saved.time : null,
+                };
+            }
         } catch (_) { /* corrupted save: start clean */ }
     },
 
     save() {
-        tg.set(SAVE_KEY, JSON.stringify({ cart: this.cart, checkout: this.checkout }));
+        tg.set(SAVE_KEY, JSON.stringify({ choiceVersion: CHOICE_VERSION, cart: this.cart, checkout: this.checkout }));
     },
 
     setSession(data) {
         this.session = data;
         const s = this.settings;
-        if (this.checkout.mode === 'pickup' && !s.pickup) this.checkout.mode = 'delivery';
+        const pickupUnavailable = this.checkout.mode === 'pickup' && !s.pickup;
+        if (pickupUnavailable) this.checkout.mode = null;
         if (this.checkout.pay === 'cash' && !s.cash) this.checkout.pay = 'qr';
         if (this.checkout.pay === 'qr' && !s.qr && s.cash) this.checkout.pay = 'cash';
         // Deposit only for a card that has one (another account, or spent to zero).
@@ -62,6 +75,7 @@ export const store = {
         if (!this.checkout.addressId && !this.checkout.newAddress && ids.size) {
             this.checkout.addressId = this.profile.addresses[0].id;
         }
+        if (pickupUnavailable) this.save();
     },
 
     setMenu(data) {
@@ -70,7 +84,10 @@ export const store = {
         this.menu = { ...data, byId };
         const before = this.cart.length;
         this.cart = cart.pruneMissing(this.cart, byId);
-        if (this.cart.length !== before) this.save();
+        if (this.cart.length !== before) {
+            if (!this.cart.length) this.resetDraftChoices();
+            this.save();
+        }
         return before - this.cart.length;
     },
 
@@ -86,6 +103,7 @@ export const store = {
 
     change(index, delta) {
         this.cart = cart.changeCount(this.cart, index, delta);
+        if (!this.cart.length) this.resetDraftChoices();
         this.save();
     },
 
@@ -95,9 +113,16 @@ export const store = {
             .reduce((a, l) => a + (Number(l.count) || 0), 0);
     },
 
-    clearCart() {
-        this.cart = [];
+    resetDraftChoices() {
+        this.checkout.mode = null;
+        this.checkout.time = null;
         this.checkout.comment = '';
+        this.quote = null;
+    },
+
+    replaceCart(lines = []) {
+        this.cart = lines;
+        this.resetDraftChoices();
         this.save();
     },
 
@@ -114,7 +139,7 @@ export const store = {
             })),
             mode: c.mode,
             pay: c.pay,
-            time: c.time || 'asap',
+            time: c.time,
             comment: (c.comment || '').trim(),
         };
         if (c.mode === 'delivery') {
