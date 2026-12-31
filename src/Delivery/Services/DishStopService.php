@@ -30,6 +30,8 @@ final class DishStopService
     private const POS_CONFIRMED = 0;
     private const POS_PENDING = 1;
     private const POS_UNVERIFIED = 2;
+    private const BUSINESS_LUNCH = 'business_lunch';
+    private const LUNCH_READBACK_INTERVAL = 300;
 
     public function __construct(
         private readonly Database $db,
@@ -37,6 +39,7 @@ final class DishStopService
         /** Called after a stop is placed or taken off (redraws the kitchen board). */
         private readonly ?\Closure $onChange = null,
         private readonly ?\Closure $clock = null,
+        private readonly bool $businessLunch = false,
     ) {}
 
     private function now(): int
@@ -119,13 +122,24 @@ final class DishStopService
      * Dishes off right now.
      * @return array{delivery:int[], all:int[]} delivery — off the courier menu (both modes); all — not cooked at all
      */
-    public function active(): array
+    public function active(?int $timestamp = null, ?int $serviceAt = null): array
     {
-        $rows = $this->read('DISTINCT dish_id, mode', 'WHERE until_ts>?', [$this->now()]);
+        $now = $timestamp ?? $this->now();
+        $rows = $this->read('DISTINCT dish_id, mode', 'WHERE until_ts>?', [$now]);
         $delivery = $all = [];
         foreach ($rows as $r) {
             $delivery[(int)$r['dish_id']] = true;
             if (($r['mode'] ?? 'courier') === 'not_cooking') $all[(int)$r['dish_id']] = true;
+        }
+        if ($this->businessLunch) {
+            $wrongDay = $serviceAt !== null && !BusinessLunchCalendar::sameDay($now, $serviceAt);
+            foreach ($wrongDay ? BusinessLunchCalendar::DISHES : BusinessLunchCalendar::unavailableAt($now) as $id) {
+                $delivery[$id] = $all[$id] = true;
+            }
+            $today = BusinessLunchCalendar::dishAt($now);
+            if ($today !== null && $this->read('id', "WHERE dish_id=? AND mode='not_cooking' AND restored_ts IS NULL LIMIT 1", [$today])) {
+                $delivery[$today] = $all[$today] = true;
+            }
         }
         return ['delivery' => array_keys($delivery), 'all' => array_keys($all)];
     }
@@ -198,26 +212,35 @@ final class DishStopService
                     && $this->finishPendingHide((int)$existing['id'], $id);
             }
             $until = $date === null ? $now + $minutes * 60 : self::dateDeadline($date, $now);
+            $sharedHide = null;
             if ($mode === 'not_cooking') {
                 if ($this->pos === null) throw new \InvalidArgumentException('Касса Poster не подключена.');
-                if ($this->hasKitchenStop($id, $now)) {
+                if ($this->hasKitchenStop($id, $now, manualOnly: true)) {
                     throw new \InvalidArgumentException('Это блюдо уже на стопе «Не готовим». Измените срок активного стопа.');
                 }
                 $state = $this->pos->state($id);
                 if (!$state['dish']) throw new \InvalidArgumentException('«Не готовим» работает только для тех. карт. Эту позицию остановите в Poster вручную.');
-                if (!$state['visible']) throw new \InvalidArgumentException('Блюдо уже скрыто в кассе Poster.');
+                if (!$state['visible']) {
+                    $lunch = in_array($id, BusinessLunchCalendar::DISHES, true) ? $this->lunchHold($id) : null;
+                    if ($lunch === null) throw new \InvalidArgumentException('Блюдо уже скрыто в кассе Poster.');
+                    $sharedHide = (int)$lunch['pos_state'] === self::POS_CONFIRMED && empty($state['globally_hidden'])
+                        ? self::POS_CONFIRMED : self::POS_UNVERIFIED;
+                }
                 if ($until <= $this->now()) throw new \InvalidArgumentException('Срок уже прошёл. Выберите будущую дату.');
             }
 
             $courierKey = $alsoCourier ? substr(hash('sha256', 'courier:' . $requestId), 0, 32) : null;
-            $added = $this->db->transaction(function () use ($requestId, $id, $name, $actor, $reason, $now, $until, $mode, $courierKey): bool {
+            $added = $this->db->transaction(function () use ($requestId, $id, $name, $actor, $reason, $now, $until, $mode, $courierKey, $sharedHide): bool {
                 if (!$this->insert($requestId, $id, $name, $actor, $reason, $now, $until, $mode)) return false;
                 if ($courierKey !== null && !$this->insert($courierKey, $id, $name, $actor, $reason, $now, $until, 'courier')) {
                     throw new \RuntimeException('Не удалось сохранить стоп доставки.');
                 }
+                if ($sharedHide !== null) {
+                    $this->db->query("UPDATE {$this->table()} SET pos_state=? WHERE request_id=?", [$sharedHide, $requestId]);
+                }
                 return true;
             });
-            if (!$added || $mode !== 'not_cooking') return $added;
+            if (!$added || $mode !== 'not_cooking' || $sharedHide !== null) return $added;
 
             try {
                 $this->pos->setVisible($id, false);
@@ -251,8 +274,9 @@ final class DishStopService
         if ($hold === null) throw new \InvalidArgumentException('Стоп уже закончился. Обновите страницу.');
         $changed = $this->withDishLock((int)$hold['dish_id'], 5, function () use ($holdId, $date, $revision): bool {
             $now = $this->now();
-            $hold = $this->read('until_ts, revision, mode, pos_state', 'WHERE id=? AND until_ts>?', [$holdId, $now])[0] ?? null;
+            $hold = $this->read('until_ts, revision, mode, pos_state, origin', 'WHERE id=? AND until_ts>?', [$holdId, $now])[0] ?? null;
             if ($hold === null) throw new \InvalidArgumentException('Стоп уже закончился. Обновите страницу.');
+            if (($hold['origin'] ?? null) === self::BUSINESS_LUNCH) throw new \InvalidArgumentException('Этот стоп задаёт расписание бизнес-ланчей.');
             $until = self::dateDeadline($date, $now);
             if ((int)$hold['until_ts'] === $until) return false;
             if ((int)$hold['revision'] !== $revision) throw new \InvalidArgumentException('Срок уже изменился. Обновите страницу.');
@@ -278,17 +302,19 @@ final class DishStopService
         }
     }
 
-    private function hasKitchenStop(int $dishId, int $now): bool
+    private function hasKitchenStop(int $dishId, int $now, bool $manualOnly = false): bool
     {
-        return $this->read('id', "WHERE dish_id=? AND mode='not_cooking' AND until_ts>? LIMIT 1", [$dishId, $now]) !== [];
+        $origin = $manualOnly ? ' AND origin IS NULL' : '';
+        return $this->read('id', "WHERE dish_id=? AND mode='not_cooking' AND until_ts>?{$origin} LIMIT 1", [$dishId, $now]) !== [];
     }
 
     /** «Снять стоп»: ends an active stop now; a not_cooking dish is shown on the register right away. */
     public function end(int $holdId, string $actor): void
     {
         $this->ensureSchema();
-        $hold = $this->read('dish_id, mode', 'WHERE id=?', [$holdId])[0] ?? null;
+        $hold = $this->read('dish_id, mode, origin', 'WHERE id=?', [$holdId])[0] ?? null;
         if ($hold === null) throw new \InvalidArgumentException('Стоп уже закончился. Обновите страницу.');
+        if (($hold['origin'] ?? null) === self::BUSINESS_LUNCH) throw new \InvalidArgumentException('Этот стоп задаёт расписание бизнес-ланчей.');
         $dishId = (int)$hold['dish_id'];
         $this->withDishLock($dishId, 5, function () use ($holdId, $actor, $hold, $dishId): void {
             $now = $this->now();
@@ -309,6 +335,16 @@ final class DishStopService
         if ($this->pos === null) return $out;
         $this->ensureSchema();
         $now = $this->now();
+        $calendarChanged = false;
+        if ($this->businessLunch) {
+            foreach (BusinessLunchCalendar::unavailableAt($now) as $dishId) {
+                try {
+                    if ($this->withDishLock($dishId, 0, fn() => $this->reconcileLunch($dishId))) $calendarChanged = true;
+                } catch (\Throwable) {
+                    $out['failed']++;
+                }
+            }
+        }
         $where = "WHERE mode='not_cooking' AND restored_ts IS NULL AND until_ts<=?";
         // Legacy rows the old service already abandoned need an operator, not a new show.
         $due = array_merge(
@@ -331,8 +367,57 @@ final class DishStopService
                 $out['failed']++;
             }
         }
-        if ($out['restored'] || $recovered) $this->changed();
+        if ($out['restored'] || $recovered || $calendarChanged) $this->changed();
         return $out;
+    }
+
+    private function lunchHold(int $dishId): ?array
+    {
+        return $this->read('id, until_ts, pos_state, pos_checked_ts',
+            'WHERE dish_id=? AND origin=? AND restored_ts IS NULL ORDER BY id DESC LIMIT 1',
+            [$dishId, self::BUSINESS_LUNCH])[0] ?? null;
+    }
+
+    /** Same per-dish lock serializes changes made by the calendar and staff. */
+    private function reconcileLunch(int $dishId): bool
+    {
+        $now = $this->now();
+        if (BusinessLunchCalendar::dishAt($now) === $dishId) return false;
+        $until = BusinessLunchCalendar::nextStart($dishId, $now);
+        $hold = $this->lunchHold($dishId);
+        $changed = $hold === null || (int)$hold['until_ts'] !== $until;
+        if ($hold === null) {
+            $key = substr(hash('sha256', "business-lunch:{$dishId}:{$until}"), 0, 32);
+            $this->db->query("INSERT INTO {$this->table()}
+                (request_id,dish_id,dish_name,actor,reason,started_ts,until_ts,mode,pos_state,origin)
+                VALUES (?,?,?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE request_id=request_id",
+                [$key, $dishId, "Бизнес-ланч #{$dishId}", 'Расписание', 'Ланч доступен в другой день недели',
+                    $now, $until, 'not_cooking', self::POS_PENDING, self::BUSINESS_LUNCH]);
+            $hold = $this->lunchHold($dishId);
+            if ($hold === null) return false;
+        } elseif ($changed) {
+            // If cron was down on the scheduled day, keep the existing hide and its proof.
+            $this->db->query("UPDATE {$this->table()} SET until_ts=? WHERE id=?", [$until, (int)$hold['id']]);
+        }
+        if (!$changed && (int)$hold['pos_checked_ts'] > $now - self::LUNCH_READBACK_INTERVAL) return false;
+        $id = (int)$hold['id'];
+        try {
+            $state = $this->pos->state($dishId);
+            if (!$state['dish']) throw new \RuntimeException('Позиция не подтверждена как тех. карта Poster.');
+            $owned = (int)$hold['pos_state'] === self::POS_CONFIRMED;
+            if ($state['visible']) {
+                if (BusinessLunchCalendar::dishAt($this->now()) === $dishId) return $changed;
+                $this->db->query("UPDATE {$this->table()} SET pos_state=? WHERE id=?", [self::POS_PENDING, $id]);
+                $this->pos->setVisible($dishId, false);
+                $owned = $changed = true;
+            }
+            $this->db->query("UPDATE {$this->table()} SET pos_state=?, pos_checked_ts=?, restore_error=NULL WHERE id=?",
+                [$owned ? self::POS_CONFIRMED : self::POS_UNVERIFIED, $now, $id]);
+        } catch (\Throwable $e) {
+            $this->db->query("UPDATE {$this->table()} SET restore_error=? WHERE id=?", [mb_substr($e->getMessage(), 0, 250), $id]);
+            throw $e;
+        }
+        return $changed;
     }
 
     private function finishPendingHide(int $id, int $dishId): bool
@@ -357,10 +442,21 @@ final class DishStopService
 
     private function restore(int $id, int $dishId, int $now): ?string
     {
-        $hold = $this->read('pos_state, ended_by', 'WHERE id=? AND restored_ts IS NULL AND until_ts<=?', [$id, $now])[0] ?? null;
+        $hold = $this->read('pos_state, ended_by, origin', 'WHERE id=? AND restored_ts IS NULL AND until_ts<=?', [$id, $now])[0] ?? null;
         if ($hold === null) return null;
         $restoreError = null;
-        if (!$this->hasKitchenStop($dishId, $now)) {
+        $otherStop = $this->hasKitchenStop($dishId, $now);
+        $calendarDish = in_array($dishId, BusinessLunchCalendar::DISHES, true)
+            && ($this->businessLunch || ($hold['origin'] ?? null) === self::BUSINESS_LUNCH);
+        if ($calendarDish && !$otherStop && $this->businessLunch && BusinessLunchCalendar::dishAt($now) !== $dishId) return null;
+        $owned = ($hold['pos_state'] ?? null) !== null && (int)$hold['pos_state'] === self::POS_CONFIRMED
+            && $hold['ended_by'] !== self::POS_ERROR_ACTOR;
+        if ($otherStop && $calendarDish && $owned) {
+            // Last active hold inherits confirmed ownership, never a hide already present before our write.
+            $this->db->query("UPDATE {$this->table()} SET pos_state=? WHERE dish_id=? AND mode='not_cooking' AND until_ts>? AND pos_state=?",
+                [self::POS_CONFIRMED, $dishId, $now, self::POS_UNVERIFIED]);
+        }
+        if (!$otherStop) {
             try {
                 $state = $this->pos->state($dishId);
                 if ($state['dish'] && !$state['visible'] && empty($state['globally_hidden'])) {
@@ -369,11 +465,17 @@ final class DishStopService
                     } else {
                         $this->pos->setVisible($dishId, true);
                     }
+                } elseif ($calendarDish && !$state['visible']) {
+                    $restoreError = 'Независимый стоп в Poster ещё действует.';
                 }
             } catch (\Throwable $e) {
                 $this->db->query("UPDATE {$this->table()} SET restore_error=? WHERE id=?", [mb_substr($e->getMessage(), 0, 250), $id]);
                 return 'failed';
             }
+        }
+        if ($calendarDish && $restoreError !== null) {
+            $this->db->query("UPDATE {$this->table()} SET restore_error=? WHERE id=?", [$restoreError, $id]);
+            return 'failed';
         }
         $this->db->query("UPDATE {$this->table()} SET restored_ts=?, restore_error=? WHERE id=? AND restored_ts IS NULL", [$now, $restoreError, $id]);
         return 'restored';
@@ -397,6 +499,8 @@ final class DishStopService
                 ADD COLUMN IF NOT EXISTS restored_ts BIGINT NULL,
                 ADD COLUMN IF NOT EXISTS restore_error VARCHAR(255) NULL,
                 ADD COLUMN IF NOT EXISTS pos_state TINYINT NULL,
+                ADD COLUMN IF NOT EXISTS origin VARCHAR(24) NULL,
+                ADD COLUMN IF NOT EXISTS pos_checked_ts BIGINT NULL,
                 ADD COLUMN IF NOT EXISTS revision BIGINT UNSIGNED NOT NULL DEFAULT 0,
                 ADD INDEX IF NOT EXISTS kitchen_restore(mode, restored_ts, until_ts)");
         });

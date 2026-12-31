@@ -777,6 +777,7 @@ return [
                 \App\Services\TelegramAlertService::stoplistKeyboard($c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botUsername()),
             ))->refresh();
         },
+        businessLunch: Config::bool('BUSINESS_LUNCH_SCHEDULE'),
     ),
     \App\Delivery\Http\DishStopController::class => fn($c) => new \App\Delivery\Http\DishStopController(
         $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)),
