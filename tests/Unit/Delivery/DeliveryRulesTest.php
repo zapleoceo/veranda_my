@@ -25,7 +25,9 @@ final class DeliveryRulesTest extends TestCase
     public function test_fee_free_threshold_and_cash_limit(): void
     {
         $r = new DeliveryRules();
-        $this->assertSame(20000, $r->feeFor(199999));
+        $this->assertSame(25000, $r->feeFor(199999));
+        $this->assertSame(25000, $r->frontend()['fee_vnd']);
+        $this->assertSame(25000, $r->quote(new GeoPoint(12.297279, 109.213613))->feeVnd);
         $this->assertSame(0, $r->feeFor(200000), 'free from 200 000');
         $this->assertTrue($r->cashAllowedFor(499999));
         $this->assertFalse($r->cashAllowedFor(500000), 'from 500 000: prepaid in full');
