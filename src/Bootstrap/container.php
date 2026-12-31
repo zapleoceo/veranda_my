@@ -598,7 +598,7 @@ return [
         try {
             return $c->get(\App\Delivery\Services\GuestMenuService::class)->filterCheckoutLunch($catalog, true);
         } catch (\Throwable) {
-            return \App\Delivery\Services\BusinessLunchMenu::filterCheckout($catalog, [], null);
+            return \App\Delivery\Services\BusinessLunchMenu::filterCheckout(\App\Delivery\Services\BusinessLunchMenu::filterBreakfast($catalog), [], null);
         }
     },
     \App\Order\Http\Actions\MenuAction::PUBLIC_DELIVERY => fn($c) => new \App\Order\Http\Actions\MenuAction(

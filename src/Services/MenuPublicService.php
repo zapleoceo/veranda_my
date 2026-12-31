@@ -75,7 +75,7 @@ class MenuPublicService
                     c.id AS category_id,
                     ctr_ru.name AS category_ru,
                     COALESCE(NULLIF(ctr.name,''), NULLIF(ctr_ru.name,''), '') AS sub_label,
-                    p.poster_id, p.price_raw,
+                    p.poster_id, p.sub_category_id, p.price_raw,
                     COALESCE(NULLIF(itr.title,''), NULLIF(itr_ru.title,''), NULLIF(p.name_raw,''), '') AS title,
                     COALESCE(NULLIF(itr.description,''), NULLIF(itr_ru.description,''), '') AS description,
                     COALESCE(NULLIF(mi.image_url,''), '') AS image_url,
@@ -106,6 +106,10 @@ class MenuPublicService
             } catch (\Throwable) {
                 // Regular menu rows remain available when lunch availability cannot be read.
                 $stopped = BusinessLunchCalendar::DISHES;
+            }
+            if (!BusinessLunchCalendar::serving(time())) {
+                $rows = array_filter($rows, static fn(array $row) =>
+                    (int)($row['sub_category_id'] ?? 0) !== BusinessLunchMenu::BREAKFAST_CATEGORY);
             }
             $hidden = array_fill_keys($stopped, true);
             $rows = array_values(array_filter($rows, static fn(array $row): bool =>
