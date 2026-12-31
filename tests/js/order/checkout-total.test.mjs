@@ -75,9 +75,21 @@ test('the button always shows «Итого»', async () => {
     document.body.innerHTML = '<div id="screen"></div><nav id="tabs"></nav><div id="scrim" hidden></div><div id="toast" hidden></div><button id="mainBtn" hidden></button>';
     await import('../../../order/assets/js/app.js?checkout-total');
     await until(() => button.handler);
+    const { store } = await import('../../../order/assets/js/core/store.js');
+    const oldDraft = saved;
+    screen().querySelector('.mode-pill').click();
+    assert.equal(button.isVisible, false);
+    document.querySelector('#shMode [data-m=pickup]').click();
+    assert.equal(screen().querySelector('.mode-pill b').textContent, 'Самовывоз');
+    assert.equal(button.isVisible, false, 'changing mode rerenders the menu under its open sheet');
+    assert.equal(button.handler, null);
+    document.querySelector('#shDone').click();
+    assert.equal(button.isVisible, true);
+
+    saved = oldDraft;
+    await store.restore();
     button.handler();                                      // menu → «Ваш заказ»
     await until(() => grand());
-    const { store } = await import('../../../order/assets/js/core/store.js');
     assert.equal(store.checkout.mode, null, 'old draft could contain implicit delivery');
     assert.equal(store.checkout.time, null, 'old draft could contain implicit ASAP');
     assert.equal(screen().querySelectorAll('.required-choice').length, 2);
@@ -186,4 +198,10 @@ test('the button always shows «Итого»', async () => {
     store.checkout.mode = 'pickup';
     store.setSession({ ...store.session, settings: { ...store.session.settings, pickup: false } });
     assert.equal(store.checkout.mode, null, 'pickup becoming unavailable must not select delivery');
+
+    const legacyChoices = { mode: 'pickup', time: '18:25' };
+    saved = { cart: [{ product_id: 301, count: 1 }], checkout: legacyChoices };
+    await store.restore();
+    assert.deepEqual([store.cart.length, store.checkout.mode, store.checkout.time], [1, null, null],
+        'legacy pickup and time could belong to a previous order even with items in the new cart');
 });

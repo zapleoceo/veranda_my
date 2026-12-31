@@ -45,7 +45,7 @@ export const store = {
             if (data && Array.isArray(data.cart)) this.cart = data.cart.slice(0, 40);
             if (data?.checkout) {
                 const saved = data.checkout;
-                // The old format could have stored defaults the guest never chose.
+                // Legacy checkout choices could carry over after an order even when the next cart has items.
                 const confirmed = data.choiceVersion === CHOICE_VERSION;
                 this.checkout = {
                     ...defaultCheckout(), ...saved,

@@ -6,7 +6,7 @@
 
 import { store } from '../core/store.js';
 import { esc, vnd, pct, dishName } from '../core/format.js';
-import { icon, thumb } from '../core/ui.js';
+import { icon, sheetIsOpen, thumb } from '../core/ui.js';
 import { t, lang } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
 import { openProduct } from './product.js';
@@ -133,7 +133,7 @@ export function renderMenu(root, ctx) {
         <div id="menuList">${list}</div>`;
 
     const tot = store.totals();
-    if (tot.count > 0) {
+    if (tot.count > 0 && !sheetIsOpen()) {
         tg.mainButton(`${t('yourOrder')} · ${tot.count} · ${vnd(tot.total)}`, () => ctx.go('checkout'));
     } else {
         tg.mainButton(null);
