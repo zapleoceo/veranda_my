@@ -37,6 +37,7 @@ final class PosterDishVisibility implements DishVisibilityInterface
         return [
             'dish'    => (string)($p['type'] ?? '') === '2' && (string)($p['different_spots_prices'] ?? '0') === '1' && $visible !== null,
             'visible' => (bool)$visible && (string)($p['hidden'] ?? '0') !== '1',
+            'globally_hidden' => (string)($p['hidden'] ?? '0') === '1',
         ];
     }
 

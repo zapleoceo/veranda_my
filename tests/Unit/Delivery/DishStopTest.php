@@ -35,6 +35,133 @@ final class DishStopTest extends TestCase
         self::assertSame('нет лосося',DishStopService::validate('not_cooking',60,'нет лосося'));
     }
 
+    public function testCalendarDateUsesVietnamMidnightAndRejectsInvalidDates(): void
+    {
+        $now = strtotime('2027-01-01T23:59:59+07:00');
+        self::assertSame($now + 1, DishStopService::dateDeadline('2027-01-02', $now));
+        self::assertSame(strtotime('2027-01-08T17:00:00Z'), DishStopService::dateDeadline('2027-01-09', $now));
+        foreach (['2027-01-02', '2027-01-01', '2027-02-30', '2027-1-9', '2027-1-09'] as $date) {
+            try { DishStopService::dateDeadline($date, $now + 1); self::fail('Accepted ' . $date); }
+            catch (\InvalidArgumentException) { $this->addToAssertionCount(1); }
+        }
+    }
+
+    public function testBothModesCanStartTogetherAndExpireIndependentlyAfterAnEdit(): void
+    {
+        $db = new FakeHoldsDb();
+        $pos = new FakeRegister();
+        $now = strtotime('2027-01-01T23:59:59+07:00');
+        $clock = static function () use (&$now): int { return $now; };
+        $stops = new DishStopService($db, $pos, clock: $clock);
+        $stops->add(301, 'Борщ', '@a', 'not_cooking', 0, 'нет продукта', self::KEY, '2027-01-02', true);
+        $stops->add(301, 'Борщ', '@a', 'not_cooking', 0, 'нет продукта', self::KEY, '2027-01-02', true);
+        self::assertCount(2, $db->rows);
+        self::assertSame(1, $pos->writes);
+        self::assertSame([$now + 1, $now + 1], array_column($db->rows, 'until_ts'));
+
+        $stops->changeDate(2, '2027-01-09', 0);
+        $stops->changeDate(2, '2027-01-09', 0);
+        self::assertSame(1, $db->rows[2]['revision']);
+        try { $stops->changeDate(2, '2027-01-08', 0); self::fail('Stale form overwrote a newer date'); }
+        catch (\InvalidArgumentException) { $this->addToAssertionCount(1); }
+        self::assertSame(1, $pos->writes);
+
+        $now++;
+        self::assertSame(['delivery' => [301], 'all' => []], $stops->active());
+        self::assertSame(['restored' => 1, 'failed' => 0], $stops->restoreDue());
+        self::assertTrue($pos->visible[301]);
+        self::assertSame([2], array_column($stops->activeRows(), 'id'));
+        $now = strtotime('2027-01-09T00:00:00+07:00');
+        self::assertSame(['delivery' => [], 'all' => []], $stops->active());
+    }
+
+    public function testDeliveryDeadlineLeavesTheExtendedKitchenStopInForce(): void
+    {
+        $db = new FakeHoldsDb();
+        $pos = new FakeRegister();
+        $now = strtotime('2027-01-01T23:59:59+07:00');
+        $clock = static function () use (&$now): int { return $now; };
+        $stops = new DishStopService($db, $pos, clock: $clock);
+        $stops->add(301, 'Борщ', '@a', 'not_cooking', 0, 'нет продукта', self::KEY, '2027-01-02', true);
+        $stops->changeDate(1, '2027-01-09', 0);
+        $now++;
+        self::assertSame([1], array_column($stops->activeRows(), 'id'));
+        self::assertSame(['restored' => 0, 'failed' => 0], $stops->restoreDue());
+        self::assertFalse($pos->visible[301]);
+
+        // Simulate a fresh server process after days of downtime.
+        $now = strtotime('2027-01-14T00:00:00+07:00');
+        $restarted = new DishStopService($db, $pos, clock: $clock);
+        self::assertSame(['restored' => 1, 'failed' => 0], $restarted->restoreDue());
+        self::assertTrue($pos->visible[301]);
+        self::assertSame(['restored' => 0, 'failed' => 0], $restarted->restoreDue());
+    }
+
+    public function testRecoveryResumesInterruptedHideAndLeavesAnIndependentPosterHideInForce(): void
+    {
+        $db = new FakeHoldsDb();
+        $pos = new FakeRegister();
+        $stops = new DishStopService($db, $pos);
+        $stops->add(301, 'Борщ', '@a', 'not_cooking', 30, 'нет продукта', self::KEY);
+        // Simulate a server interruption after saving the stop and before the POS write.
+        $db->rows[1]['pos_state'] = 1;
+        $pos->visible[301] = true;
+        $stops->restoreDue();
+        self::assertFalse($pos->visible[301]);
+        self::assertSame(0, $db->rows[1]['pos_state']);
+        $pos->globallyHidden = [301];
+        $db->rows[1]['until_ts'] = time() - 1;
+        self::assertSame(['restored' => 1, 'failed' => 0], $stops->restoreDue());
+        self::assertFalse($pos->state(301)['visible']);
+        self::assertSame(2, $pos->writes, 'no show command with a global Poster hide');
+    }
+
+    public function testLostReplyDoesNotProveAnIndependentPosterHideBelongsToTheStop(): void
+    {
+        $db = new FakeHoldsDb();
+        $pos = new FakeRegister();
+        $stops = new DishStopService($db, $pos);
+        $stops->add(301, 'Борщ', '@a', 'not_cooking', 30, 'нет продукта', self::KEY, alsoCourier: true);
+        // Both rows survived, but the process did not record proof of its POS write.
+        $db->rows[1]['pos_state'] = 1;
+        $stops->add(301, 'Борщ', '@a', 'not_cooking', 30, 'нет продукта', self::KEY, alsoCourier: true);
+        self::assertCount(2, $db->rows);
+        self::assertSame(1, $pos->writes);
+        $db->rows[1]['until_ts'] = $db->rows[2]['until_ts'] = time() - 1;
+        self::assertSame(['restored' => 1, 'failed' => 0], $stops->restoreDue());
+        self::assertSame(['delivery' => [], 'all' => []], $stops->active());
+        self::assertStringContainsString('Источник скрытия', $db->rows[1]['restore_error']);
+        self::assertFalse($pos->visible[301]);
+        self::assertSame(1, $pos->writes);
+    }
+
+    public function testFailureOfThePosterWriteCompensatesOnlyTheTwoRowsFromThatRequest(): void
+    {
+        $db = new FakeHoldsDb();
+        $pos = new class extends FakeRegister {
+            public function setVisible(int $productId, bool $visible): void
+            {
+                parent::setVisible($productId, $visible);
+                if (!$visible) throw new \RuntimeException('lost reply');
+            }
+        };
+        $stops = new DishStopService($db, $pos);
+        $stops->add(301, 'Борщ', '@a', 'courier', 480, 'нет упаковки', self::key(1));
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            try {
+                $stops->add(301, 'Борщ', '@a', 'not_cooking', 30, 'нет продукта', self::KEY, alsoCourier: true);
+                self::fail('An uncertain POS write must not report success');
+            } catch (\RuntimeException $e) {
+                self::assertStringContainsString('Poster не скрыл блюдо', $e->getMessage());
+            }
+        }
+        self::assertCount(3, $db->rows);
+        self::assertSame([1], array_column($stops->activeRows(), 'id'));
+        self::assertSame(['restored' => 1, 'failed' => 0], $stops->restoreDue());
+        self::assertFalse($pos->visible[301]);
+        self::assertSame(1, $pos->writes);
+    }
+
     public function testCourierFilterLeavesPickupAndGeneralMenuUnchanged(): void
     {
         $db=$this->createMock(Database::class);

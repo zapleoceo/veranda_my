@@ -764,8 +764,9 @@ return [
             $c->get(PosterApiProviderInterface::class),
             $c->get(\App\OnlineOrder\Infrastructure\OnlineOrderConfig::class)->spotId(),
         ),
-        // A placed or lifted stop shows on the kitchen board at once.
+        // Stop changes update the browsing menu and the kitchen board.
         static function () use ($c): void {
+            $c->get(\App\Order\Services\CachingMenuProvider::class)->invalidateProducts();
             $token = $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->botToken();
             $chat  = trim((string) Config::get('TELEGRAM_CHAT_ID', ''));
             if ($token === '' || $chat === '') return;
@@ -781,12 +782,14 @@ return [
         $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)),
     \App\Delivery\Http\StopListController::class => fn($c) => new \App\Delivery\Http\StopListController(
         $c->get(\App\Delivery\Services\DishStopService::class), $c->get(\App\Delivery\Services\GuestMenuService::class)),
+    \App\Order\Services\CachingMenuProvider::class => fn($c) =>
+        new \App\Order\Services\CachingMenuProvider(
+            $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
+            Config::privateDir('cache'),
+        ),
     \App\Delivery\Services\GuestMenuService::class => fn($c) =>
         new \App\Delivery\Services\GuestMenuService(
-            new \App\Order\Services\CachingMenuProvider(
-                $c->get(\App\Order\Contracts\PosterMenuProviderInterface::class),
-                Config::privateDir('cache'),
-            ),
+            $c->get(\App\Order\Services\CachingMenuProvider::class),
             $c->get(\App\Delivery\Contracts\KitchenStatsInterface::class),
             $c->get(\App\Delivery\Infrastructure\OrderAppConfig::class)->defaultPrepMin(),
             // Checkout prices against the live menu, never the cache.

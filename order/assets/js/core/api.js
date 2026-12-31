@@ -58,5 +58,6 @@ export const api = {
     stops:    ()         => request('GET',  '/stops'),
     stopsHistory: (before) => request('GET', '/stops/history' + (before ? '?before=' + Number(before) : '')),
     addStop:  (payload)  => request('POST', '/stops', payload),
+    changeStopDate: (id, payload) => request('POST', '/stops/' + Number(id) + '/date', payload),
     endStop:  (id)       => request('POST', '/stops/' + Number(id) + '/end', {}),
 };

@@ -32,10 +32,11 @@ final class StopListController
     public function index(Request $request, ResponseInterface $response): ResponseInterface
     {
         return $this->guarded($request, $response, function (): array {
-            $midnight = (new \DateTimeImmutable('today', new \DateTimeZone('Asia/Ho_Chi_Minh')))->getTimestamp();
+            $midnight = (new \DateTimeImmutable('today', new \DateTimeZone(DishStopService::TIME_ZONE)))->getTimestamp();
             $today = array_slice($this->stops->endedPage(null, self::TODAY_LOG, $midnight), 0, self::TODAY_LOG);
             return [
                 'pos'    => $this->stops->posConnected(),
+                'server_time' => time(),
                 'active' => array_map([self::class, 'row'], $this->stops->activeRows()),
                 'log'    => array_map([self::class, 'row'], $today),
                 // Anything beyond what is shown (older days or more of today) → «Вся история».
@@ -57,18 +58,37 @@ final class StopListController
         });
     }
 
-    /** POST {dish_id, mode, minutes, reason, key} */
+    /** POST {dish_id, mode, minutes|until_date, also_courier?, reason, key} */
     public function create(Request $request, ResponseInterface $response): ResponseInterface
     {
         return $this->guarded($request, $response, function (string $actor) use ($request): array {
             $b = Api::body($request);
             $id = (int)($b['dish_id'] ?? 0);
-            $item = $this->menu->liveCatalog()[$id] ?? null;
-            if ($item === null) throw new \InvalidArgumentException('Этого блюда уже нет в меню Poster. Обновите экран.');
-            $this->stops->add($id, $item->name, $actor, (string)($b['mode'] ?? ''), (int)($b['minutes'] ?? 0),
-                (string)($b['reason'] ?? ''), (string)($b['key'] ?? ''));
+            $name = $this->stops->activeDishName($id) ?? ($this->menu->liveCatalog()[$id]->name ?? null);
+            if ($name === null) throw new \InvalidArgumentException('Этого блюда уже нет в меню Poster. Обновите экран.');
+            $this->stops->add($id, $name, $actor, (string)($b['mode'] ?? ''), (int)($b['minutes'] ?? 0),
+                (string)($b['reason'] ?? ''), (string)($b['key'] ?? ''), self::requestedDate($b), ($b['also_courier'] ?? false) === true);
             return [];
         });
+    }
+
+    /** POST /stops/{id}/date — edit one mode without lifting it. */
+    public function changeDate(Request $request, ResponseInterface $response, array $args): ResponseInterface
+    {
+        return $this->guarded($request, $response, function () use ($request, $args): array {
+            $b = Api::body($request);
+            $revision = $b['revision'] ?? null;
+            if (!is_int($revision) || $revision < 0) throw new \InvalidArgumentException('Обновите страницу и выберите стоп.');
+            $this->stops->changeDate((int)($args['id'] ?? 0), self::requestedDate($b) ?? '', $revision);
+            return [];
+        });
+    }
+
+    private static function requestedDate(array $body): ?string
+    {
+        if (!array_key_exists('until_date', $body)) return null;
+        if (!is_string($body['until_date'])) throw new \InvalidArgumentException('Выберите будущую дату по времени Вьетнама.');
+        return $body['until_date'];
     }
 
     /** POST /stops/{id}/end — «Снять». */
@@ -97,7 +117,7 @@ final class StopListController
             return JsonResponse::error($response, $e->errorCode, $e->httpStatus);
         } catch (\Throwable $e) {
             try { Logger::get()->error('[tma/stops] ' . $e->getMessage()); } catch (\Throwable) {}
-            return self::refused($response, 'Касса Poster не ответила, стоп не поставлен. Попробуйте ещё раз через минуту.', 502);
+            return self::refused($response, 'Не удалось подтвердить изменение. Обновите экран и проверьте стоп.', 502);
         }
     }
 
@@ -124,6 +144,7 @@ final class StopListController
             'ended_by' => $ended,
             'from'     => (int)$r['started_ts'],
             'until'    => (int)$r['until_ts'],
+            'revision' => (int)($r['revision'] ?? 0),
             'restored' => !empty($r['restored_ts']),
             'error'    => (string)($r['restore_error'] ?? ''),
         ];

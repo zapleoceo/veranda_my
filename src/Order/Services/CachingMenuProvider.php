@@ -34,9 +34,19 @@ final class CachingMenuProvider implements PosterMenuProviderInterface
         return $this->remember('products', fn() => $this->inner->fetchActiveProducts());
     }
 
+    public function invalidateProducts(): void
+    {
+        @unlink($this->path('products'));
+    }
+
+    private function path(string $key): string
+    {
+        return rtrim($this->dir, '/\\') . '/menu_' . $key . '.ser';
+    }
+
     private function remember(string $key, callable $load): array
     {
-        $file = rtrim($this->dir, '/\\') . '/menu_' . $key . '.ser';
+        $file = $this->path($key);
         $age  = is_file($file) ? time() - (int)filemtime($file) : PHP_INT_MAX;
 
         if ($age < $this->ttlSeconds && ($cached = $this->read($file)) !== null) {
