@@ -11,7 +11,7 @@ namespace App\Delivery\Contracts;
  */
 interface DishVisibilityInterface
 {
-    /** @return array{dish:bool, visible:bool} dish — a tech card (the only kind we may hide without rewriting the card) */
+    /** @return array{dish:bool, visible:bool, globally_hidden?:bool} dish — a tech card we may hide without rewriting it */
     public function state(int $productId): array;
 
     /** @throws \RuntimeException when Poster refused or the read-back does not match */

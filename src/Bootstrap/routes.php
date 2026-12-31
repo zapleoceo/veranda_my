@@ -426,6 +426,7 @@ $app->group('/order/api', function (RouteCollectorProxy $api) {
     $api->get('/stops',              [\App\Delivery\Http\StopListController::class, 'index']);
     $api->get('/stops/history',      [\App\Delivery\Http\StopListController::class, 'history']);
     $api->post('/stops',             [\App\Delivery\Http\StopListController::class, 'create']);
+    $api->post('/stops/{id:[0-9]+}/date', [\App\Delivery\Http\StopListController::class, 'changeDate']);
     $api->post('/stops/{id:[0-9]+}/end', [\App\Delivery\Http\StopListController::class, 'end']);
 })->add(\App\Delivery\Http\TelegramAuthMiddleware::class);
 $app->get('/order/assets/{file:.+}', [StaticController::class, 'orderAssets']);

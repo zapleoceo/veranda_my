@@ -3,8 +3,7 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { setTimeout as sleep } from 'node:timers/promises';
 
-// Staff «Стоп-лист» in the Mini App: opened by startapp=stoplist, two taps to
-// stop a dish (defaults for mode, time, reason), one tap to take it back.
+// Staff «Стоп-лист» in the Mini App: explicit mode, time and reason.
 
 const page = new JSDOM('', { url: 'https://veranda.example/order/' });
 const { window } = page;
@@ -44,6 +43,11 @@ async function boot({ staff = true, extra = null }) {
         if (url.endsWith('/menu')) return res(200, { ok: true, categories: [{ id: 1, name: 'Кухня' }], products, popular: [] });
         if (url.endsWith('/stops') && method === 'GET') return staff ? res(200, { ok: true, pos: true, active, log: [] }) : res(403, { ok: false, error: 'forbidden' });
         if (url.endsWith('/stops')) { active = [...active, { id: 6, dish_id: 301, dish: 'Борщ', mode: 'not_cooking', reason: 'Закончилось', actor: '@me', from: now, until: now + 14400 }]; return res(200, { ok: true }); }
+        if (url.endsWith('/stops/5/date')) {
+            active[0].until = Date.parse(JSON.parse(options.body).until_date + 'T00:00:00+07:00') / 1000;
+            active[0].revision = 1;
+            return res(200, { ok: true });
+        }
         if (url.endsWith('/stops/5/end')) { active = active.filter((a) => a.id !== 5); return res(200, { ok: true }); }
         return res(404, { ok: false, error: 'not_found' });
     };
@@ -134,6 +138,53 @@ test('the log shows today only and pages the history 20 at a time', async () => 
     assert.ok(calls.some(([, url]) => url.endsWith('/stops/history?before=81')), 'second page continues after the last row');
 });
 
+test('tomorrow selects the VN date, both modes can be saved, and editing keeps the original stop', async () => {
+    startParam = 'stoplist';
+    const { _reset } = await import('../../../order/assets/js/views/stops.js');
+    _reset();
+    const calls = await boot({ staff: true });
+    const screen = document.getElementById('screen');
+    await until(() => screen.querySelector('[data-edit="5"]'));
+    const sheet = () => document.querySelector('.stop-sheet');
+    const isoInVietnam = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' });
+    const tomorrow = isoInVietnam.format(new Date(Date.now() + 864e5));
+    const later = isoInVietnam.format(new Date(Date.now() + 7 * 864e5));
+    const date = () => sheet().querySelector('#stopDate');
+    const save = () => sheet().querySelector('[data-act="save"]');
+
+    screen.querySelector('[data-edit="5"]').click();
+    assert.equal(date().type, 'date');
+    assert.equal(date().min, tomorrow);
+    date().value = isoInVietnam.format(new Date());
+    date().dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.ok(save().disabled, 'today at midnight is already past in Vietnam');
+    date().value = later;
+    date().dispatchEvent(new window.Event('input', { bubbles: true }));
+    assert.match(save().textContent, /00:00/);
+    save().click();
+    await until(() => calls.some(([, url]) => url.endsWith('/stops/5/date')));
+    assert.deepEqual(calls.find(([, url]) => url.endsWith('/stops/5/date'))[2], { until_date: later, revision: 0 });
+    await until(() => !sheet() && screen.querySelector('[data-edit="5"]'));
+    assert.ok(!calls.some(([, url]) => url.endsWith('/end')));
+
+    const q = screen.querySelector('#stopQ');
+    q.value = 'борщ';
+    q.dispatchEvent(new window.Event('input', { bubbles: true }));
+    screen.querySelector('[data-dish="301"]').click();
+    for (const sel of ['[data-mode="not_cooking"]', '[data-mode="courier"]', '[data-tomorrow]', '[data-reason="Нет продукта"]']) {
+        sheet().querySelector(sel).click();
+    }
+    assert.equal(date().value, tomorrow);
+    save().click();
+    await until(() => calls.some(([m, url]) => m === 'POST' && url.endsWith('/stops')));
+    const [, , body] = calls.find(([m, url]) => m === 'POST' && url.endsWith('/stops'));
+    assert.equal(body.mode, 'not_cooking');
+    assert.equal(body.also_courier, true);
+    assert.equal(body.until_date, tomorrow);
+    assert.equal(body.minutes, undefined);
+    await until(() => !sheet());
+});
+
 test('a guest has neither stop entry point and requests no staff data', async () => {
     startParam = '';
     const calls = await boot({ staff: false });
@@ -177,7 +228,9 @@ test('staff menu opens the selected dish from search and refreshes after explici
     assert.deepEqual(calls.filter(([m]) => m === 'POST').map(([, , body]) => body.dish_id), [301]);
     screen.querySelector('[data-act="search-close"]').click();
     screen.querySelector('[data-quick-stop="302"]').click();
-    await until(() => document.getElementById('toast').textContent === 'Блюдо уже на стопе');
+    await until(sheet);
+    assert.deepEqual([...sheet().querySelectorAll('[data-mode]')].map((b) => b.dataset.mode), ['courier']);
+    document.getElementById('scrim').click();
     assert.equal(sheet(), null);
 });
 

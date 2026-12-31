@@ -54,8 +54,8 @@ final class GuestMenuService
     public function liveCatalog(bool $courier = false): array
     {
         $catalog = self::sellable(($this->live ?? $this->menu)->fetchActiveProducts());
-        if ($courier && $this->dishStops !== null) {
-            foreach ($this->dishStops->activeIds() as $id) unset($catalog[$id]);
+        if ($this->dishStops !== null) {
+            foreach ($this->dishStops->active()[$courier ? 'delivery' : 'all'] as $id) unset($catalog[$id]);
         }
         return $catalog;
     }
