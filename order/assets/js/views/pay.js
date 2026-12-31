@@ -8,7 +8,7 @@
 'use strict';
 
 import { api } from '../core/api.js';
-import { esc, vnd } from '../core/format.js';
+import { esc, vnd, hhmm } from '../core/format.js';
 import { icon, openSheet, closeSheet } from '../core/ui.js';
 import { t, errorText } from '../core/i18n.js';
 import { tg } from '../core/tg.js';
@@ -30,6 +30,7 @@ export function renderPay(root, ctx, params) {
     root.innerHTML = `
         <div class="pay-head pad-top">
             <span class="muted small">${esc(t('orderNo', { id: order.id }))} · ${esc(t('transfer'))}</span>
+            ${order.scheduled_at || order.eta ? `<span class="muted small">${esc(t(order.mode === 'delivery' ? 'deliverBy' : 'readyBy', { time: t('etaWindow', { time: hhmm(order.scheduled_at || order.eta) }) }))}</span>` : ''}
             <span class="big num">${vnd(order.amount_vnd)}</span>
             ${order.pay_until ? `<span class="pill warn num" id="payLeft">${icon.clock} ${esc(t('payLeft', { t: '…' }))}</span>` : ''}
         </div>

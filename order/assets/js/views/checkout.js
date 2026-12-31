@@ -76,7 +76,7 @@ export function renderCheckout(root, ctx) {
         ['mode', c.mode === 'pickup' ? t('pickup') : t('delivery'), whereHtml],
         ['time', t('when'), c.time === 'asap'
             ? `<b>${esc(t('asap'))}</b><span>${esc(t('asapHint'))}</span>`
-            : `<b>${esc(t('atTime', { time: c.time }))}</b><span>${esc(t(isTomorrow(c.time) ? 'tomorrow' : 'today'))}</span>`],
+            : `<b>${esc(t('atTime', { time: t('etaWindow', { time: c.time }) }))}</b><span>${esc(t(isTomorrow(c.time) ? 'tomorrow' : 'today'))}</span>`],
         ['pay', t('payment'), c.pay === 'qr'
             ? `<b>${esc(t('payQr'))}</b><span>${esc(t('payQrHint'))}</span>`
             : c.pay === 'wallet'
@@ -471,11 +471,13 @@ function openTime(ctx) {
         <label class="opt"><input type="radio" name="t" value="at" ${c.time !== 'asap' ? 'checked' : ''}>
             <span class="grow">${esc(t('atChosenTime'))}<small>${esc(t('earliestAt', { time: hhmm(earliest) }))}</small></span>
             <input class="time-in num" type="time" id="tAt" value="${esc(picked)}" step="300" aria-label="${esc(t('atChosenTime'))}"></label>
+        <p class="small muted" id="tEta"></p>
         <p class="small muted" id="tNote"></p>
         <button class="btn primary block" type="button" id="tDone">${esc(t('done'))}</button>`, { onClose: () => ctx.rerender() });
     const at = sheet.querySelector('#tAt');
     const note = sheet.querySelector('#tNote');
     const check = () => {
+        sheet.querySelector('#tEta').textContent = at.value ? t('etaWindow', { time: at.value }) : '';
         const [h, m] = (at.value || '').split(':').map(Number);
         if (Number.isNaN(h)) { note.textContent = ''; return false; }
         const v = h * 60 + m;

@@ -99,6 +99,31 @@ test('the button always shows «Итого»', async () => {
     await settled();
     assert.equal(grand(), '135 000 ₫');
 
+    // ETA is explanatory: a time before the existing minimum stays blocked.
+    const RealDate = globalThis.Date;
+    globalThis.Date = class extends RealDate {
+        constructor(...args) { super(...(args.length ? args : ['2026-12-31T17:25:00+07:00'])); }
+        static now() { return new RealDate('2026-12-31T17:25:00+07:00').getTime(); }
+    };
+    try {
+        store.session.settings.min_lead_min = 60;
+        screen().querySelector('[data-act="time"]').click();
+        const at = document.querySelector('#tAt');
+        const choose = document.querySelector('input[name=t][value=at]');
+        choose.checked = true;
+        at.value = '18:05';
+        at.dispatchEvent(new window.Event('input', { bubbles: true }));
+        document.querySelector('#tDone').click();
+        assert.equal(store.checkout.time, 'asap');
+        assert.ok(document.querySelector('#tNote').classList.contains('bad'));
+        at.value = '18:25';
+        at.dispatchEvent(new window.Event('input', { bubbles: true }));
+        assert.equal(document.querySelector('#tEta').textContent, '18:25 ±10 мин.');
+        document.querySelector('#tDone').click();
+        assert.equal(store.checkout.time, '18:25');
+        assert.ok(screen().textContent.includes('18:25 ±10 мин.'));
+    } finally { globalThis.Date = RealDate; }
+
     // Telegram gets the final state once more shortly after the last change.
     await sleep(400);
     const last = button.posts.at(-1);

@@ -8,6 +8,7 @@ export const LANGS = { ru: 'Русский', en: 'English', vi: 'Tiếng Việt'
 
 const D = {
     ru: {
+        etaWindow: '{time} ±10 мин.',
         tabMenu: 'Меню', tabOrders: 'Заказы', tabProfile: 'Профиль',
         less: 'Меньше', more: 'Больше', addItem: 'Добавить {name}', add: 'Добавить', from: 'от', min: 'мин',
         delivery: 'Доставка', pickup: 'Самовывоз', addAddress: 'Указать адрес доставки',
@@ -96,6 +97,7 @@ const D = {
         err_mode_invalid: 'Выберите доставку или самовывоз', err_qty_invalid: 'Количество должно быть целым', err_pay_invalid: 'Выберите способ оплаты',
     },
     en: {
+        etaWindow: '{time} ±10 min',
         tabMenu: 'Menu', tabOrders: 'Orders', tabProfile: 'Profile',
         less: 'Less', more: 'More', addItem: 'Add {name}', add: 'Add', from: 'from', min: 'min',
         delivery: 'Delivery', pickup: 'Pickup', addAddress: 'Add a delivery address',
@@ -184,6 +186,7 @@ const D = {
         err_mode_invalid: 'Choose delivery or pickup', err_qty_invalid: 'Quantities must be whole numbers', err_pay_invalid: 'Choose a payment method',
     },
     vi: {
+        etaWindow: '{time} ±10 phút',
         tabMenu: 'Thực đơn', tabOrders: 'Đơn hàng', tabProfile: 'Tài khoản',
         less: 'Bớt', more: 'Thêm', addItem: 'Thêm {name}', add: 'Thêm', from: 'từ', min: 'phút',
         delivery: 'Giao hàng', pickup: 'Tự đến lấy', addAddress: 'Nhập địa chỉ giao hàng',

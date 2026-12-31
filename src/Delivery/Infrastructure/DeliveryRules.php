@@ -24,7 +24,7 @@ use App\OnlineOrder\Domain\GeoPoint;
  */
 final class DeliveryRules implements DeliveryAreaInterface
 {
-    public const DEFAULT_FEE       = 20000;
+    public const DEFAULT_FEE       = 25000;
     public const DEFAULT_FREE_FROM = 200000;
     public const DEFAULT_CASH_MAX  = 500000;
     /** Veranda on the owner's map (Trần Khát Chân); ETA only. */
